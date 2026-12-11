@@ -46,15 +46,15 @@ button.metadata-link { color: @accent_color; }
 .tag-results-title { font-size: 24px; font-weight: 700; }
 .tag-logo-well { padding: 10px 18px; border-radius: 10px; background-color: alpha(@window_fg_color, 0.06); }
 .poster-art { border-radius: 12px; }
-.favorite-backdrop, .favorite-backdrop .poster-art { border-radius: 12px 12px 0 0; }
+.favorite-backdrop, .favorite-backdrop .poster-art { border-radius: 12px; }
 button.personal-favorite-card { min-width: 0; padding: 0; border-radius: 12px; }
-button.poster-card { border-radius: 12px; padding: 6px; }
-.poster-title { font-size: 13px; font-weight: 600; }
-.personal-rank { font-size: 11px; font-weight: 700; }
-.ranking-position { color: @accent_color; font-size: 12px; font-weight: 800; }
+button.poster-card { border-radius: 12px; padding: 0; }
+.poster-title { font-size: 1em; font-weight: 600; }
+.personal-rank { font-size: 0.85em; font-weight: 700; }
+.ranking-position { color: @accent_color; font-size: 0.92em; font-weight: 800; }
 .personal-rank > link { color: @accent_color; text-decoration: none; }
 .personal-rank > link:hover { text-decoration: underline; }
-.poster-details { font-size: 11px; }
+.poster-details { font-size: 0.85em; }
 .show-section-title { font-size: 20px; font-weight: 700; margin-top: 8px; }
 .episode-season-selector { font-size: 20px; font-weight: 700; }
 .episode-grid { margin-top: 4px; }

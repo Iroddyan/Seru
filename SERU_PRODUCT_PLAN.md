@@ -213,12 +213,18 @@ M1 and M2 are **Implemented and verified**; M3–M7 are **Planned**. Follow the 
 
 ### M3 — Consistent Title Cards
 
-- Show the shared release year or explicit unknown-year fallback on every title card.
-- Use `Movie` for a single film and meaningful counts for multi-film/mixed titles.
-- Apply edge-to-edge or equally inset artwork using the shared variants.
-- Audit Home, both library sides, favorites, comparisons, rankings, tag/search results, and detail-related cards.
+**Status: Implemented and verified, December 11, 2026.**
 
-**Complete when:** Every audited surface uses the same metadata and spacing rules, with stable layouts for long titles, missing artwork, and larger text. Dependencies: M1 and M2.
+- Repository card producers now share cached metadata resolution, honoring manual provider overrides before automatic matches. Every card receives a validated release year with its source, falling back to the index, an unambiguous filename year, then `Year Unknown`. Conflicting filename years remain unknown. Year-filter results use the same values, including index-only and unknown titles.
+- Card kind reflects the complete indexed title, so standalone Anime films use film release dates; a mixed title remains a series even when viewing only its film files. No stored library classification or media placement changes.
+- All current card surfaces adopt shared year/count data: Home rows and random picks, Watched/Unwatched, starred Favorites and Personal Favorites, ranked tiles, comparisons, Top Rated, and tag/search results. Missing ranked entries and dropped titles have explicit unavailable/unknown fallbacks. Detail pages contain heroes/episode thumbnails rather than additional title cards; their layouts remain intact.
+- Single films read `Movie`; distinct multi-film/mixed titles retain counts. Distinct indexed episode/movie IDs prevent duplicate encodings or copies on both sides from inflating counts. Unwatched preserves technical and episode-range summaries alongside the shared facts.
+- Watched and other portrait surfaces share a renderer. Artwork uses stable portrait/wide slots and same-size placeholders, with edge-to-edge defaults or a shared equal inset on all four sides of the image well. Text spacing is independent.
+- Year lines stay visible independently of longer count/size details. Long names remain capped within fixed columns; metadata wraps, card fonts scale with system text, and ranked tiles reserve additional height when needed.
+
+**Validation:** All 60 tests passed, including 19 display-backed interface cases using temporary fixtures. New checks cover provider override/cache/index/filename precedence across data producers, malformed cache and invalid ratings, Anime films, distinct multi-film counts and duplicate encodings, unknown/year-only results, all card builders, comparisons, Unwatched quality/availability, and increased text size. Rendered populated fixtures were inspected at normal and 150% text size, including long/Japanese names, missing artwork, mixed content, and inset variants. A read-only compatibility audit accepted all 259 existing titles (257 provider years, two unknowns), plus Home/favorites/rankings records. No live settings, databases, or media were changed by validation.
+
+**Complete when:** Every audited surface uses the same metadata and spacing rules, with stable layouts for long titles, missing artwork, and larger text. Dependencies: M1 and M2. **Met.** The Years page and a dedicated year-correction route remain M7 work.
 
 ### M4 — Watching
 

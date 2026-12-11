@@ -5,6 +5,8 @@ is only the launch history Seru already keeps.
 """
 from __future__ import annotations
 
+from ..presentation.cards import TitleCardData, content_label as title_content_label
+
 import calendar
 import os
 import threading
@@ -949,8 +951,7 @@ class HomePage(Gtk.ScrolledWindow):
         side.append(title)
         library_type = str(self._pick["library_type"])
         meta = [_PICK_LIBRARY_NAMES.get(library_type, LIBRARY_LABELS.get(library_type, library_type))]
-        if self._pick.get("year"):
-            meta.append(str(self._pick["year"]))
+        meta.append(TitleCardData.from_record(self._pick).release_year.label)
         label = Gtk.Label(label=" · ".join(meta), xalign=0)
         label.add_css_class("dim-label")
         label.add_css_class("home-pick-meta")
@@ -973,8 +974,7 @@ class HomePage(Gtk.ScrolledWindow):
         facts = self._pick_facts or {}
         contents: list[str] = []
         episodes = int(self._pick.get("episode_count") or 0)
-        if episodes:
-            contents.append(_plural(episodes, "episode", "episodes"))
+        contents.append(title_content_label(episodes, int(self._pick.get("movie_count") or 0)))
         seasons = facts.get("seasons", [])
         season_names = facts.get("season_names", {})
         if seasons:

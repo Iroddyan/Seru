@@ -196,13 +196,17 @@ class TitleCardData:
         favorite = record.get("favorite", False)
         if not isinstance(favorite, (int, bool)) or favorite not in (0, 1):
             raise ValueError("favorite must be a boolean or SQLite 0/1 flag")
+        release_year = record.get("release_year")
+        if (not isinstance(release_year, ReleaseYear) or payload is not None
+                or year_override is not None or filename is not None):
+            release_year = resolve_release_year(
+                kind=record["kind"], override=year_override, payload=payload,
+                indexed=record.get("year"), filename=filename)
         return cls(
             title_id=record.get("title_id", record.get("anime_id")),
             library_type=record["library_type"], title_key=record["title_key"],
             title=record["title"], kind=record["kind"],
-            release_year=resolve_release_year(kind=record["kind"], override=year_override,
-                                             payload=payload, indexed=record.get("year"),
-                                             filename=filename),
+            release_year=release_year,
             episode_count=record.get("episode_count", 0),
             movie_count=record.get("movie_count", 0), total_size=record.get("total_size", 0),
             artwork_path=record.get("artwork_path"), backdrop_path=record.get("backdrop_path"),

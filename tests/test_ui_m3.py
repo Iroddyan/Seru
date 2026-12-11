@@ -1,0 +1,113 @@
+"""Display-backed checks of populated title cards; all fixtures stay temporary."""
+import time
+from types import SimpleNamespace
+import unittest
+
+from test_ui_m2 import HAS_DISPLAY
+
+if HAS_DISPLAY:
+    from gi.repository import GLib, Gtk
+    from seru.ui.library_cards import poster_card, personal_favorite_card
+    from seru.ui.watched_library import WatchedLibraryPage
+    from seru.ui.downloads_library import wide_card
+    from seru.ui.personal_favorites import _ranked_tile, _missing_tile, _PlacementDialog, PersonalFavoritesPage
+    from seru.ui.home import HomePage
+    from seru.favorites import Placement
+
+
+def children(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child is not None:
+        yield from children(child)
+        child = child.get_next_sibling()
+
+
+@unittest.skipUnless(HAS_DISPLAY, "M3 UI checks require a GTK display")
+class M3CardTests(unittest.TestCase):
+    def record(self, **updates):
+        record = dict(anime_id=7, title_id=7, library_type="movies", title_key="sample",
+                      title="A Very Long Title With 日本語 and Enough Words to Wrap Across Several Lines",
+                      kind="movie", year=2014, episode_count=0, movie_count=1,
+                      total_size=1024, collection="downloads")
+        record.update(updates)
+        return record
+
+    def labels(self, widget):
+        return [node.get_text() for node in children(widget) if isinstance(node, Gtk.Label)]
+
+    def test_poster_watched_and_favorite_cards_show_year_and_movie(self):
+        record = self.record()
+        page = SimpleNamespace(on_open_anime=lambda _: None, on_open_personal_favorites=None)
+        widgets = [poster_card(record, lambda _: None),
+                   WatchedLibraryPage._watched_poster_card(page, record),
+                   personal_favorite_card(record, lambda _: None, width=150, inset=8),
+                   _ranked_tile(1, record, {}, lambda: None)]
+        for widget in widgets:
+            with self.subTest(widget=widget):
+                labels = self.labels(widget)
+                self.assertIn("2014", labels)
+                self.assertTrue(any("Movie" in text for text in labels))
+                self.assertFalse(any("1 Movie" in text or "1 movie" in text for text in labels))
+
+    def test_unknown_year_mixed_counts_and_equal_image_insets(self):
+        record = self.record(year=None, episode_count=12, movie_count=2, kind="series")
+        widget = personal_favorite_card(record, lambda _: None, inset=8)
+        labels = self.labels(widget)
+        self.assertIn("Year Unknown", labels)
+        self.assertTrue(any("12 episodes · 2 movies" in text for text in labels))
+        margins = [(node.get_margin_top(), node.get_margin_end(), node.get_margin_bottom(), node.get_margin_start())
+                   for node in children(widget) if isinstance(node, Gtk.Overlay)]
+        self.assertIn((8, 8, 8, 8), margins)
+        self.assertIn("Year Unknown", self.labels(_missing_tile(2, "Unavailable")))
+
+    def test_unwatched_retains_quality_and_availability_with_shared_facts(self):
+        files = [dict(unwatched=True, episode_id=None, movie_id=1, movie_year=1999,
+                      width=1920, height=1080), dict(unwatched=False, episode_id=None,
+                      movie_id=1, movie_year=1999, width=1280, height=720)]
+        widget = wide_card(self.record(), files, lambda _: None)
+        labels = self.labels(widget)
+        self.assertIn("2014 · Movie", labels)
+        self.assertIn("1080p", labels)
+        self.assertIn("In library", labels)
+        self.assertNotIn("1999", " ".join(labels))
+
+    def test_comparisons_and_unavailable_faces_have_years(self):
+        page = SimpleNamespace(_card_faces={}, _available_cards=[self.record()])
+        face = PersonalFavoritesPage._face_for_title(page, "sample")
+        self.assertIn("2014 · Movie", face[1])
+        missing = PersonalFavoritesPage._face(page, 2, "Unavailable")
+        self.assertIn("Year Unknown", missing[1])
+        dialog = _PlacementDialog(face, [missing], Placement(["Unavailable"]), lambda _: None)
+        labels = self.labels(dialog.get_child())
+        self.assertTrue(any("2014 · Movie" in text for text in labels))
+        self.assertTrue(any("Year Unknown" in text for text in labels))
+
+    def test_home_random_pick_shows_unknown_year_and_single_movie(self):
+        box = Gtk.Box()
+        page = SimpleNamespace(_pick_result=box, _pick=self.record(year=None), _pick_facts={},
+                               _opener=lambda _: lambda _: None, _on_open_personal_favorites=None)
+        HomePage._render_pick(page)
+        labels = self.labels(box)
+        self.assertTrue(any("Year Unknown" in text for text in labels))
+        self.assertIn("Movie", labels)
+
+    def test_large_text_keeps_card_width_and_visible_year(self):
+        settings = Gtk.Settings.get_default()
+        old = settings.get_property("gtk-xft-dpi")
+        window = Gtk.Window(default_width=220, default_height=750)
+        self.addCleanup(window.destroy)
+        self.addCleanup(settings.set_property, "gtk-xft-dpi", old)
+        settings.set_property("gtk-xft-dpi", 96 * 1024 * 3 // 2)
+        card = poster_card(self.record(year=None), lambda _: None)
+        window.set_child(card)
+        window.present()
+        deadline = time.monotonic() + 0.3
+        while time.monotonic() < deadline:
+            while GLib.MainContext.default().pending():
+                GLib.MainContext.default().iteration(False)
+            time.sleep(0.005)
+        self.assertLessEqual(card.get_width(), 180)
+        year = next(node for node in children(card) if isinstance(node, Gtk.Label) and node.get_text() == "Year Unknown")
+        self.assertGreater(year.get_height(), 0)
+        self.assertGreaterEqual(year.get_height(), year.measure(Gtk.Orientation.VERTICAL, year.get_width())[0])

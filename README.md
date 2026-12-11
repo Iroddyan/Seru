@@ -24,15 +24,15 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | --- | --- | --- |
 | Watching | A persistent list the user manages | Confirmed; implementation pending |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
-| Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Shared formatter in M1; full surface audit in M3 |
-| Release years | Show the release year on every title-card surface | Shared resolver in M1; screen rollout in M3 |
-| Artwork | Equal padding on all four sides, or edge-to-edge artwork | Shared variants defined in M1; screen rollout in M3 |
+| Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
+| Release years | Show the release year on every title-card surface | Implemented and verified in M3 |
+| Artwork | Equal padding on all four sides, or edge-to-edge artwork | Implemented and verified in M3 |
 | Animation folders | Cartoon series → Cartoons; non-Anime animated films → Animated Movies; preserve Watched/Unwatched placement; Anime stays in Anime | Confirmed; reviewed migration pending |
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | Top- and left-aligned sidebar, even spacing, maintenance actions moved to Settings | Implemented and verified in M2 |
 
-M1 and M2 are implemented. Fonts, navigation, and Settings maintenance controls
-are active. The shared year/count/artwork rollout remains pending in M3; no
+M1, M2, and M3 are implemented. Fonts, navigation, Settings maintenance controls,
+and shared title-card metadata and artwork rules are active; no
 media migration has been performed.
 
 ### Milestones
@@ -41,7 +41,7 @@ media migration has been performed.
 | --- | --- | --- |
 | M1 — Design Foundations | Naming, shared card rules, release-year handling, artwork variants, font preparation | Implemented and verified |
 | M2 — Appearance and Navigation | Font selection, sidebar alignment, maintenance controls in Settings | Implemented and verified |
-| M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Planned |
+| M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Implemented and verified |
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Planned |
 | M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and agreed correction tools | Planned |
 | M6 — Library Organization | Reviewed Cartoon/animated-film migration and optional Mark as Watched workflow | Planned |
@@ -55,7 +55,7 @@ M6 depends on M5 for safe file operations and on M4 for any Watching completion 
 - Added GTK-independent presentation contracts for title identity, cached release-year resolution/provenance, distinct item counts, optional ratings/favorites, and artwork variants. Existing count/size formatting reuses the shared helpers without changing its output.
 - Defined `Year Unknown` for missing years, portrait 2:3 and wide 16:9 artwork, edge-to-edge defaults, and equal four-sided insets.
 - Prepared 16 unmodified font faces across all four families, preserving full licenses and recording integrity hashes. Embedded family names were verified with Fontconfig.
-- Added automated checks for metadata failures and precedence, stable identities, count compatibility, artwork rules, and packaged font/license integrity. Font activation and selection were delivered in M2; card rendering remains M3 work.
+- Added automated checks for metadata failures and precedence, stable identities, count compatibility, artwork rules, and packaged font/license integrity. Font activation and selection were delivered in M2; shared card rendering was delivered in M3.
 
 M1 verification: **34 tests passed**, all **30 UI modules imported**, and the new card contract accepted **259 existing cached title records** through a read-only check. The year resolver returned 257 provider years and two explicit unknowns. No live media, settings, or databases were modified.
 
@@ -66,9 +66,19 @@ M1 verification: **34 tests passed**, all **30 UI modules imported**, and the ne
 - Scan Library, Match Titles, Update Details, Organize Files…, and Undo Organization… now live under Settings → Library, outside the Advanced PIN. That page includes session results and recent operation records, and explains each action's scope.
 - A compact header activity indicator opens Library settings. It shows ongoing work and errors even while Settings is closed. Title/artwork matching and detail updates can be cancelled after the current title; scans and file moves do not claim mid-operation cancellation.
 - Profile and appearance saves do not trigger scans or sync. Behavior changes refresh monitoring without starting a scan; library-location changes reconcile the affected configuration. Advanced probe preferences apply on a subsequent scan.
-- Canonical names such as Watched, Unwatched, Studios, Years, Top Rated, and Compare Titles are applied. Card metadata and artwork changes remain M3 work.
+- Canonical names such as Watched, Unwatched, Studios, Years, Top Rated, and Compare Titles are applied. Card metadata and artwork changes were delivered in M3.
 
 M2 verification: **47 tests passed**, including **13 display-backed integration tests** using temporary settings/databases/media and mocked network workers. Checks cover all fonts, regular/bold loading, Japanese fallback, persistence/reset, failed saves, independent preferences, cancellation, activity/errors, operation history, an actual fixture scan, initial selection, keyboard access, and a short scrollable sidebar. Font previews and maintenance layouts were rendered and visually inspected, including increased text scaling. No live library data or settings were changed during verification.
+
+### M3 delivery
+
+- Every current title-card surface uses the shared release year, with `Year Unknown` when no reliable year is available. Existing manual provider matches take precedence over automatic matches; cached provider data precedes the index and an unambiguous filename year. Browsing stays offline.
+- Single-film titles show `Movie`, including Anime films. Distinct multi-film and mixed episode/film counts remain meaningful; duplicate encodings and copies on both sides do not inflate film counts.
+- Home rows/random picks, Watched and Unwatched, Favorites and Personal Favorites, Top Rated, comparisons, and filtered/search results share these rules. Missing ranked titles and unmatched dropped entries show explicit unknown/unavailable facts without invented identities.
+- Poster cards share one renderer. Artwork keeps its aspect ratio and placeholder size; posters and backdrops are edge to edge or use equal image-well insets. Unwatched retains episode ranges, quality, size, and availability information.
+- Years have a dedicated line on compact portrait/backdrop cards. Metadata wraps within fixed card widths, and card text honors larger system text sizes. Detail heroes and episode thumbnails retain their existing layouts.
+
+M3 verification: **60 tests passed**, including **19 display-backed interface cases**. Populated fixtures were rendered and inspected at normal and 150% text size with long/Japanese titles, missing artwork, mixed content, inset backdrops, and comparison choices. A read-only check accepted **259 existing titles** (257 cached provider years, two unknowns), plus Home/favorites/ranking records. Validation used temporary app fixtures and did not modify live settings, databases, or media. The dedicated Years page and year-correction controls remain scheduled for M7.
 
 ## Run locally
 
@@ -96,7 +106,7 @@ Types are `anime`, `tv`, `movies`, and `cartoons`. Reuse the configured location
 python -m unittest discover -s tests -v
 ```
 
-Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. The 13 M2 interface cases skip automatically when no display is available. To run them with an in-memory desktop-settings backend:
+Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. The 19 M2/M3 interface cases skip automatically when no display is available. To run them with an in-memory desktop-settings backend:
 
 ```bash
 GSETTINGS_BACKEND=memory python -m unittest discover -s tests -v

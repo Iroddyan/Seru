@@ -39,7 +39,8 @@ from ..favorites import (
     restore_favorites,
 )
 from ..library.summary import show_line
-from ..presentation.wording import ACTIONS, DESTINATIONS
+from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
+from ..presentation.cards import TitleCardData
 from .library_cards import poster_card, poster_picture
 from .library_data import open_repository
 from .library_format import format_size
@@ -68,7 +69,7 @@ _CSS = b"""
     padding: 34px 10px 8px 10px;
 }
 .favorites-tile-title { color: white; font-weight: 700; }
-.favorites-tile-details { color: alpha(white, 0.8); font-size: 11px; }
+.favorites-tile-details { color: alpha(white, 0.8); font-size: 0.85em; }
 .favorites-tile.first {
     border: 2px solid #d9ad45; box-shadow: 0 0 10px alpha(#d9ad45, 0.35);
 }
@@ -165,20 +166,6 @@ def _studios(payload: dict | None) -> list[str]:
     return list(dict.fromkeys(name for name in names if name))
 
 
-def _year(payload: dict | None, fallback: object) -> int | None:
-    """Release year from the same sources the Release Years page uses.
-
-    The index's own `year` column is often empty, so provider data comes first.
-    """
-    payload = payload or {}
-    date = payload.get("first_air_date") or payload.get("release_date") or ""
-    year = payload.get("seasonYear") or (str(date)[:4] if date else None) or fallback
-    try:
-        return int(str(year).strip())
-    except (TypeError, ValueError):
-        return None
-
-
 def _dominant_resolution(repository: LibraryRepository, card: Mapping[str, object]) -> str:
     """The resolution most of the title's files have, or "Unknown" if none were probed."""
     side = str(card.get("collection") or "preferred")
@@ -238,19 +225,8 @@ def _is_movie(card: Mapping[str, object]) -> bool:
     return not int(card.get("episode_count") or 0) and int(card.get("movie_count") or 0) > 0
 
 
-def _short_facts(card: Mapping[str, object], year: int | None) -> str:
-    """Year · episodes or movies · size, for the line under a tile title."""
-    parts: list[str] = []
-    if year:
-        parts.append(str(year))
-    episodes = int(card.get("episode_count") or 0)
-    movies = int(card.get("movie_count") or 0)
-    if episodes:
-        parts.append(f"{episodes:,} eps" if episodes != 1 else "1 ep")
-    if movies:
-        parts.append("1 movie" if movies == 1 else f"{movies} movies")
-    parts.append(format_size(int(card.get("total_size") or 0)))
-    return " · ".join(parts)
+def _short_facts(card: Mapping[str, object]) -> str:
+    return TitleCardData.from_record(card).details
 
 
 def _label(text: str, *classes: str, xalign: float = 0, wrap: bool = False,
@@ -277,9 +253,9 @@ class _TileSlot(Gtk.Widget):
     A FlowBox plans its columns from its children's natural width, and a backdrop's own size
     would otherwise make every tile enormous (one column). Pinning the natural width to
     TILE_MIN_W lets the FlowBox fit as many columns as the page allows and then stretch the
-    tiles to fill the row. The height is constant (TILE_H): a FlowBox sizes its rows from the
-    width it planned with, not the stretched one, so a height derived from the width came out
-    too short on the real page.
+    tiles to fill the row. The chosen height is fixed for the tile: ranked cards reserve at least TILE_H,
+    increasing it for text measured at TILE_MIN_W so larger fonts remain readable
+    even when the FlowBox stretches its columns.
     """
 
     __gtype_name__ = "SeruFavoriteTileSlot"
@@ -314,8 +290,8 @@ class _TileSlot(Gtk.Widget):
 # -- tiles ------------------------------------------------------------------------------
 
 
-def _slot(widget: Gtk.Widget) -> Gtk.Widget:
-    slot = _TileSlot()
+def _slot(widget: Gtk.Widget, height: int = TILE_H) -> Gtk.Widget:
+    slot = _TileSlot(height=height)
     slot.set_child(widget)
     return slot
 
@@ -352,8 +328,8 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
     overlay = Gtk.Overlay(child=poster_picture(art))
 
     title = str(card["title"])
-    year = extras.get("year")
-    facts = _short_facts(card, year if isinstance(year, int) else None)
+    data = TitleCardData.from_record(card)
+    facts = data.details
     shade = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
                     halign=Gtk.Align.FILL, valign=Gtk.Align.END)
     shade.add_css_class("favorites-tile-shade")
@@ -361,7 +337,10 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
                   ellipsize=Pango.EllipsizeMode.END)
     name.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
     shade.append(name)
-    shade.append(_label(facts, "favorites-tile-details", ellipsize=Pango.EllipsizeMode.END))
+    shade.append(_label(data.release_year.label, "favorites-tile-details", wrap=True))
+    counts = data.details.removeprefix(data.release_year.label + " · ")
+    shade.append(_label(counts, "favorites-tile-details", wrap=True,
+                        wrap_mode=Pango.WrapMode.WORD_CHAR))
     overlay.add_overlay(shade)
 
     badge = _label(str(rank), "favorites-rank", xalign=0.5,
@@ -401,7 +380,8 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
         tooltip += f"\nIn Downloads: {waiting['line']}"
     button.set_tooltip_text(tooltip)
     button.connect("clicked", lambda _button: on_open())
-    return _slot(_with_controls(button, controls))
+    height = max(TILE_H, shade.measure(Gtk.Orientation.VERTICAL, TILE_MIN_W)[0] + 48)
+    return _slot(_with_controls(button, controls), height)
 
 
 def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None) -> Gtk.Widget:
@@ -410,6 +390,7 @@ def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None) -> 
     box.append(_label(str(rank), "favorites-missing-rank", xalign=0.5))
     box.append(_label(title, xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER,
                       lines=2, ellipsize=Pango.EllipsizeMode.END))
+    box.append(_label(UNKNOWN_YEAR, "dim-label", "caption", xalign=0.5))
     box.append(_label("Not in library", "dim-label", "caption", xalign=0.5))
     card = Gtk.Box(halign=Gtk.Align.FILL, valign=Gtk.Align.FILL, hexpand=True, vexpand=True)
     card.append(box)
@@ -515,11 +496,13 @@ class _PlacementDialog(Adw.Dialog):
         # One line, so the dialog keeps its height from one question to the next.
         box.append(_label(title, "heading", xalign=0.5, max_width_chars=24, tooltip_text=title,
                           ellipsize=Pango.EllipsizeMode.END, margin_start=8, margin_end=8))
-        box.append(_label(caption, "dim-label", "caption", xalign=0.5))
+        box.append(_label(caption, "dim-label", "caption", xalign=0.5, wrap=True,
+                          max_width_chars=24, wrap_mode=Pango.WrapMode.WORD_CHAR))
         button = Gtk.Button(child=box)
         button.set_overflow(Gtk.Overflow.HIDDEN)
         button.add_css_class("card")
         button.add_css_class("favorites-choice")
+        button.set_tooltip_text(f"{title}\n{caption}")
 
         def clicked(_button: Gtk.Button) -> None:
             self.choices.set_sensitive(False)  # one answer per question
@@ -556,7 +539,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self._has_entries = False
         self._has_content = False
         self._ranked_count = 0
-        self._card_faces: dict[int, tuple[str, object]] = {}  # (title, artwork) by rank
+        self._card_faces: dict[int, tuple[str, object, str]] = {}  # title, art, facts by rank
+        self._available_cards: list[dict[str, object]] = []
         self.placement_dialog: _PlacementDialog | None = None
         self._edit_widgets: list[Gtk.Widget] = []
         self._toast: Adw.Toast | None = None
@@ -681,21 +665,18 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                     "rating": repository.home_title_rating(int(card["anime_id"])),
                     "genres": _genres(payload),
                     "studios": _studios(payload),
-                    "year": _year(payload, card.get("year")),
                     "resolution": _dominant_resolution(repository, card),
                     "waiting": _waiting(files.get(int(card["anime_id"]), [])),
                 }
             library = dict(repository.home_insights().get("library") or {})
             starred: list[dict[str, object]] = []
+            available: list[dict[str, object]] = []
             for library_type in LIBRARY_TYPES:
-                starred.extend(
-                    item for item in repository.list_anime(
-                        library_type, folder_filter="preferred",
-                        favorites_only=True, sort_by="title")
-                    if item.get("personal_rank") is None
-                )
+                found = repository.list_anime(library_type, folder_filter="preferred", sort_by="title")
+                available.extend(found)
+                starred.extend(item for item in found if item.get("favorite") and item.get("personal_rank") is None)
         starred.sort(key=lambda item: str(item["title"]).casefold())
-        return {"cards": cards, "extras": extras, "library": library, "starred": starred}
+        return {"cards": cards, "extras": extras, "library": library, "starred": starred, "available": available}
 
     def reload(self) -> None:
         # The ranking is a hand-edited file; drop the cache so edits show without a restart.
@@ -716,9 +697,11 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         for entry in sorted(entries, key=lambda item: int(item["rank"])):
             first_entry.setdefault(int(entry["rank"]), entry)
 
+        self._available_cards = data["available"]
         self._card_faces = {
             rank: (str(found[0]["title"]),
-                   found[0].get("backdrop_path") or found[0].get("artwork_path"))
+                   found[0].get("backdrop_path") or found[0].get("artwork_path"),
+                   _short_facts(found[0]))
             for rank, found in by_rank.items()}
         changes = movements()
         _clear(self.tiles)
@@ -949,7 +932,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                 self._notify(f"{title} did not beat #{MAX_RANKED}, so it was not added")
             else:
                 self._add_at(title, position)
-        self._compare((title, "Not ranked yet", self._art_for(title)), self._entries(), settle)
+        shown, facts, art = self._face_for_title(title)
+        self._compare((shown, f"{facts}\nNot Ranked Yet", art), self._entries(), settle)
 
     def _compare_ranked(self, rank: int, title: str) -> None:
         """Run the comparisons again for a ranked title and move it to where it lands."""
@@ -971,8 +955,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
     def _face(self, rank: int, title: str) -> tuple[str, str, object]:
         """How a ranked title looks in the dialog: the library's name and art when it has them."""
-        shown, art = self._card_faces.get(rank, (title, None))
-        return shown, f"Currently #{rank}", art
+        shown, art, facts = self._card_faces.get(rank, (title, None, f"{UNKNOWN_YEAR} · Not in Library"))
+        return shown, f"{facts}\nCurrently #{rank}", art
 
     def _compare(self, newcomer: tuple[str, str, object], others: list[tuple[int, str]],
                  settle: Callable[[int], None]) -> None:
@@ -995,22 +979,14 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             lambda position: _defer(lambda: finished(position)))
         self.placement_dialog.present(self)
 
-    def _art_for(self, title: str) -> object:
-        """Backdrop (or poster) path of the library title with this name, if there is one."""
+    def _face_for_title(self, title: str) -> tuple[str, str, object]:
+        """Use indexed facts when available, without inventing missing identities."""
         wanted = name_key(title) or title.casefold()
-        with open_repository(self.database_path) as repository:
-            for library_type in LIBRARY_TYPES:
-                for item in repository.list_anime(
-                        library_type, folder_filter="preferred", sort_by="title"):
-                    if wanted not in (name_key(item["title"]) or str(item["title"]).casefold(),
-                                      name_key(item["title_key"])):
-                        continue
-                    backdrop = repository.metadata_backdrop(library_type,
-                                                            str(item["title_key"]))
-                    if backdrop is not None and backdrop["status"] == "ok":
-                        return backdrop["artwork_path"] or item.get("artwork_path")
-                    return item.get("artwork_path")
-        return None
+        for item in self._available_cards:
+            if wanted in (name_key(item["title"]) or str(item["title"]).casefold(),
+                          name_key(item["title_key"])):
+                return str(item["title"]), _short_facts(item), item.get("backdrop_path") or item.get("artwork_path")
+        return title, f"{UNKNOWN_YEAR} · Not in Library", None
 
     # -- dropped off ----------------------------------------------------------------------
 
@@ -1023,6 +999,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
                            valign=Gtk.Align.CENTER)
             text.append(_label(title, ellipsize=Pango.EllipsizeMode.END, max_width_chars=28))
+            text.append(_label(self._face_for_title(title)[1], "dim-label", "caption",
+                               wrap=True, max_width_chars=28))
             details = [f"was #{record['rank']}" if record.get("rank") else "",
                        _short_date(str(record.get("date", "")))]
             text.append(_label(" · ".join(part for part in details if part),

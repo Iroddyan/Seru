@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from ..presentation.cards import ARTWORK_VARIANTS, TitleCardData
 from .library_format import count_line, format_size
 from .library_gi import Gdk, GLib, Gtk, Pango
 from .library_images import posters
 from .library_style import GRID_POSTER_H, GRID_POSTER_W, install_detail_css
-from .library_widgets import FixedWidthBin
+from .library_widgets import AspectBin, FixedWidthBin
 
 
 # A stylesheet min-width applies to the button itself, outside _PinnedWidth, so the pin cannot
@@ -29,6 +30,16 @@ def _install_compact_card_css() -> None:
         display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
     )
     _COMPACT_CARD_CSS_INSTALLED = True
+
+
+
+def artwork_inset(widget: Gtk.Widget, variant: str, inset: int = 0) -> None:
+    """Keep the image well's four margins equal, independently of its caption."""
+    top, right, bottom, left = ARTWORK_VARIANTS[variant].with_inset(inset).margins
+    widget.set_margin_top(top)
+    widget.set_margin_end(right)
+    widget.set_margin_bottom(bottom)
+    widget.set_margin_start(left)
 
 
 def subtitle_markup(value: str) -> str:
@@ -91,7 +102,7 @@ def personal_rank_link(rank: object, on_open: Callable[[], None] | None) -> Gtk.
     if not isinstance(rank, int):
         return None
     label = Gtk.Label(label=f'<a href="personal-favorites">Personal Top #{rank}</a>',
-                      use_markup=True, xalign=0)
+                      use_markup=True, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
     label.add_css_class("personal-rank")
     if on_open is not None:
         label.connect("activate-link", lambda *_args: (on_open(), True)[1])
@@ -100,10 +111,11 @@ def personal_rank_link(rank: object, on_open: Callable[[], None] | None) -> Gtk.
 
 def _card_text(title: str, details_line: str, rating: object, rank: object,
                on_open_personal_favorites: Callable[[], None] | None,
-               ranking_position: int | None = None) -> Gtk.Widget:
+               ranking_position: int | None = None, *, year_label: str) -> Gtk.Widget:
     # The fixed-width bin keeps the text column exactly poster-wide, so card width
     # never depends on title length. Titles are capped at two lines without reserving a blank line.
-    text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                       margin_top=4, margin_bottom=6, margin_start=6, margin_end=6)
     if ranking_position is not None:
         position = Gtk.Label(label=f"#{ranking_position}", xalign=0)
         position.add_css_class("ranking-position")
@@ -114,12 +126,16 @@ def _card_text(title: str, details_line: str, rating: object, rank: object,
     title_label.set_ellipsize(Pango.EllipsizeMode.END)
     title_label.add_css_class("poster-title")
     text_box.append(title_label)
+    year = Gtk.Label(label=year_label, xalign=0, wrap=True)
+    year.add_css_class("poster-details")
+    year.add_css_class("dim-label")
+    text_box.append(year)
     rank_label = personal_rank_link(rank, on_open_personal_favorites)
     if rank_label is not None:
         text_box.append(rank_label)
     details = Gtk.Label(label=details_line, xalign=0)
-    details.set_lines(1)
-    details.set_ellipsize(Pango.EllipsizeMode.END)
+    details.set_wrap(True)
+    details.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
     details.add_css_class("dim-label")
     details.add_css_class("poster-details")
     text_box.append(details)
@@ -135,20 +151,29 @@ def _card_text(title: str, details_line: str, rating: object, rank: object,
 
 def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
                 on_open_personal_favorites: Callable[[], None] | None = None, *,
-                ranking_position: int | None = None) -> Gtk.Button:
+                ranking_position: int | None = None, fill: bool = False) -> Gtk.Button:
     """One rounded poster card; on_open(title_id) runs when it is clicked."""
     install_detail_css()
-    title = str(anime["title"])
-    details_line = count_line(int(anime["episode_count"] or 0), int(anime["movie_count"] or 0),
-                              format_size(int(anime["total_size"] or 0)))
+    data = TitleCardData.from_record(anime)
+    title = data.title
+    details_line = count_line(data.episode_count, data.movie_count, format_size(data.total_size))
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    content.append(_poster_frame(anime.get("artwork_path")))
+    if fill:
+        art = Gtk.AspectFrame(ratio=2 / 3, obey_child=False, overflow=Gtk.Overflow.HIDDEN)
+        art.add_css_class("poster-art")
+        art.set_child(poster_picture(data.artwork_path))
+        poster = AspectBin(GRID_POSTER_W, GRID_POSTER_H)
+        poster.set_child(art)
+    else:
+        poster = _poster_frame(data.artwork_path)
+    artwork_inset(poster, "poster")
+    content.append(poster)
     content.append(_card_text(title, details_line, anime.get("rating"),
                               anime.get("personal_rank"), on_open_personal_favorites,
-                              ranking_position))
-    button = Gtk.Button(child=content, halign=Gtk.Align.START, hexpand=False)
+                              ranking_position, year_label=data.release_year.label))
+    button = Gtk.Button(child=content, halign=Gtk.Align.FILL if fill else Gtk.Align.START, hexpand=False)
     button.add_css_class("poster-card")
-    button.set_tooltip_text(f"{title}\n{details_line}")
+    button.set_tooltip_text(f"{title}\n{data.details}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     return button
@@ -203,9 +228,8 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
 
     `width` is the card's natural width: the backdrop slot and the text column are both pinned
     to it, so a long title or detail line can never make a card (and so a grid column) wider.
-    `inset` is the side padding around the backdrop and text. Below 170px wide the card is in
-    compact form: "episodes" is shortened to "eps" and a detail line that still does not fit
-    loses its middle rather than its size.
+    `inset` applies equally to all four sides of the artwork well. Metadata wraps
+    within its pinned column, including at increased text sizes.
     """
     compact = width < 170
     install_detail_css()
@@ -224,26 +248,23 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     art_slot = Gtk.Overlay(halign=Gtk.Align.FILL, hexpand=True)
     art_slot.set_child(spacer)
     art_slot.add_overlay(backdrop)
-    art_slot.set_margin_top(inset)
-    art_slot.set_margin_start(inset)
-    art_slot.set_margin_end(inset)
+    artwork_inset(art_slot, "backdrop", inset)
 
     # A label's minimum width is width_chars, so it must stay below the text column's width
     # or the card would be forced wider than `width`. 18 is the roomy default.
     name_chars = min(18, max(4, (width - 2 * inset) // 11))
     name = Gtk.Label(label=title, xalign=0, yalign=0, wrap=True,
-                     width_chars=name_chars, max_width_chars=name_chars)
+                     width_chars=1, max_width_chars=name_chars)
     name.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
     name.set_lines(2)
     name.set_ellipsize(Pango.EllipsizeMode.END)
     name.add_css_class("studio-name")
     rank = personal_rank_link(anime.get("personal_rank"), on_open_personal_favorites)
-    details = count_line(int(anime["episode_count"] or 0), int(anime["movie_count"] or 0),
-                         format_size(int(anime["total_size"] or 0)))
-    shown = details.replace(" episodes", " eps").replace(" episode", " ep") if compact else details
+    data = TitleCardData.from_record(anime)
+    details = count_line(data.episode_count, data.movie_count, format_size(data.total_size))
+    shown = details
     detail_label = Gtk.Label(
-        label=shown, xalign=0,
-        ellipsize=Pango.EllipsizeMode.MIDDLE if compact else Pango.EllipsizeMode.END)
+        label=shown, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
     detail_label.add_css_class("dim-label")
     detail_label.add_css_class("caption")
 
@@ -252,6 +273,10 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                    margin_top=10, margin_bottom=10, margin_start=inset, margin_end=inset)
     info.append(name)
+    year = Gtk.Label(label=data.release_year.label, xalign=0, wrap=True)
+    year.add_css_class("dim-label")
+    year.add_css_class("caption")
+    info.append(year)
     if rank is not None:
         info.append(rank)
     info.append(detail_label)
@@ -265,7 +290,7 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     if compact:
         _install_compact_card_css()
         button.add_css_class("favorite-compact")
-    button.set_tooltip_text(f"{title}\n{details}")
+    button.set_tooltip_text(f"{title}\n{data.details}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     return button
@@ -279,7 +304,7 @@ def poster_only_card(anime: Mapping[str, object], on_open: Callable[[int], None]
     content.append(_poster_frame(anime.get("artwork_path"), width, height))
     button = Gtk.Button(child=content, halign=Gtk.Align.START, hexpand=False)
     button.add_css_class("poster-card")
-    button.set_tooltip_text(str(anime["title"]))
+    button.set_tooltip_text(f"{anime['title']}\n{TitleCardData.from_record(anime).details}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     return button

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ from .migrations import (
 from .schema import INDEX_FILE_DATES_SCHEMA_SQL, INDEX_SCHEMA_VERSION, USER_SCHEMA_VERSION
 from ..metadata.titles import preferred_display_title
 from ..favorites import rank_for
+from ..presentation.cards import resolve_release_year
 
 
 LIBRARY_TYPES = ("anime", "tv", "movies", "cartoons")
@@ -28,6 +30,12 @@ TECHNICAL_TAG = re.compile(r"\s*\[[^]]*\]\s*$")
 # Index locations under the "Unwatched folder" carry this prefix; every other one is watched.
 UNWATCHED_PREFIX = "unwatched:"
 _UNWATCHED_SQL = f"m.location_id GLOB '{UNWATCHED_PREFIX}*'"
+# Legacy titles.kind follows the library. Card kind follows the complete title's
+# indexed contents, so an Anime film uses film dates even on a filtered side.
+_CARD_KIND_SQL = """CASE WHEN EXISTS(SELECT 1 FROM episodes ce WHERE ce.title_id=t.title_id)
+    THEN 'series' WHEN EXISTS(SELECT 1 FROM movies cm WHERE cm.title_id=t.title_id)
+    THEN 'movie' ELSE t.kind END"""
+
 
 
 def unwatched_location_id(library_type: str, folder_name: str) -> str:
@@ -710,7 +718,6 @@ class LibraryRepository:
                    favorites_only: bool = False, sort_by: str = "title") -> list[dict[str, object]]:
         location_sql, location_args = self._locations(location_id)
         filter_sql, filter_args = self._collection_filter(folder_filter)
-        library_type = "anime" if location_id == "default" else location_id
         order_by = {
             "title": "t.display_title COLLATE NOCASE ASC",
             "recent": "MAX(m.discovered_at) DESC, t.display_title COLLATE NOCASE ASC",
@@ -719,9 +726,10 @@ class LibraryRepository:
         }.get(sort_by, "t.display_title COLLATE NOCASE ASC")
         rows = self.connection.execute(
             f"""SELECT t.title_id AS anime_id,t.title_id,t.library_type,t.title_key,
-                 t.display_title AS title,t.year,t.kind,COUNT(m.media_file_id) AS file_count,
+                 t.display_title AS title,t.year,{_CARD_KIND_SQL} AS kind,COUNT(m.media_file_id) AS file_count,
                  COUNT(DISTINCT m.episode_id) AS episode_count,COUNT(DISTINCT m.movie_id) AS movie_count,
-                 COALESCE(SUM(m.file_size),0) AS total_size,MAX(m.discovered_at) AS latest_added
+                 COALESCE(SUM(m.file_size),0) AS total_size,MAX(m.discovered_at) AS latest_added,
+                 MIN({_UNWATCHED_SQL}) AS unwatched_only
                  FROM media_files m LEFT JOIN episodes e ON e.episode_id=m.episode_id
                  LEFT JOIN movies mv ON mv.movie_id=m.movie_id
                  JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id)
@@ -729,23 +737,9 @@ class LibraryRepository:
                  GROUP BY t.title_id ORDER BY {order_by}""",
             (*location_args, *filter_args),
         ).fetchall()
-        favorite_keys = self._favorite_keys(library_type, [row["title_key"] for row in rows])
         result = []
         for row in rows:
-            item = dict(row)
-            item["favorite"] = int(row["title_key"] in favorite_keys)
-            match = self.user_connection.execute(
-                """SELECT mm.provider,mm.provider_id,mm.artwork_path,mc.payload_json
-                   FROM metadata_matches mm LEFT JOIN metadata_cache mc
-                   ON mc.provider=mm.provider AND mc.provider_id=mm.provider_id
-                   WHERE mm.library_type=? AND mm.title_key=?""",
-                (row["library_type"], row["title_key"]),
-            ).fetchone()
-            item["artwork_path"] = match["artwork_path"] if match else None
-            item["title"] = self._external_display_title(match, str(row["title"]))
-            rank = rank_for(item["title"], item["title_key"])
-            if rank is not None:
-                item["personal_rank"] = rank
+            item = self._decorate_title(dict(row))
             if search.strip() and search.strip().casefold() not in item["title"].casefold() \
                     and search.strip().casefold() not in str(row["title"]).casefold():
                 continue
@@ -787,6 +781,10 @@ class LibraryRepository:
             # Passing the library type includes every configured root for that library.
             for item in self.list_anime(library_type, folder_filter="preferred", sort_by="title"):
                 identity = (library_type, str(item["title_key"]))
+                if tag_type == "year":
+                    if item["release_year"].label.casefold() == needle:
+                        result.append(item)
+                    continue
                 source = self.metadata_override(*identity) or self.metadata_match(*identity)
                 if source is None:
                     continue
@@ -812,21 +810,11 @@ class LibraryRepository:
                         raw = [*(raw if isinstance(raw, list) else []), *production]
                     values = [str(value.get("name", "")) for value in raw
                               if isinstance(value, dict)] if isinstance(raw, list) else []
-                elif tag_type == "year":
-                    date = payload.get("first_air_date") or payload.get("release_date") or ""
-                    year = (payload.get("seasonYear") or
-                            (str(date)[:4] if date else None) or item.get("year"))
-                    if str(year or "").strip() != needle:
-                        continue
                 else:
-                    score = payload.get("averageScore")
-                    if isinstance(score, (int, float)):
-                        score = float(score) / 10
-                    else:
-                        score = payload.get("vote_average")
-                    if not isinstance(score, (int, float)):
+                    score = self._payload_rating(payload)
+                    if score is None:
                         continue
-                    item["rating"] = float(score)
+                    item["rating"] = score
 
                 if tag_type in {"genre", "studio"} and not any(
                         value.strip().casefold() == needle for value in values if value.strip()):
@@ -908,15 +896,19 @@ class LibraryRepository:
             payload = json.loads(match["payload_json"])
         except (TypeError, ValueError):
             return fallback
+        if not isinstance(payload, dict):
+            return fallback
         display_title = payload.get("seru_display_title")
         if isinstance(display_title, str) and display_title.strip():
             return preferred_display_title(display_title, fallback)
         provider = str(match["provider"])
         if provider == "anilist":
-            titles = payload.get("title") or {}
+            titles = payload.get("title")
+            titles = titles if isinstance(titles, dict) else {}
             candidate = titles.get("english") or titles.get("romaji")
         elif provider == "kitsu":
-            titles = payload.get("titles") or {}
+            titles = payload.get("titles")
+            titles = titles if isinstance(titles, dict) else {}
             candidate = titles.get("en") or payload.get("canonicalTitle")
         else:
             candidate = payload.get("title") or payload.get("name")
@@ -1068,7 +1060,7 @@ class LibraryRepository:
     # ------------------------------------------------------------------
 
     _CARD_SELECT = f"""SELECT t.title_id AS anime_id,t.title_id,t.library_type,t.title_key,
-                 t.display_title AS title,t.year,t.kind,COUNT(m.media_file_id) AS file_count,
+                 t.display_title AS title,t.year,{_CARD_KIND_SQL} AS kind,COUNT(m.media_file_id) AS file_count,
                  COUNT(DISTINCT m.episode_id) AS episode_count,COUNT(DISTINCT m.movie_id) AS movie_count,
                  COALESCE(SUM(m.file_size),0) AS total_size,MAX(m.discovered_at) AS latest_added,
                  MIN({_UNWATCHED_SQL}) AS unwatched_only
@@ -1082,31 +1074,47 @@ class LibraryRepository:
         if not isinstance(payload, dict):
             return None
         score = payload.get("averageScore")
-        if isinstance(score, (int, float)):
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
             value = float(score) / 10
         else:
             score = payload.get("vote_average")
-            if not isinstance(score, (int, float)):
+            if not isinstance(score, (int, float)) or isinstance(score, bool):
                 return None
             value = float(score)
-        return value if value > 0 else None
+        return value if math.isfinite(value) and 0 < value <= 10 else None
 
     def _decorate_title(self, item: dict[str, object]) -> dict[str, object]:
-        """Add poster, display title and favorite flag, the same way list_anime does."""
-        match = self.user_connection.execute(
-            """SELECT mm.provider,mm.provider_id,mm.artwork_path,mc.payload_json
-               FROM metadata_matches mm LEFT JOIN metadata_cache mc
-               ON mc.provider=mm.provider AND mc.provider_id=mm.provider_id
-               WHERE mm.library_type=? AND mm.title_key=?""",
-            (item["library_type"], item["title_key"]),
-        ).fetchone()
+        """Resolve cached metadata once for every title-card producer."""
+        identity = (str(item["library_type"]), str(item["title_key"]))
+        source = self.metadata_override(*identity) or self.metadata_match(*identity)
+        match = None
+        if source is not None:
+            cached = self.cached_metadata(str(source["provider"]), str(source["provider_id"]))
+            source_art = source["artwork_path"] if "artwork_path" in source.keys() else None
+            match = dict(cached) if cached else {
+                "provider": source["provider"], "payload_json": None, "artwork_path": source_art}
+            match["artwork_path"] = match.get("artwork_path") or source_art
+        item["release_year"] = resolve_release_year(
+            kind=str(item["kind"]), payload=match["payload_json"] if match else None,
+            indexed=item.get("year"))
+        if item["release_year"].value is None:
+            # Basenames only; conflicting explicit film years cannot date a whole title.
+            rows = self.connection.execute(
+                """SELECT m.relative_path FROM media_files m
+                   LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                   LEFT JOIN movies mv ON mv.movie_id=m.movie_id
+                   WHERE COALESCE(e.title_id,mv.title_id)=?""", (item["title_id"],))
+            years = {resolve_release_year(kind=str(item["kind"]), filename=row[0]).value for row in rows} - {None}
+            if len(years) == 1:
+                item["release_year"] = resolve_release_year(
+                    kind=str(item["kind"]), filename=f"({years.pop()})")
         item["artwork_path"] = match["artwork_path"] if match else None
         item["title"] = self._external_display_title(match, str(item["title"]))
         item["favorite"] = int(self.is_favorite(str(item["library_type"]), str(item["title_key"])))
         rank = rank_for(item["title"], item["title_key"])
         if rank is not None:
             item["personal_rank"] = rank
-        item["collection"] = "downloads" if item.pop("unwatched_only") else "watched"
+        item["collection"] = "downloads" if item.pop("unwatched_only", False) else "watched"
         return item
 
     def _title_cards(self, where: str = "", args: tuple[object, ...] = (),

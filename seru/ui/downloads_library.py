@@ -6,7 +6,8 @@ from pathlib import Path
 
 from ..library.summary import movie_line, show_line
 from ..config.settings import Settings, UNWATCHED_SUBFOLDERS
-from .library_cards import personal_rank_link, poster_picture
+from .library_cards import artwork_inset, personal_rank_link, poster_picture
+from ..presentation.cards import TitleCardData
 from .library_data import open_repository
 from .library_format import format_size
 from .library_gi import Adw, Gdk, GLib, Gtk, Pango
@@ -15,11 +16,11 @@ from .library_style import WIDE_CARD_WIDTH, WIDE_POSTER_H, WIDE_POSTER_W
 _SORT_OPTIONS = (("Title", "title"), ("Recently Added", "recent"),
                  ("Most Episodes", "episodes"), ("Largest", "size"))
 _CARD_CSS = b"""
-button.wide-card { border-radius: 12px; padding: 8px; }
+button.wide-card { border-radius: 12px; padding: 0; }
 flowbox.wide-grid > flowboxchild { padding: 0; }
-.wide-title { font-size: 15px; font-weight: 600; }
-.wide-line { font-size: 13px; font-weight: 400; }
-.wide-size { font-size: 12px; font-weight: 400; }
+.wide-title { font-size: 1.15em; font-weight: 600; }
+.wide-line { font-size: 1em; font-weight: 400; }
+.wide-size { font-size: 0.92em; font-weight: 400; }
 .in-library { background-color: alpha(@accent_bg_color, 0.35); border-radius: 999px; padding: 1px 9px; font-size: 11px; font-weight: 700; }
 """
 _css_provider: Gtk.CssProvider | None = None
@@ -45,16 +46,10 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
               on_open_personal_favorites: Callable[[], None] | None = None) -> Gtk.Button:
     """Build one horizontal poster card for a Downloads & Unwatched title."""
     _install_css()
-    title = str(anime["title"])
+    data = TitleCardData.from_record(anime)
+    title = data.title
     unwatched = [row for row in files if row["unwatched"]]
-    if anime.get("library_type") == "movies" and not any(row["episode_id"] for row in unwatched):
-        year = anime.get("year") or next(
-            (row["movie_year"] for row in unwatched if row["movie_year"]), None)
-        line = movie_line(year, files)
-        if year:
-            title = title.removesuffix(f" ({year})")
-    else:
-        line = show_line(files)
+    line = movie_line(None, files) if data.kind == "movie" else show_line(files)
     in_library = len(unwatched) < len(files)
     size = format_size(int(anime["total_size"]))
 
@@ -66,14 +61,15 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     art.set_child(poster_picture(anime.get("artwork_path")))
     spacer = Gtk.Box()
     spacer.set_size_request(WIDE_POSTER_W, WIDE_POSTER_H)
-    poster = Gtk.Overlay(halign=Gtk.Align.START, valign=Gtk.Align.CENTER, hexpand=False)
+    poster = Gtk.Overlay(halign=Gtk.Align.START, valign=Gtk.Align.START, hexpand=False)
     poster.set_child(spacer)
     poster.add_overlay(art)
+    artwork_inset(poster, "poster", 8)
     content.append(poster)
 
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                   hexpand=True, valign=Gtk.Align.CENTER)
-    for value, style in ((title, "wide-title"), (line, "wide-line")):
+                   hexpand=True, valign=Gtk.Align.CENTER, margin_top=8, margin_bottom=8, margin_end=8)
+    for value, style in ((title, "wide-title"), (data.facts, "wide-line"), (line, "wide-line")):
         if not value:
             continue
         char_width = 20 if style == "wide-title" else 1
@@ -104,7 +100,7 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     button = Gtk.Button(child=content, hexpand=True)
     button.add_css_class("wide-card")
     button.set_tooltip_text("\n".join(filter(None, (
-        title, line, size, "Also in your watched library" if in_library else ""))))
+        title, data.facts, line, size, "Also in your watched library" if in_library else ""))))
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     return button
