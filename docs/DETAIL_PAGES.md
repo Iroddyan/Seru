@@ -41,3 +41,12 @@ Successful season caches expire after 90 days; a missing resource is retried
 after one day. Other network/provider failures retain stale names and remain
 retryable. Cache writes are optional for displaying fetched names. Episode group
 selection and the title/generation guard for asynchronous updates remain intact.
+
+## Watching membership
+
+The detail header exposes Add to Watching / Remove from Watching independently
+of the starred Favorites control. Membership changes do not launch playback or
+move files. The operation runs off the interface thread, disables duplicate
+requests, and updates the label only after success. Returning from a title
+opened through Watching restores that page and its filters. Mark as Watched,
+which can change media placement, remains a separate M6 workflow.

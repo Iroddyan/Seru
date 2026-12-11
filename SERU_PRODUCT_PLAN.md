@@ -12,26 +12,26 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | --- | --- |
 | Libraries | Four types, configurable roots, additional Animated Movies roots, watched/unwatched locations |
 | Setup | Local display name, location selection, optional starter folders, saved settings |
-| Browsing | Home, library cards, search, sorting, details, genres, studios, rankings, statistics |
+| Browsing | Home, user-managed Watching, shared library/title cards, search, sorting, details, genres, studios, rankings, statistics |
 | Favorites | Starred favorites and a separate ranked Personal Favorites list with comparison/edit history |
 | Playback | Celluloid launch and launch history; no captured resume positions |
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
 | Settings | Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls; independent Apply/reset behavior |
-| Incomplete | Watching page, Release Years page, in-app review correction, uniform card metadata/spacing |
+| Incomplete | Years page, in-app review correction, file-moving Mark as Watched, further organization hardening |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
 
 ## Decisions for this cycle
 
-The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list** and **Cartoons for series / Animated Movies for non-Anime films, preserving Watched/Unwatched placement**. M1 now establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). M2 applies the naming, typography, navigation, and Settings work; shared card rendering remains pending in M3. Other additions and workflows remain recommendations unless marked confirmed.
+The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list** and **Cartoons for series / Animated Movies for non-Anime films, preserving Watched/Unwatched placement**. M1 now establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). M2 delivered naming, typography, navigation, and Settings work; M3 delivered shared card rendering; M4 delivers Watching. Other additions and workflows remain recommendations unless marked confirmed.
 
 ### Watching
 
 **Confirmed:** A dedicated Watching page contains titles the user explicitly adds. This supersedes the historical folder-driven Watching proposal. Launches and folder names do not change membership.
 
-Recommended first version:
+Implemented first version in M4:
 
 - Put Watching directly after Home.
 - Add consistent `Add to Watching` and `Remove from Watching` actions to details and card menus.
@@ -205,7 +205,7 @@ M1 and M2 are **Implemented and verified**; M3–M7 are **Planned**. Follow the 
 - Settings shows session results and recent recorded operations. A compact global activity indicator opens that page and retains visible errors while Settings is closed. Organization failures remain visible after follow-up scans.
 - Cancellation is available for matching/artwork and detail workers after the current title. Cancelling matching suppresses automatic follow-up jobs. Scan/file-operation cancellation is not offered by the current backends.
 - Saving profile, appearance, or Advanced preferences does not launch unrelated scans or network work. Behavior applies monitoring changes without an immediate scan; applying library locations reconciles the configuration.
-- M1 names are applied to navigation, Settings, setup, common commands, rankings, and comparison controls. Watching's page and Mark as Watched still belong to later milestones.
+- M1 names are applied to navigation, Settings, setup, common commands, rankings, and comparison controls. Watching's page was delivered in M4; Mark as Watched remains M6 work.
 
 **Validation:** All 47 tests passed, including 13 UI integration cases with display access and temporary app data. Coverage includes font persistence/reset and failed saves; regular/bold loading and Japanese fallback for all four families; text scaling; independent settings groups; a real temporary-library scan from Settings; cancellation/follow-up suppression; history and persistent error visibility; restored selection; keyboard traversal; and a 1120×520 scrollable sidebar. Rendered previews were inspected for all four fonts, a 650×680 Settings window, maintenance, and increased text scaling. No live settings/databases/media were modified by validation. The UI tests skip in headless environments.
 
@@ -228,12 +228,19 @@ M1 and M2 are **Implemented and verified**; M3–M7 are **Planned**. Follow the 
 
 ### M4 — Watching
 
-- Add durable Watching membership to user data and a dedicated page after Home.
-- Add filters, search, empty/unavailable states, and consistent add/remove actions.
-- Reuse the shared title cards without deriving membership from launches or folders.
-- Preserve membership across rescans, index rebuilds, and title moves/reclassification.
+**Status: Implemented and verified, December 11, 2026.**
 
-**Complete when:** Users can manage Watching reliably and membership survives data lifecycle checks without implicit media moves. The file-moving Mark as Watched action is deferred to M6. Dependencies: M3.
+- Added a dedicated Watching destination immediately after Home, with shared title cards, global search, library/availability filters, Recently Added/Title sorting, and loading/error/empty/unavailable states. The all-library title picker is searchable and caps rendered matches at 200 while searching the full indexed set.
+- Add/remove actions are available on title details and shared indexed-title card menus (secondary click, Menu, Shift+F10). The Watching page has Add Titles, per-entry Remove, Refresh, and Relink Title for unavailable entries. Failed writes retain the current state and restore controls.
+- User database schema 5 stores Watching separately from the rebuildable index, Favorites, ranked favorites, launch history, and file placement. Existing user databases receive the standard pre-migration backup. Membership has a stable UUID, original added date, last-known card facts, identity aliases, and file associations; no index ID is used as durable identity.
+- Rescans, index rebuilds, root/side changes, and unavailable files preserve membership. Available cards open the side with accessible files. Unavailable titles retain snapshots without fabricated index IDs and can still be removed.
+- Unavailable entries reconnect automatically only when unchanged device/inode/size/nanosecond-modification identity identifies one indexed title and there is no conflicting membership. Available originals are not reassigned from copies/hardlinks. Ambiguous cases and copies across filesystems use explicit Relink Title; this retains membership ID/date and aliases and rejects conflicting memberships. Names alone never establish associations.
+- Watching page/picker queries, filesystem checks, and membership writes run off the GTK thread. Search/filter/sort reuse loaded records, load generations reject stale results, pending mutations are guarded, and stable identity checks prevent stale index IDs from changing an unrelated title. Closing the window invalidates pending page updates.
+- Watching starts empty and changes only through explicit membership actions; launches and scans do not infer progress or completion. No media files are moved. The file-moving Mark as Watched action remains deferred to M6; broader association transfer for organization remains M5 work.
+
+**Validation:** All 95 tests passed, including 27 display-backed interface cases under OpenGL. Fourteen new repository/lifecycle cases and eight interface cases cover migration/backups, idempotence, non-inference from favorites/launches, a real scanner run, changed index IDs, missing roots, side selection, rename/reclassification, ambiguous/copy identities, explicit relinking/conflicts, stale-ID protection, navigation, detail/picker/card actions, search/filter/sort, error recovery, off-thread checks, stale results, and 150% text scaling in a short window. Rendered populated/filtered/unavailable/picker/detail layouts were inspected. A temporary-copy compatibility check migrated all 259 existing titles, produced the expected backup, and exercised two available Watching memberships. Live database modification times remained unchanged; no live settings, caches, media, or membership were changed by validation.
+
+**Complete when:** Users can manage Watching reliably and membership survives data lifecycle checks without implicit media moves. Dependencies: M3. **Met.**
 
 ### M5 — Safe Organization
 

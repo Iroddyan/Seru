@@ -8,7 +8,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 Baseline: **Commit-017** (`62b529b`). Reviewed **December 11, 2026**.
 
-Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, and an editable Personal Favorites ranking.
+Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
 Seru launches Celluloid and records launches. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, Basic and PIN-gated Advanced Settings, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
@@ -22,7 +22,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 
 | Area | Direction | Status |
 | --- | --- | --- |
-| Watching | A persistent list the user manages | Confirmed; implementation pending |
+| Watching | A persistent list the user manages | Implemented and verified in M4 |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
 | Release years | Show the release year on every title-card surface | Implemented and verified in M3 |
@@ -31,9 +31,9 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | Top- and left-aligned sidebar, even spacing, maintenance actions moved to Settings | Implemented and verified in M2 |
 
-M1, M2, and M3 are implemented. Fonts, navigation, Settings maintenance controls,
-and shared title-card metadata and artwork rules are active; no
-media migration has been performed.
+M1 through M4 are implemented. Fonts, navigation, Settings maintenance controls,
+shared title-card rules, and the user-managed Watching list are active.
+Media migration remains planned.
 
 ### Milestones
 
@@ -42,7 +42,7 @@ media migration has been performed.
 | M1 — Design Foundations | Naming, shared card rules, release-year handling, artwork variants, font preparation | Implemented and verified |
 | M2 — Appearance and Navigation | Font selection, sidebar alignment, maintenance controls in Settings | Implemented and verified |
 | M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Implemented and verified |
-| M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Planned |
+| M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Implemented and verified |
 | M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and agreed correction tools | Planned |
 | M6 — Library Organization | Reviewed Cartoon/animated-film migration and optional Mark as Watched workflow | Planned |
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
@@ -79,6 +79,17 @@ M2 verification: **47 tests passed**, including **13 display-backed integration 
 - Years have a dedicated line on compact portrait/backdrop cards. Metadata wraps within fixed card widths, and card text honors larger system text sizes. Detail heroes and episode thumbnails retain their existing layouts.
 
 M3 verification: **60 tests passed**, including **19 display-backed interface cases**. Populated fixtures were rendered and inspected at normal and 150% text size with long/Japanese titles, missing artwork, mixed content, inset backdrops, and comparison choices. A read-only check accepted **259 existing titles** (257 cached provider years, two unknowns), plus Home/favorites/ranking records. Validation used temporary app fixtures and did not modify live settings, databases, or media. The dedicated Years page and year-correction controls remain scheduled for M7.
+
+### M4 delivery
+
+- Watching sits directly after Home. Add titles through **Add Titles…**, **Add to Watching** on title details, or the card menu (secondary click, Menu key, or Shift+F10). Remove membership from details/card menus or the Watching page; media files stay in place.
+- The page reuses shared title cards and provides search, library/availability filters, Recently Added/Title sorting, and clear empty, filtered-empty, loading, error, and unavailable states. The searchable picker covers all indexed libraries and displays up to 200 matches at once.
+- Membership is explicit and separate from Favorites, Personal Favorites, launches, and Watched/Unwatched placement. The initial list is empty. Opening titles and moving files between sides do not add or remove membership.
+- User database schema 5 stores stable membership IDs, saved title facts, identity aliases, and file associations. The existing migration path backs up an older user database before upgrading it. Index rebuilds and missing roots retain entries and their original added dates; unavailable entries show last-known facts and remain removable.
+- Unambiguous moves/renames/reclassification reconnect through unchanged file identity while preserving membership. **Relink Title…** explicitly reconnects unavailable entries after a copy to another filesystem or an ambiguous change. Similar names alone do not merge titles; relinking refuses a title already in another Watching entry.
+- Watching page/picker loading, availability checks, and membership writes run outside the interface thread. Search/filter changes use loaded records; stale results are ignored, duplicate actions are guarded, and failed writes preserve membership and restore controls.
+
+M4 verification: **95 tests passed**, including **27 display-backed interface cases** under OpenGL. New coverage includes schema-4 upgrades/backups, explicit/idempotent membership, an actual scanner run, rebuilds with changed index IDs, missing roots, side changes, rename/reclassification, ambiguous hardlinks, explicit relinking/conflicts, stale-ID protection, picker/search/filter/sort behavior, keyboard card actions, failed writes, background availability checks, stale results, and a short window at 150% text size. Populated page/picker/detail/unavailable previews were inspected. A migration check on temporary copies accepted all **259 existing titles**, created the expected upgrade backup, and verified two available test memberships; live database modification times stayed unchanged. No live settings, caches, media, or membership were changed by validation. The file-moving **Mark as Watched…** workflow remains M6 work.
 
 ## Run locally
 
@@ -122,7 +133,7 @@ Runtime follow-up verification: **73 tests passed**, including all **19 interfac
 python -m unittest discover -s tests -v
 ```
 
-Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. The 19 M2/M3 interface cases skip automatically when no display is available. To run them with an in-memory desktop-settings backend:
+Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. The 27 M2–M4 interface cases skip automatically when no display is available. To run them with an in-memory desktop-settings backend:
 
 ```bash
 GSETTINGS_BACKEND=memory python -m unittest discover -s tests -v
@@ -150,7 +161,7 @@ Seru honors XDG directory variables. Defaults are:
 
 - Settings: `~/.config/seru/settings.json`.
 - Rebuildable index: `~/.local/share/seru/index.db`.
-- Durable user data: `~/.local/share/seru/user.db`.
+- Durable user data: `~/.local/share/seru/user.db` (schema 5 includes Watching membership, snapshots, and identity/file associations).
 - Organization manifests: `~/.local/share/seru/operations/`.
 - Artwork: `~/.local/share/seru/artwork/`.
 - Episode thumbnails and titles: `~/.cache/seru/`.
@@ -167,7 +178,7 @@ Selected faces and licenses are prepared under `assets/fonts/`, with a [catalog 
 - Keep scans, probes, network work, directory walks, and expensive queries off the GTK main thread. Marshal interface updates through GLib.
 - Reuse metadata for unchanged files. Isolate per-file errors and send uncertain classifications to review.
 - Preserve index entries when roots are unavailable or directory walks are incomplete.
-- Preserve favorites, activity, preferences, overrides, corrections, and future Watching membership across index rebuilds and moves between libraries.
+- Preserve favorites, activity, preferences, overrides, corrections, and Watching membership across index rebuilds and moves between libraries.
 - Use subprocess argument arrays, never shell strings.
 - Preserve Anime parsing regressions: absolute numbering, optional season tokens, forced-movie exceptions, arc/cour grouping, and manual-review exclusions. Renamer-only skip rules must not exclude titles from indexing.
 - Keep core browsing and scanning independent of online services.

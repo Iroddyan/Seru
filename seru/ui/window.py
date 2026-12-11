@@ -24,10 +24,12 @@ from .personal_favorites import PersonalFavoritesPage
 from .rankings import RankingsPage
 from .genres import GenresPage
 from .library import AnimeDetailPage
+from .library_data import open_repository
 from .downloads_library import (DownloadsLibraryPage,
                                 empty_description as downloads_empty_description)
 from .tag_results import TagResultsPage
 from .watched_library import WatchedLibraryPage
+from .watching import WatchingPage, watching_task
 from .sync_controls import SyncControl
 from .review import ScanReviewPage
 from ..library.organizer import OrganizationPlan, apply_plan, build_plan, undo_manifest
@@ -174,6 +176,9 @@ class SeruWindow(Adw.ApplicationWindow):
             title="Coming soon", description="This section is a placeholder for now.",
             icon_name="view-list-symbolic",
         )
+        self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
+        self._watching_busy = set()
+        self._closing = False
         self.home_page.display_name = self.settings.data.get("display_name", "")
         self.stack.add_named(self.setup_page, "setup")
         self.stack.add_named(self.watched_library_page, "watched-library")
@@ -183,12 +188,14 @@ class SeruWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.statistics_page, "statistics")
         self.stack.add_named(self.studios_page, "studios")
         self.stack.add_named(self.home_page, "home")
+        self.stack.add_named(self.watching_page, "watching")
         self.stack.add_named(self.review_page, "review")
         self.stack.add_named(self.genres_page, "genres")
         self.stack.add_named(self.personal_favorites_page, "personal-favorites")
         self.stack.add_named(self.rankings_page, "rankings")
         self.stack.add_named(self.placeholder_page, "placeholder")
-        self.set_content(toolbar)
+        self.toasts = Adw.ToastOverlay(child=toolbar)
+        self.set_content(self.toasts)
 
         if self._building_setup:
             toolbar.set_content(self.stack)
@@ -251,6 +258,9 @@ class SeruWindow(Adw.ApplicationWindow):
         home_row = self._navigation_row(DESTINATIONS["home"], "go-home-symbolic")
         home_row.view_name = "home"
         self.home_navigation.append(home_row)
+        watching_row = self._navigation_row(DESTINATIONS["watching"], "media-playback-start-symbolic")
+        watching_row.view_name = "watching"
+        self.home_navigation.append(watching_row)
         personal_row = self._navigation_row(DESTINATIONS["personal-favorites"], "starred-symbolic")
         personal_row.view_name = "personal-favorites"
         self.home_navigation.append(personal_row)
@@ -303,6 +313,7 @@ class SeruWindow(Adw.ApplicationWindow):
         navigation.connect("row-activated", lambda _list, row:
                            self._open_settings() if row.view_name == "settings" else None)
         self.navigation_rows["home"] = home_row
+        self.navigation_rows["watching"] = watching_row
         self.navigation_rows["personal-favorites"] = personal_row
         sidebar_content.append(navigation)
         sidebar_content.append(Gtk.Separator())
@@ -617,6 +628,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.stack.set_visible_child_name("tag-results")
         elif self.active_view == "home":
             self.show_home()
+        elif self.active_view == "watching":
+            self.show_watching()
         elif self.active_view == "statistics":
             self.show_statistics()
         elif self.active_view == "studios":
@@ -654,6 +667,48 @@ class SeruWindow(Adw.ApplicationWindow):
         self.search.set_visible(False)
         self.home_page.reload()
         self.stack.set_visible_child_name("home")
+
+    def show_watching(self) -> None:
+        self.active_view = "watching"
+        self._select_navigation("watching")
+        self.search.set_visible(True)
+        self.watching_page.set_search(self.search.get_text())
+        self.watching_page.reload()
+        self.stack.set_visible_child_name("watching")
+
+    def watching_action_label(self, title_id: int) -> str:
+        with open_repository(self.database_path) as repository:
+            row = repository.connection.execute(
+                "SELECT library_type,title_key FROM titles WHERE title_id=?", (title_id,)).fetchone()
+            active = row is not None and repository.is_watching(*row)
+        return ACTIONS["remove_from_watching"] if active else ACTIONS["add_to_watching"]
+
+    def toggle_title_watching(self, title_id: int, identity: tuple[str, str] | None = None) -> None:
+        if title_id in self._watching_busy:
+            return
+        self._watching_busy.add(title_id)
+        if self.detail_page.anime_id == title_id:
+            self.detail_page.watching_button.set_sensitive(False)
+        def work(repository):
+            row = repository.connection.execute(
+                "SELECT library_type,title_key FROM titles WHERE title_id=?", (title_id,)).fetchone()
+            if row is None:
+                raise ValueError("This title is no longer indexed.")
+            return repository.set_watching(title_id, not repository.is_watching(*row), expected_identity=identity)
+        def done(active, error):
+            self._watching_busy.discard(title_id)
+            if self._closing:
+                return
+            if self.detail_page.anime_id == title_id:
+                self.detail_page.watching_button.set_sensitive(True)
+                if error is None:
+                    self.detail_page.watching = active
+                    self.detail_page._update_watching_button()
+            self.toasts.add_toast(Adw.Toast.new(f"Could not update Watching: {error}" if error else
+                                              "Added to Watching" if active else "Removed from Watching"))
+            if error is None and self.active_view == "watching":
+                self.watching_page.reload()
+        watching_task(self.database_path, work, done)
 
     def show_personal_favorites(self) -> None:
         self.active_view = "personal-favorites"
@@ -699,6 +754,8 @@ class SeruWindow(Adw.ApplicationWindow):
         view = row.view_name
         if view == "home":
             self.show_home()
+        elif view == "watching":
+            self.show_watching()
         elif view == "personal-favorites":
             self.show_personal_favorites()
         elif view == "studio":
@@ -740,6 +797,8 @@ class SeruWindow(Adw.ApplicationWindow):
                                                 favorites_only=self.favorites_only)
         elif self.stack.get_visible_child_name() == "studios":
             self.studios_page.reload(self.search.get_text())
+        elif self.stack.get_visible_child_name() == "watching":
+            self.watching_page.set_search(self.search.get_text())
         elif self.stack.get_visible_child_name() == "genres":
             self.genres_page.reload(self.search.get_text())
 
@@ -1241,6 +1300,8 @@ class SeruWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def do_close_request(self) -> bool:
+        self._closing = True
+        self.watching_page.stop()
         if self._settings_window is not None:
             self._settings_window.destroy()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):

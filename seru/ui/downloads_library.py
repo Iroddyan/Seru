@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..library.summary import movie_line, show_line
 from ..config.settings import Settings, UNWATCHED_SUBFOLDERS
-from .library_cards import artwork_inset, personal_rank_link, poster_picture
+from .library_cards import attach_watching_menu, artwork_inset, personal_rank_link, poster_picture
 from ..presentation.cards import TitleCardData
 from .library_data import open_repository
 from .library_format import format_size
@@ -103,6 +103,7 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
         title, data.facts, line, size, "Also in your watched library" if in_library else ""))))
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
+    attach_watching_menu(button, title_id, (data.library_type, data.title_key))
     return button
 
 

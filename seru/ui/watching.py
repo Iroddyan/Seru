@@ -1,0 +1,268 @@
+"""The user-managed Watching page and offline title picker."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
+from ..presentation.cards import TitleCardData
+from ..presentation.wording import ACTIONS
+from .library_background import run_in_pool
+from .library_cards import poster_card, unavailable_title_card
+from .library_data import open_repository
+from .library_gi import Adw, Gtk, Pango
+
+
+def watching_task(database_path: Path, work: Callable, done: Callable) -> None:
+    """Keep database/stat work off GTK; return expected failures to the controls."""
+    def run():
+        try:
+            with open_repository(database_path) as repository:
+                return work(repository), None
+        except Exception as error:
+            return None, str(error)
+    run_in_pool(run, lambda outcome: done(*outcome), "Watching update")
+
+
+def _clear(box):
+    while child := box.get_first_child():
+        box.remove(child)
+
+
+class WatchingPicker(Adw.Dialog):
+    def __init__(self, database_path: Path, on_changed: Callable[[], None],
+                 *, watching_id: str | None = None) -> None:
+        super().__init__(title="Relink Title" if watching_id else "Add Titles", content_width=620, content_height=620)
+        self.database_path, self.on_changed, self.watching_id = database_path, on_changed, watching_id
+        self.records = []
+        self.busy = False
+        self._closing = False
+        self.connect("closed", lambda *_: setattr(self, "_closing", True))
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                       margin_start=18, margin_end=18, margin_top=12, margin_bottom=18)
+        self.search = Gtk.SearchEntry(placeholder_text="Search All Libraries")
+        self.search.connect("search-changed", lambda *_: self._fill())
+        body.append(self.search)
+        self.status = Gtk.Label(label="Loading titles…", wrap=True, xalign=0)
+        self.status.add_css_class("dim-label")
+        body.append(self.status)
+        self.rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.rows.add_css_class("boxed-list")
+        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.rows)
+        body.append(scroll)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        watching_task(database_path, lambda repo: repo._title_cards(), self._loaded)
+
+    def close(self):
+        if not self._closing:
+            self._closing = True
+            super().close()
+
+    def _loaded(self, records, error):
+        if self._closing:
+            return
+        if error:
+            self.status.set_label(f"Could not load titles: {error}")
+            return
+        self.records = records
+        self._fill()
+
+    def _fill(self):
+        _clear(self.rows)
+        needle = self.search.get_text().strip().casefold()
+        found = [record for record in self.records
+                 if not needle or needle in str(record["title"]).casefold()
+                 or needle in str(record["title_key"]).casefold()]
+        self.status.set_label("No matching titles" if not found else
+                              "All matching titles are already in Watching." if all(record.get("watching") for record in found) else
+                              (f"Showing 200 of {len(found)} titles. Refine the search." if len(found) > 200 else
+                               "Choose the title to reconnect." if self.watching_id else "Add titles from any library."))
+        for record in found[:200]:
+            data = TitleCardData.from_record(record)
+            row = Adw.ActionRow(title=data.title, subtitle=f"{data.facts} · {LIBRARY_LABELS[data.library_type]}")
+            row.set_use_markup(False)
+            row.set_title_lines(2)
+            row.set_subtitle_lines(2)
+            button = Gtk.Button(label="In Watching" if record.get("watching") else "Relink" if self.watching_id else "Add",
+                                valign=Gtk.Align.CENTER)
+            button.set_sensitive(not record.get("watching") and not self.busy)
+            button.set_tooltip_text(ACTIONS["add_to_watching"] if not self.watching_id else "Relink Title")
+            button.connect("clicked", lambda _button, item=record: self._choose(item))
+            row.add_suffix(button)
+            self.rows.append(row)
+
+    def _choose(self, record):
+        if self.busy:
+            return
+        self.busy = True
+        self.search.set_sensitive(False)
+        self.rows.set_sensitive(False)
+        def done(_result, error):
+            self.busy = False
+            self.search.set_sensitive(True)
+            self.rows.set_sensitive(True)
+            if error:
+                self.status.set_label(f"Could not update Watching: {error}")
+                return
+            record["watching"] = True
+            self.on_changed()
+            if self._closing:
+                return
+            if self.watching_id:
+                self.close()
+            else:
+                self._fill()
+        watching_task(self.database_path,
+                      lambda repo: repo.relink_watching(self.watching_id, int(record["title_id"]),
+                                                       expected_identity=(record["library_type"], record["title_key"]))
+                      if self.watching_id else repo.set_watching(int(record["title_id"]), True,
+                                             expected_identity=(record["library_type"], record["title_key"])), done)
+
+
+class WatchingPage(Gtk.Box):
+    def __init__(self, database_path: Path, on_open: Callable, on_open_personal_favorites: Callable | None = None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.database_path, self.on_open = database_path, on_open
+        self.on_open_personal_favorites = on_open_personal_favorites
+        self.records, self.search_text = [], ""
+        self._generation = 0
+        self._closed = False
+        self._busy_ids = set()
+        header = Gtk.Box(spacing=12, margin_start=18, margin_end=18, margin_top=18)
+        title = Gtk.Label(label="Watching", xalign=0, hexpand=True)
+        title.add_css_class("title-1")
+        header.append(title)
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Watching")
+        refresh.connect("clicked", lambda *_: self.reload())
+        header.append(refresh)
+        self.add_button = Gtk.Button(label="Add Titles…")
+        self.add_button.add_css_class("suggested-action")
+        self.add_button.connect("clicked", lambda *_: self.open_picker())
+        header.append(self.add_button)
+        self.append(header)
+        description = Gtk.Label(label="Titles you’re watching. You manage this list.", xalign=0, wrap=True,
+                                margin_start=18, margin_end=18)
+        description.add_css_class("dim-label")
+        self.append(description)
+        controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
+                               min_children_per_line=1, max_children_per_line=4,
+                               column_spacing=12, row_spacing=8, margin_start=14, margin_end=14)
+        self.library_filter = Gtk.DropDown.new_from_strings(["All Libraries", *[LIBRARY_LABELS[key] for key in LIBRARY_TYPES]])
+        self.availability_filter = Gtk.DropDown.new_from_strings(["All Titles", "Available", "Unavailable"])
+        self.sort = Gtk.DropDown.new_from_strings(["Recently Added", "Title"])
+        for label, widget in (("Library", self.library_filter), ("Availability", self.availability_filter), ("Sort", self.sort)):
+            box = Gtk.Box(spacing=8)
+            box.append(Gtk.Label(label=label))
+            box.append(widget)
+            widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            controls.append(box)
+            widget.connect("notify::selected", lambda *_: self._fill())
+        self.append(controls)
+        self.status = Gtk.Label(xalign=0, wrap=True, margin_start=18, margin_end=18)
+        self.status.add_css_class("dim-label")
+        self.append(self.status)
+        self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                min_children_per_line=1, max_children_per_line=30,
+                                row_spacing=18, column_spacing=18, valign=Gtk.Align.START,
+                                margin_start=18, margin_end=18, margin_top=6, margin_bottom=18)
+        self.empty = Adw.StatusPage(title="Nothing in Watching", icon_name="view-list-symbolic",
+                                   description="Add titles from your library using Add Titles or Add to Watching on a title page.")
+        self.content = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
+        self.content.add_named(self.empty, "empty")
+        self.content.add_named(Gtk.ScrolledWindow(child=self.grid, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
+        self.append(self.content)
+
+    def open_picker(self, watching_id: str | None = None):
+        self.picker = WatchingPicker(self.database_path, self.reload, watching_id=watching_id)
+        self.picker.present(self)
+
+    def set_search(self, text: str):
+        self.search_text = text
+        self._fill()
+
+    def stop(self):
+        self._closed = True
+        self._generation += 1
+        if hasattr(self, "picker"):
+            self.picker.close()
+
+    def reload(self):
+        if self._closed:
+            return
+        self._generation += 1
+        generation = self._generation
+        self.status.set_label("Loading Watching…")
+        def done(records, error):
+            if generation != self._generation:
+                return
+            if error:
+                self.status.set_label(f"Could not load Watching: {error}. Choose Refresh to try again.")
+                return
+            self.records = records
+            self._fill()
+        watching_task(self.database_path, lambda repo: repo.watching_entries(), done)
+
+    def _fill(self):
+        _clear(self.grid)
+        library_index = self.library_filter.get_selected()
+        library = LIBRARY_TYPES[library_index - 1] if library_index else None
+        availability = self.availability_filter.get_selected()
+        needle = self.search_text.strip().casefold()
+        records = [entry for entry in self.records
+                   if (not library or entry["snapshot"]["library_type"] == library)
+                   and (not availability or entry["available"] == (availability == 1))
+                   and (not needle or needle in entry["snapshot"]["title"].casefold()
+                        or needle in entry["snapshot"]["title_key"].casefold())]
+        if self.sort.get_selected() == 1:
+            records.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
+        self.status.set_label(f"{len(records)} title{'s' if len(records) != 1 else ''}" +
+                              (f" · {len(self.records)} in Watching" if len(records) != len(self.records) else ""))
+        if not records:
+            self.empty.set_title("No Matching Titles" if self.records else "Nothing in Watching")
+            self.empty.set_description("Try another filter or clear the search." if self.records else
+                                       "Add titles from your library using Add Titles or Add to Watching on a title page.")
+            self.content.set_visible_child_name("empty")
+            return
+        self.content.set_visible_child_name("results")
+        for entry in records:
+            card = entry["card"]
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.START, valign=Gtk.Align.START)
+            if card:
+                box.append(poster_card(card, lambda title_id, side=card.get("collection"): self.on_open(title_id, side),
+                                       self.on_open_personal_favorites))
+            else:
+                box.append(unavailable_title_card(entry["snapshot"], entry["reason"]))
+                relink = Gtk.Button(label="Relink Title…", tooltip_text="Choose the library title that belongs to this Watching entry")
+                relink.get_child().set_wrap(True)
+                relink.get_child().set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                relink.get_child().set_width_chars(1)
+                relink.get_child().set_max_width_chars(1)
+                relink.connect("clicked", lambda *_args, item=entry: self.open_picker(item["watching_id"]))
+                box.append(relink)
+            library = Gtk.Label(label=LIBRARY_LABELS[entry["snapshot"]["library_type"]],
+                                xalign=0, margin_start=6)
+            library.add_css_class("dim-label")
+            library.add_css_class("caption")
+            box.append(library)
+            remove = Gtk.Button(label="Remove", tooltip_text=ACTIONS["remove_from_watching"])
+            remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
+            remove.connect("clicked", lambda _button, item=entry: self.remove(item))
+            box.append(remove)
+            self.grid.append(box)
+
+    def remove(self, entry):
+        watching_id = entry["watching_id"]
+        if watching_id in self._busy_ids:
+            return
+        self._busy_ids.add(watching_id)
+        self._fill()
+        def done(_result, error):
+            self._busy_ids.discard(watching_id)
+            if error:
+                self._fill()
+                self.status.set_label(f"Could not update Watching: {error}")
+                return
+            self.reload()
+        watching_task(self.database_path, lambda repo: repo.remove_watching(watching_id), done)

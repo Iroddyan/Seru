@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import uuid
 
+from .watching import WatchingRepositoryMixin
 from .migrations import (
     backup_database,
     initialize_user_database,
@@ -81,7 +82,7 @@ def _codec_label(raw: str) -> str:
     return _CODEC_NAMES.get(key, key.upper())
 
 
-class LibraryRepository:
+class LibraryRepository(WatchingRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
     ``database_path`` is the rebuildable index. The adjacent ``user.db`` owns
@@ -938,6 +939,7 @@ class LibraryRepository:
             return None
         result = dict(row)
         result["favorite"] = int(self.is_favorite(row["library_type"], row["title_key"]))
+        result["watching"] = self.is_watching(row["library_type"], row["title_key"])
         rank = rank_for(row["title"], row["title_key"])
         if rank is not None:
             result["personal_rank"] = rank
@@ -1110,6 +1112,7 @@ class LibraryRepository:
                     kind=str(item["kind"]), filename=f"({years.pop()})")
         item["artwork_path"] = match["artwork_path"] if match else None
         item["title"] = self._external_display_title(match, str(item["title"]))
+        item["watching"] = self.is_watching(*identity)
         item["favorite"] = int(self.is_favorite(str(item["library_type"]), str(item["title_key"])))
         rank = rank_for(item["title"], item["title_key"])
         if rank is not None:

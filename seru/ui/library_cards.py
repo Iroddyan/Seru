@@ -176,6 +176,7 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
     button.set_tooltip_text(f"{title}\n{data.details}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
+    attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))
     return button
 
 
@@ -293,6 +294,7 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     button.set_tooltip_text(f"{title}\n{data.details}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
+    attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))
     return button
 
 
@@ -307,4 +309,80 @@ def poster_only_card(anime: Mapping[str, object], on_open: Callable[[int], None]
     button.set_tooltip_text(f"{anime['title']}\n{TitleCardData.from_record(anime).details}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
+    attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))
     return button
+
+
+def unavailable_title_card(snapshot: Mapping[str, object], reason: str) -> Gtk.Widget:
+    """Saved title facts without fabricating an index ID for a missing title."""
+    from ..presentation.wording import UNKNOWN_YEAR
+    install_detail_css()
+    title = str(snapshot["title"])
+    year = str(snapshot["year"]) if snapshot.get("year") else UNKNOWN_YEAR
+    details = str(snapshot.get("details") or year).removeprefix(year).removeprefix(" · ")
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    body.append(_poster_frame(snapshot.get("artwork_path")))
+    body.append(_card_text(title, details, None, None, None, year_label=year))
+    note = Gtk.Label(label="Unavailable", wrap=True, xalign=0, margin_start=6, margin_end=6, margin_bottom=6)
+    note.add_css_class("dim-label")
+    body.append(note)
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START)
+    card.add_css_class("card")
+    card.append(body)
+    card.set_tooltip_text(f"{title}\n{snapshot.get('details', year)}\n{reason}\nLast known title information")
+    return card
+
+
+def attach_watching_menu(widget: Gtk.Widget, title_id: int, identity: tuple[str, str]) -> None:
+    """A secondary-click / Shift+F10 action shared by current indexed-title cards."""
+    popover = None
+
+    def activate(*_args):
+        if popover is not None:
+            popover.popdown()
+        root = widget.get_root()
+        if hasattr(root, "toggle_title_watching"):
+            root.toggle_title_watching(title_id, identity)
+
+    def show(*_args):
+        nonlocal popover
+        root = widget.get_root()
+        if not hasattr(root, "watching_action_label"):
+            return False
+        try:
+            label = root.watching_action_label(title_id)
+        except Exception as error:
+            if hasattr(root, "toasts"):
+                from .library_gi import Adw
+                root.toasts.add_toast(Adw.Toast.new(f"Could not load Watching action: {error}"))
+            return True
+        if popover is None or popover.get_parent() is None:
+            popover = Gtk.Popover(autohide=True)
+            popover.set_parent(widget)
+            action = Gtk.Button(label=label)
+            action.add_css_class("flat")
+            action.connect("clicked", activate)
+            popover.set_child(action)
+            popover.connect("closed", lambda menu: menu.unparent() if menu.get_parent() else None)
+        else:
+            popover.get_child().set_label(label)
+        popover.popup()
+        return True
+
+    gesture = Gtk.GestureClick(button=3)
+    def pressed(controller, *_args):
+        controller.set_state(Gtk.EventSequenceState.CLAIMED)
+        show()
+    gesture.connect("pressed", pressed)
+    widget.add_controller(gesture)
+    keys = Gtk.EventControllerKey()
+    keys.connect("key-pressed", lambda _controller, key, _code, state:
+                 show() if key == Gdk.KEY_Menu or (key == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK) else False)
+    widget.add_controller(keys)
+
+    def unparent_menu(*_args):
+        if popover is not None and popover.get_parent() is not None:
+            popover.popdown()
+            if popover.get_parent() is not None:
+                popover.unparent()
+    widget.connect("unrealize", unparent_menu)

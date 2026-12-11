@@ -3,7 +3,8 @@
 Implemented December 11, 2026. This is the contract for M2's interface work and
 M3's card rollout. It establishes shared values and prepared assets; it does not
 claim that every existing screen had adopted them at M1. M2 and M3 adoption is
-now complete for the current interface and title-card surfaces.
+now complete for the current interface and title-card surfaces. M4 reuses them
+for Watching and its saved unavailable-title state.
 
 ## Vocabulary
 
@@ -129,7 +130,7 @@ including when multiple encodings are present.
 
 | Surface | Current renderer / entry point | Current data path or special case |
 | --- | --- | --- |
-| Watched grid, including favorite filter | `watched_library.py: WatchedLibraryPage._watched_poster_card` | `list_anime`; independent poster/text builder |
+| Watched grid, including favorite filter | `watched_library.py: WatchedLibraryPage._watched_poster_card` → `poster_card(fill=True)` | `list_anime`; shared responsive poster builder |
 | Unwatched grid, including favorite filter | `downloads_library.py: wide_card` | `list_anime` + `card_files`; `summary.show_line/movie_line` adds file-quality facts |
 | Home recent additions | `home.py: PosterRow.set_cards` → `library_cards.poster_card` | `home_recent_titles` |
 | Home recently opened | Same shared poster builder | `home_recently_opened` |
@@ -143,7 +144,7 @@ including when multiple encodings are present.
 | Personal Favorites starred/Honorable Mentions | `PersonalFavoritesPage.reload` → `poster_card` | Starred `list_anime` records with additional controls |
 | Favorites placement/comparison choices | `_PlacementDialog._choice` | `(title, caption, artwork)` tuples carry shared facts, or explicit unknown/unavailable facts |
 | Missing or dropped ranked entries | `_missing_tile`, `PersonalFavoritesPage._fill_dropped` | May have no indexed match; use unavailable/unknown metadata without inventing a title ID |
-| Future Watching page | M4, not yet present | Must reuse the contract and preserve unavailable collection entries |
+| Watching | `watching.py: WatchingPage` → `poster_card` / `unavailable_title_card` | `watching_entries`; available indexed cards or saved facts without invented index IDs |
 | Future Years page | M7, currently a placeholder | Must share year grouping with cards |
 
 Current title-card producers include repository `list_anime`, `_title_cards`,

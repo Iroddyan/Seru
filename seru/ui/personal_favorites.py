@@ -41,7 +41,7 @@ from ..favorites import (
 from ..library.summary import show_line
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
-from .library_cards import poster_card, poster_picture
+from .library_cards import attach_watching_menu, poster_card, poster_picture
 from .library_data import open_repository
 from .library_format import format_size
 from .library_gi import Adw, Gdk, Gtk, Pango
@@ -380,6 +380,7 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
         tooltip += f"\nIn Downloads: {waiting['line']}"
     button.set_tooltip_text(tooltip)
     button.connect("clicked", lambda _button: on_open())
+    attach_watching_menu(button, int(card["anime_id"]), (data.library_type, data.title_key))
     height = max(TILE_H, shade.measure(Gtk.Orientation.VERTICAL, TILE_MIN_W)[0] + 48)
     return _slot(_with_controls(button, controls), height)
 

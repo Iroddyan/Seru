@@ -1,0 +1,229 @@
+"""Watching UI integration with temporary files/databases and offline metadata."""
+from pathlib import Path
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from test_ui_m2 import HAS_DISPLAY
+import test_watching as watching_fixture
+
+if HAS_DISPLAY:
+    from gi.repository import Gdk, GLib, Gtk
+    from seru.config.settings import Settings
+    from seru.ui.window import SeruWindow
+    from seru.ui.library_cards import poster_card
+    from test_ui_m3 import children
+
+
+@unittest.skipUnless(HAS_DISPLAY, "M4 UI checks require a GTK display")
+class M4InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = watching_fixture.WatchingTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.settings = Settings(self.fixture.root / "settings.json")
+        self.settings.data.update(display_name="Tester", watch_changes=False,
+                                  scan_on_startup=False, probe_metadata=False,
+                                  libraries={key: str(self.fixture.root / "media" / key)
+                                             for key in ("anime", "tv", "movies", "cartoons")})
+        self.window = SeruWindow(settings=self.settings, database_path=self.fixture.database)
+        self.window.present()
+        self.page = self.window.watching_page
+        self.wait_for(lambda: self.window.get_width() > 0)
+        self.addCleanup(self.cleanup_window)
+        self.network = patch("seru.ui.library_detail.run_in_daemon_thread")
+        self.network.start()
+        self.addCleanup(self.network.stop)
+        self.pool = patch("seru.ui.library_detail.run_in_pool")
+        self.pool.start()
+        self.addCleanup(self.pool.stop)
+
+    def cleanup_window(self):
+        self.page._generation += 1
+        if hasattr(self.page, "picker"):
+            self.page.picker.close()
+        self.window.destroy()
+        self.pump()
+
+    @staticmethod
+    def pump():
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+
+    def wait_for(self, condition, seconds=5):
+        deadline = time.monotonic() + seconds
+        while not condition() and time.monotonic() < deadline:
+            self.pump()
+            time.sleep(.005)
+        self.pump()
+        self.assertTrue(condition())
+
+    def loaded(self):
+        self.wait_for(lambda: self.page.status.get_text() != "Loading Watching…")
+        self.assertNotIn("Could not load", self.page.status.get_text())
+
+    def add_fixture(self, title="Example", **kwargs):
+        title_id, path = self.fixture.index(title=title, **kwargs)
+        self.fixture.repo.set_watching(title_id, True)
+        return title_id, path
+
+    def labels(self, widget):
+        return [node.get_text() for node in children(widget) if isinstance(node, Gtk.Label)]
+
+    def test_navigation_order_empty_state_and_global_search(self):
+        rows = list(children(self.window.home_navigation))
+        named = [row.view_name for row in rows if hasattr(row, "view_name")]
+        self.assertEqual(named[:3], ["home", "watching", "personal-favorites"])
+        self.window.show_watching()
+        self.loaded()
+        self.assertEqual(self.window.active_view, "watching")
+        self.assertTrue(self.window.search.get_visible())
+        self.assertEqual(self.page.empty.get_title(), "Nothing in Watching")
+        self.assertTrue(self.page.add_button.get_sensitive())
+
+    def test_detail_add_remove_and_back_to_watching(self):
+        title_id, path = self.fixture.index()
+        self.window.show_watching()
+        self.loaded()
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        self.wait_for(lambda: detail.get_mapped())
+        self.assertEqual(self.window.stack.get_visible_child_name(), "detail")
+        self.assertEqual(detail.watching_button.get_label(), "Add to Watching")
+        detail.watching_button.emit("clicked")
+        self.wait_for(lambda: detail.watching_button.get_label() == "Remove from Watching")
+        self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
+        self.assertTrue(path.exists())
+        detail.on_back()
+        self.loaded()
+        self.assertEqual(self.window.stack.get_visible_child_name(), "watching")
+        self.assertEqual(len(self.page.records), 1)
+        self.window.show_title(title_id)
+        detail.watching_button.emit("clicked")
+        self.wait_for(lambda: detail.watching_button.get_label() == "Add to Watching")
+        self.assertFalse(self.fixture.repo.is_watching("tv", "example"))
+
+    def test_picker_search_add_and_duplicate_state(self):
+        self.fixture.index("First", relative="First/First S01E01.mkv")
+        self.fixture.index("Second", relative="Second/Second S01E01.mkv")
+        self.window.show_watching()
+        self.loaded()
+        self.page.open_picker()
+        picker = self.page.picker
+        self.wait_for(lambda: len(picker.records) == 2)
+        picker.search.set_text("Second")
+        picker._fill()
+        self.assertIn("Second", self.labels(picker.rows))
+        self.assertNotIn("First", self.labels(picker.rows))
+        add = next(node for node in children(picker.rows) if isinstance(node, Gtk.Button) and node.get_label() == "Add")
+        add.emit("clicked")
+        self.wait_for(lambda: self.fixture.repo.is_watching("tv", "second") and not picker.busy)
+        self.assertIn("In Watching", self.labels(picker.rows))
+        self.loaded()
+        self.assertEqual(len(self.page.records), 1)
+
+    def test_library_availability_search_and_sort_filters(self):
+        self.add_fixture("Zebra", relative="Zebra/Zebra S01E01.mkv")
+        _title_id, missing = self.add_fixture("Alpha", library="movies", relative="Alpha/Alpha.mkv")
+        missing.unlink()
+        self.window.show_watching()
+        self.loaded()
+        self.assertEqual(len(self.page.records), 2)
+        self.page.availability_filter.set_selected(2)
+        self.assertIn("Unavailable", self.labels(self.page.grid))
+        self.assertIn("Alpha", self.labels(self.page.grid))
+        self.assertNotIn("Zebra", self.labels(self.page.grid))
+        self.page.availability_filter.set_selected(0)
+        self.page.library_filter.set_selected(2)  # TV Shows
+        self.assertIn("Zebra", self.labels(self.page.grid))
+        self.assertNotIn("Alpha", self.labels(self.page.grid))
+        self.window.search.set_text("not found")
+        self.window._on_search_changed(self.window.search)
+        self.assertEqual(self.page.empty.get_title(), "No Matching Titles")
+        self.window.search.set_text("")
+        self.window._on_search_changed(self.window.search)
+        self.page.library_filter.set_selected(0)
+        self.page.sort.set_selected(1)
+        labels = self.labels(self.page.grid)
+        self.assertLess(labels.index("Alpha"), labels.index("Zebra"))
+
+    def test_unavailable_entry_can_be_relinked_and_removed(self):
+        _title_id, old_path = self.add_fixture()
+        original = self.fixture.entry()
+        old_path.unlink()
+        new_id, _ = self.fixture.index("Replacement", library="cartoons", relative="Replacement/Replacement S01E01.mkv")
+        self.window.show_watching()
+        self.loaded()
+        self.assertIn("Relink Title…", self.labels(self.page.grid))
+        self.page.open_picker(original["watching_id"])
+        picker = self.page.picker
+        self.wait_for(lambda: bool(picker.records))
+        record = next(record for record in picker.records if record["title_id"] == new_id)
+        picker._choose(record)
+        self.wait_for(lambda: not picker.busy)
+        self.loaded()
+        self.assertEqual(self.page.records[0]["watching_id"], original["watching_id"])
+        self.assertIn("Replacement", self.labels(self.page.grid))
+        self.page.remove(self.page.records[0])
+        self.wait_for(lambda: not self.page._busy_ids)
+        self.loaded()
+        self.assertEqual(self.page.empty.get_title(), "Nothing in Watching")
+
+    def test_keyboard_card_action_and_write_failure_restore_controls(self):
+        title_id, _ = self.fixture.index()
+        self.window._select_library("tv", scan=False)
+        card = next(node for node in children(self.window.watched_library_page.poster_grid)
+                    if isinstance(node, Gtk.Button) and node.has_css_class("poster-card"))
+        self.wait_for(lambda: card.get_realized())
+        controllers = card.observe_controllers()
+        keys = next(controllers.get_item(index) for index in range(controllers.get_n_items())
+                    if isinstance(controllers.get_item(index), Gtk.EventControllerKey))
+        self.assertTrue(keys.emit("key-pressed", Gdk.KEY_F10, 0, Gdk.ModifierType.SHIFT_MASK))
+        menu = next(node for node in children(card) if isinstance(node, Gtk.Popover))
+        self.assertEqual(menu.get_child().get_label(), "Add to Watching")
+        menu.get_child().emit("clicked")
+        self.wait_for(lambda: self.fixture.repo.is_watching("tv", "example") and not self.window._watching_busy)
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        with patch("seru.database.repository.LibraryRepository.set_watching", side_effect=OSError("locked")):
+            detail.watching_button.emit("clicked")
+            self.wait_for(lambda: not self.window._watching_busy)
+        self.assertTrue(detail.watching_button.get_sensitive())
+        self.assertEqual(detail.watching_button.get_label(), "Remove from Watching")
+        self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
+
+    def test_loading_ignores_old_results_and_stats_run_off_main_thread(self):
+        self.add_fixture()
+        from seru.database.watching import WatchingRepositoryMixin
+        original = WatchingRepositoryMixin._watching_token
+        threads = []
+        def token(file):
+            threads.append(threading.get_ident())
+            return original(file)
+        with patch.object(WatchingRepositoryMixin, "_watching_token", side_effect=token):
+            self.window.show_watching()
+            self.loaded()
+        self.assertTrue(threads)
+        self.assertNotIn(threading.get_ident(), threads)
+        callbacks = []
+        with patch("seru.ui.watching.watching_task", side_effect=lambda _path, _work, done: callbacks.append(done)):
+            self.page.reload()
+            self.page.reload()
+        callbacks[1]([], None)
+        callbacks[0]([{"bad": "stale"}], None)
+        self.assertEqual(self.page.records, [])
+
+    def test_short_window_and_large_text_remain_usable(self):
+        self.add_fixture("A Very Long 日本語 Title That Needs Several Lines", relative="Long/Long S01E01.mkv")
+        self.window.show_watching()
+        self.loaded()
+        settings = Gtk.Settings.get_default()
+        old = settings.get_property("gtk-xft-dpi")
+        self.addCleanup(settings.set_property, "gtk-xft-dpi", old)
+        settings.set_property("gtk-xft-dpi", 96 * 1024 * 3 // 2)
+        self.window.set_default_size(1120, 520)
+        self.wait_for(lambda: self.window.get_height() <= 520)
+        self.assertLessEqual(self.window.get_width(), 1120)
+        self.assertTrue(self.page.add_button.get_sensitive())
+        self.assertIn("Year Unknown", self.labels(self.page.grid))

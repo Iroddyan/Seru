@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 4
+USER_SCHEMA_VERSION = 5
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -116,6 +116,27 @@ END;
 
 USER_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS watching (
+    watching_id TEXT PRIMARY KEY,
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS watching_aliases (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    watching_id TEXT NOT NULL REFERENCES watching(watching_id) ON DELETE CASCADE,
+    PRIMARY KEY(library_type, title_key)
+);
+CREATE TABLE IF NOT EXISTS watching_files (
+    watching_id TEXT NOT NULL REFERENCES watching(watching_id) ON DELETE CASCADE,
+    device_id INTEGER NOT NULL,
+    inode INTEGER NOT NULL,
+    file_size INTEGER NOT NULL,
+    modified_ns INTEGER NOT NULL,
+    PRIMARY KEY(watching_id,device_id,inode,file_size,modified_ns)
+);
 CREATE TABLE IF NOT EXISTS favorites (
     library_type TEXT NOT NULL,
     title_key TEXT NOT NULL,

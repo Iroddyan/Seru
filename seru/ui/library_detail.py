@@ -609,6 +609,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.player_backend = player_backend or CelluloidBackend()
         self.anime_id: int | None = None
         self.favorite = False
+        self.watching = False
+        self.watching_identity = None
         self._episode_metadata_generation = 0
         self._metadata_detail_generation = 0
         self._episode_title_labels: dict[tuple[int, int], list[Gtk.Label]] = {}
@@ -642,6 +644,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite_button = self._build_header_button("non-starred-symbolic", "Add to Favorites")
         self.favorite_button.connect("clicked", self._toggle_favorite)
         header.pack_end(self.favorite_button)
+        self.watching_button = Gtk.Button(label=ACTIONS["add_to_watching"])
+        self.watching_button.connect("clicked", self._toggle_watching)
+        header.pack_end(self.watching_button)
         return header
 
     @staticmethod
@@ -704,13 +709,19 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._reset_view()
         data = self._read_title(anime_id, folder_filter)
         self.favorite_button.set_sensitive(data.anime is not None)
+        self.watching_button.set_sensitive(data.anime is not None)
         if data.anime is None:
             self.window_title.set_title("Title not found")
             self._set_playback_status("This title is no longer present in the library index.")
             self.favorite = False
+            self.watching = False
+            self._update_watching_button()
             self._update_favorite_button()
             return
         self._show_header(data)
+        self.watching_identity = (str(data.anime["library_type"]), str(data.anime["title_key"]))
+        self.watching = bool(data.anime["watching"])
+        self._update_watching_button()
         self.favorite = bool(data.anime["favorite"])
         self._update_favorite_button()
         self._populate_episodes(data.episodes, folder_filter)
@@ -873,6 +884,16 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                     label.set_tooltip_text(f"{full_title}\n{path}" if path else full_title)
 
     # Actions
+
+    def _update_watching_button(self) -> None:
+        label = ACTIONS["remove_from_watching"] if self.watching else ACTIONS["add_to_watching"]
+        self.watching_button.set_label(label)
+        self.watching_button.set_tooltip_text(label)
+
+    def _toggle_watching(self, _button: Gtk.Button) -> None:
+        root = self.get_root()
+        if self.anime_id is not None and hasattr(root, "toggle_title_watching"):
+            root.toggle_title_watching(self.anime_id, self.watching_identity)
 
     def _update_favorite_button(self) -> None:
         self.favorite_button.set_icon_name(

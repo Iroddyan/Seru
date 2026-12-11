@@ -189,7 +189,9 @@ class M2InterfaceTests(unittest.TestCase):
             gtk_settings.set_property("gtk-xft-dpi", round(96 * 1024 * 1.5))
             self.wait_for(lambda: self.window.activity_label.get_layout().get_pixel_size().height > normal_height)
             self.assertEqual(self.dialog.font_preview.get_layout().get_unknown_glyphs_count(), 0)
+            self.wait_for(lambda: self.dialog.name.get_mapped() and self.dialog.name.get_width() > 0)
             self.assertTrue(self.dialog.name.grab_focus())
+            self.pump()
             self.assertTrue(self.dialog.child_focus(Gtk.DirectionType.TAB_FORWARD))
         finally:
             gtk_settings.set_property("gtk-xft-dpi", original)
