@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..presentation.fonts import DEFAULT_FONT_KEY
+
 LIBRARY_TYPES = ("anime", "tv", "movies", "cartoons")
 LIBRARY_LABELS = {"anime": "Anime", "tv": "TV Shows", "movies": "Movies", "cartoons": "Cartoons"}
 # Subfolders of the "Unwatched folder" and the library each one belongs to.
@@ -27,7 +29,8 @@ class Settings:
         self.path = path or settings_path()
         self.data: dict[str, Any] = {
             "display_name": "", "last_library": "anime", "libraries": {},
-            "theme": "system", "watch_changes": True, "advanced_pin_hash": "",
+            "theme": "system", "font": DEFAULT_FONT_KEY,
+            "watch_changes": True, "advanced_pin_hash": "",
             "scan_on_startup": True,
         }
         try:

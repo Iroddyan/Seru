@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
+from ..presentation.wording import DESTINATIONS
 from .library_cards import poster_card
 from .library_data import open_repository
 from .library_gi import Adw, Gdk, Gtk
@@ -45,7 +46,7 @@ class RankingsPage(Gtk.Box):
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
                            margin_top=12, margin_bottom=8, margin_start=18, margin_end=18)
         heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-        title = Gtk.Label(label="Rankings", xalign=0)
+        title = Gtk.Label(label=DESTINATIONS["rankings"], xalign=0)
         title.add_css_class("tag-results-title")
         heading.append(title)
         self.count_label = Gtk.Label(xalign=0)
@@ -54,7 +55,7 @@ class RankingsPage(Gtk.Box):
         controls.append(heading)
         controls.append(Gtk.Label(label="Library"))
         self.library_filter = Gtk.DropDown(
-            model=Gtk.StringList.new(["All libraries", *(LIBRARY_LABELS[kind]
+            model=Gtk.StringList.new(["All Libraries", *(LIBRARY_LABELS[kind]
                                                           for kind in LIBRARY_TYPES)])
         )
         self.library_filter.connect("notify::selected", self._on_filter_changed)

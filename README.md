@@ -23,23 +23,24 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Area | Direction | Status |
 | --- | --- | --- |
 | Watching | A persistent list the user manages | Confirmed; implementation pending |
-| Naming | Concise Apple-style names and action labels throughout the interface | Vocabulary settled in M1; screen rollout in M2 |
+| Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Shared formatter in M1; full surface audit in M3 |
 | Release years | Show the release year on every title-card surface | Shared resolver in M1; screen rollout in M3 |
 | Artwork | Equal padding on all four sides, or edge-to-edge artwork | Shared variants defined in M1; screen rollout in M3 |
 | Animation folders | Cartoon series → Cartoons; non-Anime animated films → Animated Movies; preserve Watched/Unwatched placement; Anime stays in Anime | Confirmed; reviewed migration pending |
-| Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Assets prepared in M1; activation and selector in M2 |
-| Navigation | Top- and left-aligned sidebar, even spacing, maintenance actions moved to Settings | Requested; implementation pending |
+| Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
+| Navigation | Top- and left-aligned sidebar, even spacing, maintenance actions moved to Settings | Implemented and verified in M2 |
 
-M1's shared contracts and assets are implemented. The screen-wide appearance,
-navigation, and card rollout remains pending in M2/M3; no media moves have been made.
+M1 and M2 are implemented. Fonts, navigation, and Settings maintenance controls
+are active. The shared year/count/artwork rollout remains pending in M3; no
+media migration has been performed.
 
 ### Milestones
 
 | Milestone | Focus | Status |
 | --- | --- | --- |
 | M1 — Design Foundations | Naming, shared card rules, release-year handling, artwork variants, font preparation | Implemented and verified |
-| M2 — Appearance and Navigation | Font selection, sidebar alignment, maintenance controls in Settings | Planned |
+| M2 — Appearance and Navigation | Font selection, sidebar alignment, maintenance controls in Settings | Implemented and verified |
 | M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Planned |
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Planned |
 | M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and agreed correction tools | Planned |
@@ -54,13 +55,24 @@ M6 depends on M5 for safe file operations and on M4 for any Watching completion 
 - Added GTK-independent presentation contracts for title identity, cached release-year resolution/provenance, distinct item counts, optional ratings/favorites, and artwork variants. Existing count/size formatting reuses the shared helpers without changing its output.
 - Defined `Year Unknown` for missing years, portrait 2:3 and wide 16:9 artwork, edge-to-edge defaults, and equal four-sided insets.
 - Prepared 16 unmodified font faces across all four families, preserving full licenses and recording integrity hashes. Embedded family names were verified with Fontconfig.
-- Added automated checks for metadata failures and precedence, stable identities, count compatibility, artwork rules, and packaged font/license integrity. Screen rendering and the font selector remain M2/M3 work.
+- Added automated checks for metadata failures and precedence, stable identities, count compatibility, artwork rules, and packaged font/license integrity. Font activation and selection were delivered in M2; card rendering remains M3 work.
 
 M1 verification: **34 tests passed**, all **30 UI modules imported**, and the new card contract accepted **259 existing cached title records** through a read-only check. The year resolver returned 257 provider years and two explicit unknowns. No live media, settings, or databases were modified.
 
+### M2 delivery
+
+- Cantarell is the default. Settings → Basic → Appearance offers all four bundled families, a sample preview, pending-change feedback, Apply, and reset. Changes persist and apply to existing/new windows without restarting Seru or installing fonts system-wide.
+- The sidebar uses consistent top/left alignment, row spacing, and scrollable groups. Short windows no longer inherit the minimum height of hidden pages, and startup preserves the restored library selection.
+- Scan Library, Match Titles, Update Details, Organize Files…, and Undo Organization… now live under Settings → Library, outside the Advanced PIN. That page includes session results and recent operation records, and explains each action's scope.
+- A compact header activity indicator opens Library settings. It shows ongoing work and errors even while Settings is closed. Title/artwork matching and detail updates can be cancelled after the current title; scans and file moves do not claim mid-operation cancellation.
+- Profile and appearance saves do not trigger scans or sync. Behavior changes refresh monitoring without starting a scan; library-location changes reconcile the affected configuration. Advanced probe preferences apply on a subsequent scan.
+- Canonical names such as Watched, Unwatched, Studios, Years, Top Rated, and Compare Titles are applied. Card metadata and artwork changes remain M3 work.
+
+M2 verification: **47 tests passed**, including **13 display-backed integration tests** using temporary settings/databases/media and mocked network workers. Checks cover all fonts, regular/bold loading, Japanese fallback, persistence/reset, failed saves, independent preferences, cancellation, activity/errors, operation history, an actual fixture scan, initial selection, keyboard access, and a short scrollable sidebar. Font previews and maintenance layouts were rendered and visually inspected, including increased text scaling. No live library data or settings were changed during verification.
+
 ## Run locally
 
-Requirements: Python 3, PyGObject, GTK 4, libadwaita 1, FFmpeg tools including `ffprobe`, and Celluloid. `requirements.txt` lists the Python binding; the other runtime components are system dependencies.
+Requirements: Python 3, PyGObject, GTK 4.12+, libadwaita 1, Pango 1.56+ for bundled fonts, FFmpeg tools including `ffprobe`, and Celluloid. `requirements.txt` lists the Python binding; the other runtime components are system dependencies.
 
 From the project directory:
 
@@ -84,7 +96,13 @@ Types are `anime`, `tv`, `movies`, and `cartoons`. Reuse the configured location
 python -m unittest discover -s tests -v
 ```
 
-Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. `verify_library.py` is a read-only inventory helper; pass configured roots when its defaults do not match your layout.
+Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. The 13 M2 interface cases skip automatically when no display is available. To run them with an in-memory desktop-settings backend:
+
+```bash
+GSETTINGS_BACKEND=memory python -m unittest discover -s tests -v
+```
+
+`verify_library.py` is a read-only inventory helper; pass configured roots when its defaults do not match your layout.
 
 | Location | Purpose |
 | --- | --- |
@@ -113,7 +131,7 @@ Seru honors XDG directory variables. Defaults are:
 
 Personal Favorites and its history currently live in JSON files inside `seru/`. Moving these to the user-data directory with migration and backup is a proposed stabilization task.
 
-Selected faces and licenses are prepared under `assets/fonts/`, with a [catalog and license guide](assets/fonts/README.md). The original `Cantarell,Comic_Relief,Dosis,Ubuntu.zip` is retained locally and ignored by Git. Runtime registration and font selection remain pending in M2.
+Selected faces and licenses are prepared under `assets/fonts/`, with a [catalog and license guide](assets/fonts/README.md). The original `Cantarell,Comic_Relief,Dosis,Ubuntu.zip` is retained locally and ignored by Git. Runtime registration and font selection are implemented in M2.
 
 ## Engineering rules
 

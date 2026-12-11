@@ -12,8 +12,8 @@ from .library_format import format_size
 from .library_gi import Adw, Gdk, GLib, Gtk, Pango
 from .library_style import WIDE_CARD_WIDTH, WIDE_POSTER_H, WIDE_POSTER_W
 
-_SORT_OPTIONS = (("Title", "title"), ("Recently added", "recent"),
-                 ("Most episodes", "episodes"), ("Largest", "size"))
+_SORT_OPTIONS = (("Title", "title"), ("Recently Added", "recent"),
+                 ("Most Episodes", "episodes"), ("Largest", "size"))
 _CARD_CSS = b"""
 button.wide-card { border-radius: 12px; padding: 8px; }
 flowbox.wide-grid > flowboxchild { padding: 0; }

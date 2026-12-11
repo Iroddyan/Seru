@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..database.repository import is_unwatched_location
 from ..media.player import CelluloidBackend, PlayerBackend
+from ..presentation.wording import ACTIONS
 from .library_background import (
     fetch_and_cache_details,
     fetch_episode_titles,
@@ -877,7 +878,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite_button.set_icon_name(
             "starred-symbolic" if self.favorite else "non-starred-symbolic")
         self.favorite_button.set_tooltip_text(
-            "Remove from Favorites" if self.favorite else "Add to Favorites")
+            ACTIONS["remove_from_favorites"] if self.favorite else ACTIONS["add_to_favorites"])
 
     def _toggle_favorite(self, _button: Gtk.Button) -> None:
         if self.anime_id is None:

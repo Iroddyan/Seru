@@ -1,0 +1,271 @@
+"""M2 integration checks. Run with a display and GSETTINGS_BACKEND=memory.
+
+All Seru settings, media fixtures, operation records, and databases are temporary.
+Network workers are mocked; headless environments skip this module's cases.
+"""
+from pathlib import Path
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Adw, Gdk, GLib, Gtk, Pango, PangoCairo
+    Gtk.init_check()
+    HAS_DISPLAY = Gdk.Display.get_default() is not None
+    if HAS_DISPLAY:
+        Adw.init()
+except (ImportError, ValueError):
+    HAS_DISPLAY = False
+
+
+@unittest.skipUnless(HAS_DISPLAY, "M2 UI checks require a GTK display")
+class M2InterfaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from seru.config.settings import Settings
+        from seru.ui.window import SeruWindow
+        self.temp = tempfile.TemporaryDirectory(prefix="seru-m2-test-")
+        self.root = Path(self.temp.name)
+        self.settings = Settings(self.root / "settings.json")
+        self.settings.data.update(display_name="Tester", watch_changes=False,
+                                  scan_on_startup=False, probe_metadata=False)
+        self.window = SeruWindow(settings=self.settings, database_path=self.root / "index.db")
+        self.window.present()
+        self.window._open_settings()
+        self.dialog = self.window._settings_window
+        self.wait_for(lambda: self.window.get_width() > 0 and
+                      self.window.sidebar_scroll.get_vadjustment().get_page_size() > 0)
+
+    def tearDown(self) -> None:
+        self.wait_for(lambda: not self.dialog._history_loading)
+        self.dialog.destroy()
+        self.window.destroy()
+        self.pump()
+        self.temp.cleanup()
+
+    @staticmethod
+    def pump() -> None:
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+
+    def wait_for(self, condition, seconds: float = 4) -> None:
+        deadline = time.monotonic() + seconds
+        while not condition() and time.monotonic() < deadline:
+            self.pump()
+            time.sleep(0.005)
+        self.pump()
+        self.assertTrue(condition(), "UI condition did not finish")
+
+    @staticmethod
+    def is_inside(widget, parent) -> bool:
+        while widget is not None:
+            if widget is parent:
+                return True
+            widget = widget.get_parent()
+        return False
+
+    def test_maintenance_is_in_settings_and_reopens_with_same_state(self) -> None:
+        for widget in (self.window.rescan_button, self.window.organize_button,
+                       self.window.undo_button, self.window.metadata_control,
+                       self.window.details_control):
+            self.assertTrue(self.is_inside(widget, self.dialog.maintenance))
+            self.assertFalse(self.is_inside(widget, self.window.sidebar))
+        self.dialog.close()
+        self.pump()
+        self.assertFalse(self.dialog.get_visible())
+        self.window.navigation.emit("row-activated", self.window.navigation_rows["settings"])
+        self.assertTrue(self.dialog.get_visible())
+        self.assertIs(self.window.library_navigation.get_selected_row(), self.window.library_rows["anime"])
+        self.dialog.close()
+        self.window.activity_button.emit("clicked")
+        self.assertIs(self.window._settings_window, self.dialog)
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
+
+    def test_font_preview_is_pending_until_apply_and_does_not_scan(self) -> None:
+        from seru.config.settings import Settings
+        self.dialog.name.set_text("Unapplied profile")
+        with patch.object(self.window, "_start_startup_scans") as scan, \
+                patch.object(self.window, "_reset_watchers") as watch, \
+                patch.object(self.window, "_start_metadata_sync") as sync:
+            self.dialog.font.set_selected(2)
+            self.assertEqual(self.settings.data["font"], "cantarell")
+            self.assertIn("unapplied", self.dialog.appearance_note.get_label())
+            self.dialog._apply_appearance()
+            self.wait_for(lambda: "Ubuntu" in self.window.activity_label.get_pango_context()
+                          .get_font_description().get_family())
+            self.assertEqual(self.settings.data["font"], "ubuntu")
+            self.assertEqual(Settings(self.settings.path).data["font"], "ubuntu")
+            self.assertEqual(self.settings.data["display_name"], "Tester")
+            self.assertEqual(self.dialog.name.get_text(), "Unapplied profile")
+            self.assertIn("Ubuntu", self.window.activity_label.get_pango_context()
+                          .get_font_description().get_family())
+            scan.assert_not_called()
+            watch.assert_not_called()
+            sync.assert_not_called()
+
+    def test_appearance_reset_restores_defaults_without_resetting_other_groups(self) -> None:
+        self.dialog.font.set_selected(3)
+        self.dialog.theme.set_selected(2)
+        self.dialog._apply_appearance()
+        self.dialog._reset_appearance()
+        self.assertEqual((self.settings.data["font"], self.settings.data["theme"]),
+                         ("cantarell", "system"))
+        self.assertFalse(self.settings.data["watch_changes"])
+        self.assertEqual(self.settings.data["display_name"], "Tester")
+
+    def test_profile_and_behavior_apply_without_scanning_or_applying_font_draft(self) -> None:
+        self.dialog.font.set_selected(1)
+        self.dialog.name.set_text("Updated profile")
+        with patch.object(self.window, "_start_startup_scans") as scan, \
+                patch.object(self.window, "_reset_watchers") as watch:
+            self.dialog._apply_profile()
+            watch.assert_not_called()
+            self.dialog._apply_behavior()
+            watch.assert_called_once_with(reconcile_locations=False)
+            scan.assert_not_called()
+        self.assertEqual(self.settings.data["font"], "cantarell")
+        self.assertEqual(self.settings.data["display_name"], "Updated profile")
+
+    def test_failed_appearance_save_keeps_current_font_and_preferences(self) -> None:
+        self.dialog.font.set_selected(3)
+        with patch.object(self.settings, "save", side_effect=OSError("Read-only settings")):
+            self.dialog._apply_appearance()
+        self.assertEqual(self.settings.data["font"], "cantarell")
+        self.assertIn("Could not save", self.dialog.basic_status.get_label())
+
+    def test_every_font_loads_regular_bold_and_japanese_fallback(self) -> None:
+        from seru.presentation.fonts import bundled_fonts
+        from seru.ui.appearance import register_fonts
+        self.assertEqual(register_fonts(), ())
+        font_map = PangoCairo.FontMap.get_default()
+        for i, family in enumerate(bundled_fonts()):
+            with self.subTest(family=family.label):
+                self.dialog.font.set_selected(i)
+                self.dialog._apply_appearance()
+                self.wait_for(lambda: family.family in self.window.activity_label.get_pango_context()
+                              .get_font_description().get_family())
+                for weight in (Pango.Weight.NORMAL, Pango.Weight.BOLD):
+                    description = Pango.FontDescription.from_string(family.family + " 12")
+                    description.set_weight(weight)
+                    font = font_map.load_font(font_map.create_context(), description)
+                    self.assertIsNotNone(font)
+                    self.assertIn(family.family, font.describe().get_family())
+                self.assertEqual(self.dialog.font_preview.get_layout().get_unknown_glyphs_count(), 0)
+
+    def test_sidebar_names_row_sizes_and_short_window_scrolling(self) -> None:
+        expected = {"studio": "Studios", "years": "Years", "rankings": "Top Rated",
+                    "settings": "Settings"}
+        for key, label in expected.items():
+            row = self.window.navigation_rows[key]
+            self.assertEqual(row.get_child().get_first_child().get_next_sibling().get_label(), label)
+            self.assertEqual(row.get_child().get_size_request().height, 40)
+        self.window.downloads_expander.set_expanded(True)
+        self.window.set_default_size(1120, 520)
+        self.wait_for(lambda: self.window.get_height() <= 560)
+        adjustment = self.window.sidebar_scroll.get_vadjustment()
+        self.wait_for(lambda: adjustment.get_upper() > adjustment.get_page_size() > 0)
+        self.assertGreater(adjustment.get_upper(), adjustment.get_page_size())
+        adjustment.set_value(adjustment.get_upper() - adjustment.get_page_size())
+        self.pump()
+        self.assertGreater(adjustment.get_value(), 0)
+
+    def test_initial_focus_preserves_the_restored_library_selection(self) -> None:
+        self.assertEqual(self.window.active_view, "library")
+        self.assertEqual(self.window.stack.get_visible_child_name(), "watched-library")
+        self.assertIs(self.window.library_navigation.get_selected_row(), self.window.library_rows["anime"])
+        self.assertIsNone(self.window.home_navigation.get_selected_row())
+
+    def test_text_scaling_and_keyboard_navigation_remain_usable(self) -> None:
+        gtk_settings = Gtk.Settings.get_default()
+        original = gtk_settings.get_property("gtk-xft-dpi")
+        self.dialog.set_visible_page(self.dialog.basic)
+        normal_height = self.window.activity_label.get_layout().get_pixel_size().height
+        try:
+            gtk_settings.set_property("gtk-xft-dpi", round(96 * 1024 * 1.5))
+            self.wait_for(lambda: self.window.activity_label.get_layout().get_pixel_size().height > normal_height)
+            self.assertEqual(self.dialog.font_preview.get_layout().get_unknown_glyphs_count(), 0)
+            self.assertTrue(self.dialog.name.grab_focus())
+            self.assertTrue(self.dialog.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        finally:
+            gtk_settings.set_property("gtk-xft-dpi", original)
+
+    def test_settings_scan_button_runs_a_temporary_library(self) -> None:
+        from seru.database.repository import LibraryRepository
+        library = self.root / "media"
+        media = library / "Example" / "Season 1" / "Example - S01E01.mkv"
+        media.parent.mkdir(parents=True)
+        media.write_bytes(b"fixture")
+        self.settings.set_library_path("anime", library)
+        with patch.object(self.window, "_start_metadata_sync") as sync:
+            self.window.rescan_button.emit("clicked")
+            self.assertFalse(self.window.rescan_button.get_sensitive())
+            self.assertFalse(self.window.organize_button.get_sensitive())
+            self.assertFalse(self.window.undo_button.get_sensitive())
+            self.wait_for(lambda: not self.window._rescan_running)
+            self.assertIn("Scanned 1 file", self.window.status.get_label())
+            self.assertFalse(self.window.activity_spinner.get_spinning())
+            self.assertTrue(self.is_inside(self.window.status, self.dialog))
+            self.assertTrue(self.window.rescan_button.get_sensitive())
+        repository = LibraryRepository(self.root / "index.db")
+        try:
+            self.assertEqual(repository.counts("default")["files"], 1)
+        finally:
+            repository.close()
+
+    def test_cancel_matching_keeps_status_and_suppresses_followup_jobs(self) -> None:
+        fake = Mock()
+        fake.start.return_value = True
+        with patch("seru.ui.window.BackgroundSync", return_value=fake):
+            self.window.metadata_control.button.emit("clicked")
+        self.assertTrue(self.window.activity_spinner.get_spinning())
+        self.dialog.close()
+        self.window.metadata_control.cancel_button.emit("clicked")
+        fake.cancel.assert_called_once()
+        report = SimpleNamespace(matched=0, deferred=0, summary=lambda: "Stopped after current title")
+        with patch.object(self.window, "_start_backdrop_sync") as backdrops, \
+                patch.object(self.window, "_start_details_backfill") as details:
+            self.window._metadata_sync_finished(report, None)
+            backdrops.assert_not_called()
+            details.assert_not_called()
+        self.assertIn("Cancelled", self.window.metadata_control.status.get_label())
+        self.assertFalse(self.window.activity_spinner.get_spinning())
+        self.window.activity_button.emit("clicked")
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
+
+    def test_cancel_details_waits_for_worker_and_keeps_last_result(self) -> None:
+        fake = Mock()
+        fake.start.return_value = True
+        with patch("seru.ui.window.BackgroundSync", return_value=fake):
+            self.window.details_control.button.emit("clicked")
+        self.window.details_control.cancel_button.emit("clicked")
+        fake.cancel.assert_called_once()
+        self.assertEqual(self.window.details_control.status.get_label(), "Stopping…")
+        self.window._details_sync_finished(None, None)
+        self.assertEqual(self.window.details_control.status.get_label(), "Cancelled")
+
+    def test_errors_remain_visible_and_history_lists_existing_records(self) -> None:
+        operations = self.root / "operations"
+        operations.mkdir()
+        manifest = operations / "organization-20261211-010203-example.jsonl"
+        manifest.write_text('{"type":"organization"}\n')
+        self.settings.data["last_organization_manifest"] = str(manifest)
+        self.wait_for(lambda: not self.dialog._history_loading)
+        self.dialog.refresh_history()
+        self.wait_for(lambda: not self.dialog._history_loading)
+        self.assertIn("Dec 11, 2026", self.dialog.history_list.get_first_child().get_title())
+        self.assertEqual(self.dialog.history_list.get_first_child().get_subtitle(), "Latest operation")
+        self.window._metadata_sync_finished(None, RuntimeError("Provider unavailable"))
+        self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
+        self.assertIn("Provider unavailable", self.window.activity_button.get_tooltip_text())
+        self.window.organization_status.set_label("Partially complete · 1 change failed")
+        self.window.status.set_label("Scanned 1 file")
+        self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
+
+
+if __name__ == "__main__":
+    unittest.main()

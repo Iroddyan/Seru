@@ -17,6 +17,8 @@ from ..library.watcher import LibraryWatcher
 from ..metadata.backdrops import sync_backdrops_library
 from ..metadata.detail_backfill import backfill_details
 from ..metadata.sync import BackgroundSync, build_providers, default_artwork_dir, load_tmdb_credential
+from ..presentation.wording import ACTIONS, DESTINATIONS
+from .appearance import apply_appearance
 from .home import HomePage
 from .personal_favorites import PersonalFavoritesPage
 from .rankings import RankingsPage
@@ -35,28 +37,20 @@ from .settings import SettingsWindow
 from .studios import ProductionStudiosPage
 
 APP_ICON_PATH = Path(__file__).resolve().parents[2] / "seru-icon.svg"
+_navigation_css_provider: Gtk.CssProvider | None = None
 
 
 class SeruWindow(Adw.ApplicationWindow):
-    def __init__(self, **kwargs: object) -> None:
+    def __init__(self, *, settings: Settings | None = None,
+                 database_path: Path | None = None, **kwargs: object) -> None:
         super().__init__(default_width=1120, default_height=760, title="Seru", **kwargs)
         self._key_controller = Gtk.EventControllerKey()
         self._key_controller.connect("key-pressed", self._on_key_pressed)
         self.add_controller(self._key_controller)
-        self._font_provider = Gtk.CssProvider()
-        self._font_provider.load_from_data(b"* { font-family: 'Adwaita Sans', sans-serif; }")
-        display = Gdk.Display.get_default()
-        if display is not None:
-            Gtk.StyleContext.add_provider_for_display(
-                display, self._font_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-            )
-        self.database_path = default_database_path()
-        self.settings = Settings()
-        theme = self.settings.data.get("theme", "system")
-        Adw.StyleManager.get_default().set_color_scheme({
-            "system": Adw.ColorScheme.DEFAULT, "light": Adw.ColorScheme.FORCE_LIGHT,
-            "dark": Adw.ColorScheme.FORCE_DARK,
-        }.get(theme, Adw.ColorScheme.DEFAULT))
+        self.database_path = database_path or default_database_path()
+        self.settings = settings or Settings()
+        self._font_errors = apply_appearance(self.settings.data)
+        self._settings_window: SettingsWindow | None = None
         self.library_type = "anime"
         self.library_root: Path | None = None
         self.library_roots: list[Path] = []
@@ -73,14 +67,17 @@ class SeruWindow(Adw.ApplicationWindow):
         self._backdrop_sync_worker: BackgroundSync | None = None
         self._details_sync_running = False
         self._details_sync_worker: BackgroundSync | None = None
+        self._metadata_cancelled = False
+        self._details_cancelled = False
+        self._metadata_last_result = ""
+        self._organization_preview_running = False
         self._deferred_paths: dict[tuple[str, str, str], set[Path]] = {}
         self._watchers: dict[str, LibraryWatcher] = {}
         self._building_setup = not bool(self.settings.data.get("display_name"))
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        # Top bar: search in the middle, the two background syncs on the right. Everything
-        # else (scan, organize, settings) lives in the sidebar.
+        # Browsing stays in the header; all maintenance actions live in Settings.
         brand = Gtk.Label(label="Iroddyan Cinematic Universe (ICU)", xalign=0,
                           ellipsize=Pango.EllipsizeMode.END, max_width_chars=38)
         brand.add_css_class("title-4")
@@ -91,36 +88,56 @@ class SeruWindow(Adw.ApplicationWindow):
         search_clamp.set_child(self.search)
         header.set_title_widget(search_clamp)
         self.details_control = SyncControl(
-            "Details", "Fetch genres, studios and ratings for every title",
-            self._start_details_backfill)
+            ACTIONS["update_details"], "Fetch genres, studios and ratings for every title",
+            self._start_details_backfill, self._cancel_details_sync)
         self.metadata_control = SyncControl(
-            "Metadata", "Match new titles and download posters and backdrops",
-            self._start_metadata_sync)
-        header.pack_end(self.details_control)
-        header.pack_end(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=10,
-                                      margin_bottom=10))
-        header.pack_end(self.metadata_control)
-        # Scan status and the maintenance actions are shown at the bottom of the sidebar.
+            ACTIONS["match_titles"], "Match new titles and download posters and backdrops",
+            self._start_metadata_sync, self._cancel_metadata_sync)
+        self.activity_spinner = Gtk.Spinner()
+        self.activity_label = Gtk.Label(label="Library Activity", max_width_chars=20,
+                                         ellipsize=Pango.EllipsizeMode.END)
+        activity_content = Gtk.Box(spacing=6)
+        activity_content.append(self.activity_spinner)
+        activity_content.append(self.activity_label)
+        self.activity_button = Gtk.Button(child=activity_content, tooltip_text="View library activity in Settings")
+        self.activity_button.add_css_class("flat")
+        self.activity_button.connect("clicked", lambda _button: self._open_settings(section="maintenance"))
+        header.pack_end(self.activity_button)
         self.status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                                max_width_chars=26)
+                                max_width_chars=60, visible=False, margin_start=12, margin_end=12,
+                                margin_top=8, margin_bottom=8)
         self.status.add_css_class("dim-label")
         self.status.add_css_class("caption")
+        self.organization_status = Gtk.Label(xalign=0, wrap=True, max_width_chars=60, visible=False,
+                                             margin_start=12, margin_end=12)
+        self.organization_status.add_css_class("dim-label")
         self.organize_button = Gtk.Button(
-            label="Preview Organize…",
+            label=ACTIONS["organize_files"],
             tooltip_text="Preview file moves first. Nothing changes until you review and confirm.",
         )
         self.organize_button.connect("clicked", self._organize)
-        self.undo_button = Gtk.Button(label="Undo organization", tooltip_text="Undo last organization")
+        self.undo_button = Gtk.Button(label=ACTIONS["undo_organization"], tooltip_text="Undo last organization")
         self.undo_button.connect("clicked", self._undo_organization)
-        self.undo_button.set_visible(bool(self.settings.data.get("last_organization_manifest")))
-        self.rescan_button = Gtk.Button(label="Scan for changes",
+        self.undo_button.set_sensitive(bool(self.settings.data.get("last_organization_manifest")))
+        self.rescan_button = Gtk.Button(label=ACTIONS["scan_library"],
                                         tooltip_text="Scan the selected library for changes")
         self.rescan_button.connect("clicked", self._start_rescan)
+        for button in (self.rescan_button, self.organize_button, self.undo_button):
+            button.set_halign(Gtk.Align.START)
+            button.set_margin_start(12)
+            button.set_margin_end(12)
+            button.set_margin_top(8)
+            button.set_margin_bottom(8)
+        for status in (self.status, self.organization_status,
+                       self.metadata_control.status, self.details_control.status):
+            status.connect("notify::label", self._refresh_activity)
+            status.connect("notify::tooltip-text", self._refresh_activity)
         # Kept for code that sets the library name/subtitle; no longer shown in the bar.
         self.window_title = Adw.WindowTitle(title="Seru", subtitle="")
         toolbar.add_top_bar(header)
 
-        self.stack = Gtk.Stack(vexpand=True, hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.stack = Gtk.Stack(vexpand=True, hexpand=True, vhomogeneous=False, hhomogeneous=False,
+                               transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.setup_page = SetupPage(self.settings, self._setup_completed)
         self.watched_library_page = WatchedLibraryPage(
             self.database_path, self.show_title, self._library_favorites_changed,
@@ -142,7 +159,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_show_review=self.show_review,
-            on_match_metadata=self._start_metadata_sync, on_fetch_details=self._start_details_backfill,
+            on_match_metadata=lambda: self._open_settings(section="maintenance"),
+            on_fetch_details=lambda: self._open_settings(section="maintenance"),
             on_open_personal_favorites=self.show_personal_favorites)
         self.review_page = ScanReviewPage(self.database_path)
         self.genres_page = GenresPage(self.show_tag_page)
@@ -176,17 +194,15 @@ class SeruWindow(Adw.ApplicationWindow):
             toolbar.set_content(self.stack)
             self.stack.set_visible_child_name("setup")
             self.search.set_visible(False)
-            self.metadata_control.set_visible(False)
-            self.details_control.set_visible(False)
-            self.organize_button.set_visible(False)
-            self.undo_button.set_visible(False)
-            self.rescan_button.set_visible(False)
+            self.activity_button.set_visible(False)
         else:
             self._build_navigation(toolbar)
             self._select_library(str(self.settings.data.get("last_library", "anime")), scan=False)
             self._reset_watchers()
             if self.settings.data.get("scan_on_startup", True):
                 self._start_startup_scans()
+            # Initial keyboard focus must not select Home over the restored library.
+            self.set_focus(self.search)
 
     def _on_key_pressed(self, _controller: Gtk.EventControllerKey, keyval: int,
                         _keycode: int, _state: Gdk.ModifierType) -> bool:
@@ -199,42 +215,43 @@ class SeruWindow(Adw.ApplicationWindow):
         return True
 
     def _build_navigation(self, toolbar: Adw.ToolbarView) -> None:
+        global _navigation_css_provider
         # Clear ToolbarView's content property before reusing the stack. Calling
         # Widget.unparent() here leaves ToolbarView's internal content child
         # stale, so the stack gets detached again and the main pane stays blank.
         if self.stack.get_parent() is toolbar:
             toolbar.set_content(None)
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, hexpand=True, vexpand=True)
-        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, width_request=240,
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, width_request=230,
                           margin_top=12, margin_bottom=12, margin_start=12, margin_end=6)
         sidebar.set_hexpand(False)
         sidebar.set_halign(Gtk.Align.START)
         sidebar_scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-        sidebar_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sidebar_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         sidebar_scroll.set_child(sidebar_content)
         sidebar.append(sidebar_scroll)
-        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        for widget in (self.status, self.rescan_button, self.organize_button, self.undo_button):
-            parent = widget.get_parent()
-            if parent is not None:
-                parent.remove(widget)
-            if isinstance(widget, Gtk.Button):
-                widget.add_css_class("flat")
-                widget.set_halign(Gtk.Align.FILL)
-            footer.append(widget)
-        sidebar.append(footer)
-        for widget in (self.metadata_control, self.details_control, self.organize_button,
-                       self.rescan_button):
-            widget.set_visible(True)
+        self.sidebar = sidebar
+        self.sidebar_scroll = sidebar_scroll
+        sidebar_content.set_valign(Gtk.Align.START)
+        sidebar.add_css_class("seru-sidebar")
+        display = Gdk.Display.get_default()
+        if display is not None and _navigation_css_provider is None:
+            _navigation_css_provider = Gtk.CssProvider()
+            _navigation_css_provider.load_from_string("""
+              .seru-sidebar .navigation-sidebar { padding: 0; background: transparent; }
+              .seru-sidebar row { padding: 0; margin: 2px 0; border-radius: 8px; }
+            """)
+            Gtk.StyleContext.add_provider_for_display(display, _navigation_css_provider,
+                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.activity_button.set_visible(True)
 
         self.home_navigation = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.home_navigation.add_css_class("navigation-sidebar")
         self.home_navigation.connect("row-selected", self._on_navigation_selected)
-        home_row = Adw.ActionRow(title="Home", icon_name="go-home-symbolic", activatable=True)
+        home_row = self._navigation_row(DESTINATIONS["home"], "go-home-symbolic")
         home_row.view_name = "home"
         self.home_navigation.append(home_row)
-        personal_row = Adw.ActionRow(title="Personal Favorites", icon_name="starred-symbolic",
-                                     activatable=True)
+        personal_row = self._navigation_row(DESTINATIONS["personal-favorites"], "starred-symbolic")
         personal_row.view_name = "personal-favorites"
         self.home_navigation.append(personal_row)
         sidebar_content.append(self.home_navigation)
@@ -244,12 +261,12 @@ class SeruWindow(Adw.ApplicationWindow):
         self._syncing_library_navigation = False
         self.library_rows = {}
         for kind in LIBRARY_TYPES:
-            row = Adw.ActionRow(title=LIBRARY_LABELS[kind], activatable=True)
+            row = self._navigation_row(DESTINATIONS[kind])
             row.library_kind = kind
             self.library_navigation.append(row)
             self.library_rows[kind] = row
         self.library_navigation.connect("row-selected", self._on_library_row_selected)
-        self.watched_expander = self._sidebar_expander("Watched Library", self.library_navigation,
+        self.watched_expander = self._sidebar_expander(DESTINATIONS["watched"], self.library_navigation,
                                                        expanded=True)
         sidebar_content.append(self.watched_expander)
 
@@ -258,12 +275,12 @@ class SeruWindow(Adw.ApplicationWindow):
         self._syncing_download_navigation = False
         self.download_rows = {}
         for kind in LIBRARY_TYPES:
-            row = Adw.ActionRow(title=LIBRARY_LABELS[kind], activatable=True)
+            row = self._navigation_row(DESTINATIONS[kind])
             row.library_kind = kind
             self.download_navigation.append(row)
             self.download_rows[kind] = row
         self.download_navigation.connect("row-selected", self._on_download_row_selected)
-        self.downloads_expander = self._sidebar_expander("Downloads & Unwatched",
+        self.downloads_expander = self._sidebar_expander(DESTINATIONS["downloads"],
                                                          self.download_navigation, expanded=False)
         sidebar_content.append(self.downloads_expander)
         sidebar_content.append(Gtk.Separator())
@@ -273,37 +290,40 @@ class SeruWindow(Adw.ApplicationWindow):
         self._syncing_navigation = False
         self.navigation_rows = {}
         for view, label, icon in (
-            ("studio", "Production Studio", "applications-graphics-symbolic"),
-            ("genres", "Genres", "tag-symbolic"),
-            ("years", "Release Years", "x-office-calendar-symbolic"),
-            ("rankings", "Rankings", "view-list-symbolic"),
+            ("studio", DESTINATIONS["studio"], "applications-graphics-symbolic"),
+            ("genres", DESTINATIONS["genres"], "tag-symbolic"),
+            ("years", DESTINATIONS["years"], "x-office-calendar-symbolic"),
+            ("rankings", DESTINATIONS["rankings"], "view-list-symbolic"),
         ):
-            row = Adw.ActionRow(title=label, icon_name=icon, activatable=True)
+            row = self._navigation_row(label, icon)
             row.view_name = view
             navigation.append(row)
             self.navigation_rows[view] = row
         navigation.connect("row-selected", self._on_navigation_selected)
+        navigation.connect("row-activated", lambda _list, row:
+                           self._open_settings() if row.view_name == "settings" else None)
         self.navigation_rows["home"] = home_row
         self.navigation_rows["personal-favorites"] = personal_row
         sidebar_content.append(navigation)
         sidebar_content.append(Gtk.Separator())
 
-        self.review_row = Adw.ActionRow(title="Needs Review", icon_name="dialog-warning-symbolic",
-                                        activatable=True)
+        self.review_row = self._navigation_row(DESTINATIONS["review"], "dialog-warning-symbolic")
         self.review_row.view_name = "review"
         self.review_badge = Gtk.Label()
         self.review_badge.add_css_class("error")
         self.review_badge.add_css_class("caption")
-        self.review_row.add_suffix(self.review_badge)
+        self.review_row.get_child().append(self.review_badge)
         self.review_row.set_visible(False)
         navigation.append(self.review_row)
         self.navigation_rows["review"] = self.review_row
         for view, label, icon in (
-            ("statistics", "Statistics", "view-list-symbolic"),
-            ("settings", "Settings", "emblem-system-symbolic"),
+            ("statistics", DESTINATIONS["statistics"], "view-list-symbolic"),
+            ("settings", DESTINATIONS["settings"], "emblem-system-symbolic"),
         ):
-            row = Adw.ActionRow(title=label, icon_name=icon, activatable=True)
+            row = self._navigation_row(label, icon)
             row.view_name = view
+            if view == "settings":
+                row.set_selectable(False)
             navigation.append(row)
             self.navigation_rows[view] = row
         root.append(sidebar)
@@ -316,10 +336,24 @@ class SeruWindow(Adw.ApplicationWindow):
         self._update_review_badge()
 
     @staticmethod
+    def _navigation_row(title: str, icon: str | None = None) -> Gtk.ListBoxRow:
+        row = Gtk.ListBoxRow(activatable=True)
+        content = Gtk.Box(spacing=12, height_request=40, margin_start=12, margin_end=12)
+        image = Gtk.Image(icon_name=icon) if icon else Gtk.Image()
+        image.set_size_request(16, -1)
+        content.append(image)
+        label = Gtk.Label(label=title, xalign=0, hexpand=True)
+        content.append(label)
+        row.set_child(content)
+        row.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        return row
+
+    @staticmethod
     def _sidebar_expander(title: str, rows: Gtk.ListBox, *, expanded: bool) -> Gtk.Expander:
-        expander = Gtk.Expander(label=title, expanded=expanded)
-        expander.add_css_class("heading")
-        rows.set_margin_start(12)
+        expander = Gtk.Expander(expanded=expanded)
+        label = Gtk.Label(label=title, xalign=0, margin_start=8)
+        label.add_css_class("heading")
+        expander.set_label_widget(label)
         expander.set_child(rows)
         return expander
 
@@ -438,7 +472,7 @@ class SeruWindow(Adw.ApplicationWindow):
             return "The configured library folders are unavailable. Connect their drives and scan again."
         return "This library is empty. Add media to its folder, then scan for changes."
 
-    def _reset_watchers(self) -> None:
+    def _reset_watchers(self, *, reconcile_locations: bool = True) -> None:
         for watcher in self._watchers.values():
             watcher.close()
         self._watchers.clear()
@@ -447,10 +481,10 @@ class SeruWindow(Adw.ApplicationWindow):
             for kind in LIBRARY_TYPES
             for root, location in self._library_targets(kind)
         }
-        if self._rescan_running:
+        if self._rescan_running and reconcile_locations:
             # The scan holds the database's write lock; _finish_scan calls this again.
             self._full_scan_requested = True
-        else:
+        elif reconcile_locations:
             repository = LibraryRepository(self.database_path)
             try:
                 repository.prune_unconfigured_locations(configured)
@@ -680,7 +714,7 @@ class SeruWindow(Adw.ApplicationWindow):
         elif view == "rankings":
             self.show_rankings()
         elif view == "years":
-            self.show_placeholder("Release Years")
+            self.show_placeholder(DESTINATIONS["years"])
 
     def _update_review_badge(self) -> None:
         if not hasattr(self, "review_badge"):
@@ -714,9 +748,11 @@ class SeruWindow(Adw.ApplicationWindow):
             return
         libraries = self._scan_targets(self.library_type)
         if not libraries:
+            self.status.set_label(f"Choose an available {LIBRARY_LABELS[self.library_type]} folder in Settings.")
             return
         self._rescan_running = True
         self.rescan_button.set_sensitive(False)
+        self.status.set_tooltip_text(None)
         self.status.set_label(f"Scanning {LIBRARY_LABELS[self.library_type]}…")
         probe_enabled = bool(self.settings.data.get("probe_metadata", True))
         threading.Thread(target=self._scan_libraries_worker,
@@ -732,6 +768,7 @@ class SeruWindow(Adw.ApplicationWindow):
             return
         self._rescan_running = True
         self.rescan_button.set_sensitive(False)
+        self.status.set_tooltip_text(None)
         self.status.set_label("Scanning libraries…")
         probe_enabled = bool(self.settings.data.get("probe_metadata", True))
         threading.Thread(target=self._scan_libraries_worker,
@@ -785,6 +822,7 @@ class SeruWindow(Adw.ApplicationWindow):
             self._deferred_paths.setdefault(context, set()).update(paths)
             return
         self._rescan_running = True
+        self.status.set_tooltip_text(None)
         self.status.set_label("Scanning changed files…")
         probe_enabled = bool(self.settings.data.get("probe_metadata", True))
         threading.Thread(target=self._changed_worker, args=(root, kind, location, paths, probe_enabled), daemon=True).start()
@@ -808,7 +846,7 @@ class SeruWindow(Adw.ApplicationWindow):
             self.status.set_label("Library update failed")
             self.status.set_tooltip_text(error)
         else:
-            details = [f"Scanned {result.scanned:,} files"]
+            details = [f"Scanned {result.scanned:,} file{'s' if result.scanned != 1 else ''}"]
             if result.probed: details.append(f"{result.probed:,} analyzed")
             if result.stale_titles:
                 title_word = "title" if result.stale_titles == 1 else "titles"
@@ -835,8 +873,9 @@ class SeruWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _start_metadata_sync(self) -> None:
-        if self._metadata_sync_running:
+        if self._metadata_sync_running or self._backdrop_sync_running:
             return
+        self._metadata_cancelled = False
         worker = BackgroundSync(
             self.database_path,
             build_providers(load_tmdb_credential()),
@@ -854,6 +893,8 @@ class SeruWindow(Adw.ApplicationWindow):
 
     def _metadata_sync_progress(self, title: object, outcome: str, detail: str) -> None:
         self._metadata_sync_processed += 1
+        if self._metadata_cancelled:
+            return
         self.metadata_control.set_progress(
             f"{self._metadata_sync_processed:,} checked", None, f"{title.title}: {detail}")
 
@@ -863,15 +904,35 @@ class SeruWindow(Adw.ApplicationWindow):
         if error:
             self.metadata_control.set_idle("Failed", str(error))
             return
+        if report is None:
+            self.metadata_control.set_idle("Cancelled" if self._metadata_cancelled else "No result")
+            return
 
         text = f"{report.matched:,} matched" if report.matched else "Up to date"
         if report.deferred:
             text += f" · {report.deferred:,} deferred"
-        self.metadata_control.set_idle(text, report.summary())
+        self._metadata_last_result = text
+        self.metadata_control.set_idle("Cancelled · " + text if self._metadata_cancelled else text, report.summary())
         if report.matched:
             self.show_active_view()
-        self._start_backdrop_sync()
-        self._start_details_backfill()
+        if not self._metadata_cancelled:
+            self._start_backdrop_sync()
+            self._start_details_backfill()
+
+    def _cancel_metadata_sync(self) -> None:
+        self._metadata_cancelled = True
+        for worker in (self._metadata_sync_worker, self._backdrop_sync_worker):
+            if worker is not None:
+                worker.cancel()
+        self.metadata_control.cancel_button.set_sensitive(False)
+        self.metadata_control.set_progress("Stopping…", tooltip="Waiting for the current title to finish.")
+
+    def _cancel_details_sync(self) -> None:
+        self._details_cancelled = True
+        if self._details_sync_worker is not None:
+            self._details_sync_worker.cancel()
+        self.details_control.cancel_button.set_sensitive(False)
+        self.details_control.set_progress("Stopping…", tooltip="Waiting for the current title to finish.")
 
     def _start_backdrop_sync(self) -> None:
         if self._backdrop_sync_running:
@@ -891,11 +952,13 @@ class SeruWindow(Adw.ApplicationWindow):
         if worker.start():
             self._backdrop_sync_worker = worker
             self._backdrop_sync_running = True
+            self.metadata_control.set_running("Updating artwork…", self._metadata_last_result)
 
     def _start_details_backfill(self) -> None:
         """Cache full genre/studio details for every matched title, not only opened ones."""
         if self._details_sync_running:
             return
+        self._details_cancelled = False
         credential = load_tmdb_credential()
         worker = BackgroundSync(
             self.database_path,
@@ -913,6 +976,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.details_control.set_running("Checking…", "Fetching genres and studios.")
 
     def _details_sync_progress(self, title: object, outcome: str, detail: str) -> None:
+        if self._details_cancelled:
+            return
         # detail looks like "12/87" (optionally followed by an error message).
         position, _, _rest = detail.partition(" ")
         done, _, total = position.partition("/")
@@ -926,12 +991,12 @@ class SeruWindow(Adw.ApplicationWindow):
             self.details_control.set_idle("Failed", f"Detail update failed: {error}")
             return
         if report is None:
-            self.details_control.set_idle("")
+            self.details_control.set_idle("Cancelled" if self._details_cancelled else "No result")
             return
         text = f"{report.fetched:,} cached" if report.fetched else "Up to date"
         if report.failed:
             text = f"{report.failed:,} failed" if not report.fetched else f"{text} · {report.failed} failed"
-        self.details_control.set_idle(text, report.summary())
+        self.details_control.set_idle("Cancelled · " + text if self._details_cancelled else text, report.summary())
         if report.fetched:
             self.studios_page.reload(self.studios_page._search)
             if self.tag_results_page.tag_value:
@@ -943,26 +1008,83 @@ class SeruWindow(Adw.ApplicationWindow):
         self._backdrop_sync_running = False
         self._backdrop_sync_worker = None
         if error:
-            self.metadata_control.status.set_tooltip_text(f"Backdrop update failed: {error}")
+            self.metadata_control.set_idle("Artwork update failed", str(error))
             return
         if report is not None:
-            self.metadata_control.status.set_tooltip_text(report.summary())
+            text = self._metadata_last_result or "Up to date"
+            if report.deferred:
+                text += f" · {report.deferred:,} artwork errors"
+            self.metadata_control.set_idle("Cancelled · " + text if self._metadata_cancelled else text,
+                                           report.summary())
             if report.fetched and self.stack.get_visible_child_name() == "detail":
                 self.detail_page.refresh_backdrop()
+        else:
+            self.metadata_control.set_idle("Cancelled" if self._metadata_cancelled else self._metadata_last_result)
 
-    def _open_settings(self, _button: Gtk.Button | None) -> None:
-        dialog = SettingsWindow(self, self.settings, self._settings_saved)
+    def _refresh_activity(self, *_args: object) -> None:
+        file_work = self._rescan_running or self._organization_preview_running
+        self.rescan_button.set_sensitive(not file_work)
+        self.organize_button.set_sensitive(not file_work)
+        self.undo_button.set_sensitive(not file_work and bool(self.settings.data.get("last_organization_manifest")))
+        busy = (self._rescan_running or self._metadata_sync_running or self._backdrop_sync_running
+                or self._details_sync_running or self._organization_preview_running)
+        self.activity_spinner.set_spinning(busy)
+        sources = ((ACTIONS["scan_library"], self.status),
+                   ("Organization", self.organization_status),
+                   (ACTIONS["match_titles"], self.metadata_control.status),
+                   (ACTIONS["update_details"], self.details_control.status))
+        lines, has_error = [], False
+        for name, label in sources:
+            text = label.get_label()
+            label.set_visible(bool(text))
+            if not text:
+                continue
+            detail = label.get_tooltip_text()
+            lines.append(f"{name}: {text}" + (f"\n{detail}" if detail else ""))
+            has_error |= any(word in text.lower() for word in ("failed", "failure", "errors", "partially", "could not"))
+        self.activity_label.set_label("Needs Attention" if has_error else
+                                       "Updating Library…" if busy else "Library Activity")
+        if has_error:
+            self.activity_button.add_css_class("error")
+        else:
+            self.activity_button.remove_css_class("error")
+        self.activity_button.set_tooltip_text("\n\n".join(lines) if lines else "View library activity in Settings")
+
+    def _open_settings(self, _button: Gtk.Button | None = None, *, section: str = "basic") -> None:
+        if self._settings_window is None:
+            self._settings_window = SettingsWindow(
+                self, self.settings, self._settings_saved,
+                maintenance_widgets={"scan": self.rescan_button, "status": self.status,
+                                     "metadata": self.metadata_control, "details": self.details_control,
+                                     "organize": self.organize_button, "undo": self.undo_button,
+                                     "organization_status": self.organization_status},
+                operations_path=self.database_path.parent / "operations")
+        dialog = self._settings_window
+        dialog.set_library_context(LIBRARY_LABELS[self.library_type])
+        dialog.set_visible_page(dialog.maintenance if section == "maintenance" else dialog.basic)
+        dialog.refresh_history()
         dialog.present()
 
-    def _settings_saved(self) -> None:
-        self._reset_watchers()
-        self._select_library(self.library_type, scan=False)
-        self._start_startup_scans()
+    def _settings_saved(self, group: str) -> None:
+        if group == "libraries":
+            self._reset_watchers()
+            self._select_library(self.library_type, scan=False,
+                                 navigation_group="downloads" if self.folder_filter == "downloads" else "watched")
+            self._start_startup_scans()
+        elif group == "behavior":
+            self._reset_watchers(reconcile_locations=False)
+        elif group == "profile":
+            self.home_page.display_name = self.settings.data.get("display_name", "")
+            if self.active_view == "home":
+                self.home_page.reload()
+        # Appearance applies in Settings; Advanced affects future probes only.
 
     def _organize(self, _button: Gtk.Button) -> None:
         if not self.library_root or not self.library_root.is_dir() or self._rescan_running:
             self.status.set_label("Choose an available library and finish its scan first.")
             return
+        self._organization_preview_running = True
+        self.status.set_tooltip_text(None)
         self.status.set_label("Preparing organization preview…")
         self.organize_button.set_sensitive(False)
         # Organizing only ever touches the library's own first folder, never unwatched ones.
@@ -980,6 +1102,7 @@ class SeruWindow(Adw.ApplicationWindow):
             GLib.idle_add(self._show_organization_plan, None, root, str(error))
 
     def _show_organization_plan(self, plan: OrganizationPlan | None, root: Path, error: str | None) -> bool:
+        self._organization_preview_running = False
         self.organize_button.set_sensitive(True)
         if error or plan is None:
             self.status.set_label("Could not prepare organization preview")
@@ -989,7 +1112,9 @@ class SeruWindow(Adw.ApplicationWindow):
             self.status.set_label("No confident organization changes found")
             self.status.set_tooltip_text("Uncertain files remain unchanged.")
             return GLib.SOURCE_REMOVE
-        dialog = Adw.Window(transient_for=self, modal=True, title="Review file organization",
+        self.status.set_label("Organization preview ready")
+        parent = self._settings_window if self._settings_window and self._settings_window.get_visible() else self
+        dialog = Adw.Window(transient_for=parent, modal=True, title="Organize Files",
                             default_width=820, default_height=680)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                           margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
@@ -1008,7 +1133,7 @@ class SeruWindow(Adw.ApplicationWindow):
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
         cancel = Gtk.Button(label="Cancel")
         cancel.connect("clicked", lambda _button: dialog.close())
-        apply_button = Gtk.Button(label=f"Apply {len(plan.actions)} changes")
+        apply_button = Gtk.Button(label=f"Apply {len(plan.actions)} Changes")
         apply_button.add_css_class("destructive-action")
         apply_button.connect("clicked", self._apply_organization, dialog, plan, root)
         actions.append(cancel)
@@ -1025,6 +1150,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self.organize_button.set_sensitive(False)
         self.rescan_button.set_sensitive(False)
         self.status.set_label("Organizing files…")
+        self.organization_status.set_label("Organizing files…")
+        self.organization_status.set_tooltip_text(None)
         threading.Thread(target=self._organization_apply_worker, args=(plan, root), daemon=True).start()
 
     def _organization_apply_worker(self, plan: OrganizationPlan, root: Path) -> None:
@@ -1045,13 +1172,20 @@ class SeruWindow(Adw.ApplicationWindow):
             if manifest:
                 self.settings.data["last_organization_manifest"] = str(manifest)
                 self.settings.save()
-                self.undo_button.set_visible(True)
+                self.undo_button.set_sensitive(True)
             label = f"Organization complete · {manifest.name if manifest else ''}"
             if errors:
-                label = f"Partially complete · {len(errors)} changes failed"
+                label = f"Partially complete · {len(errors)} change{'s' if len(errors) != 1 else ''} failed"
                 self.status.set_tooltip_text("\n".join(errors[:20]))
             self.status.set_label(label)
+            self.organization_status.set_label(label)
+            self.organization_status.set_tooltip_text("\n".join(errors[:20]) if errors else str(manifest or ""))
+            if self._settings_window:
+                self._settings_window.refresh_history()
             self._start_rescan(None)
+        if error:
+            self.organization_status.set_label("Organization failed")
+            self.organization_status.set_tooltip_text(error)
         return GLib.SOURCE_REMOVE
 
     def _undo_organization(self, _button: Gtk.Button) -> None:
@@ -1060,7 +1194,8 @@ class SeruWindow(Adw.ApplicationWindow):
         if not manifest or not manifest.is_file() or self._rescan_running:
             self.status.set_label("No available organization operation to undo.")
             return
-        dialog = Adw.MessageDialog(transient_for=self, heading="Undo file organization?",
+        parent = self._settings_window if self._settings_window and self._settings_window.get_visible() else self
+        dialog = Adw.MessageDialog(transient_for=parent, heading="Undo Organization?",
                                    body="Seru will move the files back to their recorded locations if those locations are still available.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("undo", "Undo")
@@ -1075,6 +1210,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self._rescan_running = True
         self.undo_button.set_sensitive(False)
         self.status.set_label("Undoing file organization…")
+        self.organization_status.set_label("Undoing file organization…")
+        self.organization_status.set_tooltip_text(None)
         threading.Thread(target=self._undo_worker, args=(manifest,), daemon=True).start()
 
     def _undo_worker(self, manifest: Path) -> None:
@@ -1090,15 +1227,25 @@ class SeruWindow(Adw.ApplicationWindow):
         if error or errors:
             self.status.set_label("Undo could not finish" if errors else "Undo failed")
             self.status.set_tooltip_text(error or "\n".join(errors[:20]))
+            self.organization_status.set_label(self.status.get_label())
+            self.organization_status.set_tooltip_text(self.status.get_tooltip_text())
         else:
             self.settings.data.pop("last_organization_manifest", None)
             self.settings.save()
-            self.undo_button.set_visible(False)
+            self.undo_button.set_sensitive(False)
             self.status.set_label("Organization undone")
+            self.organization_status.set_label("Organization undone")
+            if self._settings_window:
+                self._settings_window.refresh_history()
             self._start_rescan(None)
         return GLib.SOURCE_REMOVE
 
     def do_close_request(self) -> bool:
+        if self._settings_window is not None:
+            self._settings_window.destroy()
+        for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
+            if worker is not None:
+                worker.cancel()
         for watcher in self._watchers.values():
             watcher.close()
         self._watchers.clear()

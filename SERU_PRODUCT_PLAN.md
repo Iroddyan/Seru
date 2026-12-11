@@ -18,14 +18,14 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
-| Settings | Basic and PIN-gated Advanced sections, grouped Apply/reset behavior |
+| Settings | Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls; independent Apply/reset behavior |
 | Incomplete | Watching page, Release Years page, in-app review correction, uniform card metadata/spacing |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
 
 ## Decisions for this cycle
 
-The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list** and **Cartoons for series / Animated Movies for non-Anime films, preserving Watched/Unwatched placement**. M1 now establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). Their screen-wide rollout remains pending in M2/M3. Other additions and workflows remain recommendations unless marked confirmed.
+The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list** and **Cartoons for series / Animated Movies for non-Anime films, preserving Watched/Unwatched placement**. M1 now establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). M2 applies the naming, typography, navigation, and Settings work; shared card rendering remains pending in M3. Other additions and workflows remain recommendations unless marked confirmed.
 
 ### Watching
 
@@ -56,7 +56,7 @@ Watching membership can ship before this completion action; file-moving completi
 - Use an ellipsis for actions requiring further input; omit it for immediate actions.
 - Keep accessible labels aligned with visible wording.
 
-M1 vocabulary, ready for application during M2:
+M1 vocabulary, applied to navigation, commands, and Settings during M2:
 
 | Existing wording | Proposed wording |
 | --- | --- |
@@ -138,7 +138,7 @@ Ambiguous items stay in place. Scanning never performs this migration implicitly
 
 **Requested:** Cantarell by default, with Dosis, Ubuntu, and Comic Relief available in Settings.
 
-M1 extracted 16 selected static faces from the supplied archive, with original OFL/UFL license bytes preserved. The catalog records family names, face weights/styles, and integrity hashes; Fontconfig inspection verified every face's embedded family. The ZIP remains locally available and Git-ignored. Runtime registration and the Appearance selector remain M2 work. See [the font guide](assets/fonts/README.md).
+M1 extracted 16 selected static faces from the supplied archive, with original OFL/UFL license bytes preserved. The catalog records family names, face weights/styles, and integrity hashes; Fontconfig inspection verified every face's embedded family. The ZIP remains locally available and Git-ignored. M2 registers them in Pango for app-local use and provides the Appearance selector, preview, Apply, persistence, and reset. See [the font guide](assets/fonts/README.md).
 
 - Extract the required assets and preserve licenses; avoid redundant static/variable Dosis copies without a reason.
 - Register fonts for Seru's process, without requiring system-wide installation. Verify real family names.
@@ -178,7 +178,7 @@ Embedded playback, true resume tracking, streaming, torrents, accounts, cloud sy
 
 ## Milestones
 
-M1 is **Implemented and verified**; M2–M7 are **Planned**. Follow the milestones in order, with the dependencies below. A milestone may span several reviewable commits. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1 and M2 are **Implemented and verified**; M3–M7 are **Planned**. Follow the milestones in order, with the dependencies below. A milestone may span several reviewable commits. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -196,12 +196,20 @@ M1 is **Implemented and verified**; M2–M7 are **Planned**. Follow the mileston
 
 ### M2 — Appearance and Navigation
 
-- Make Cantarell the default and add Dosis, Ubuntu, and Comic Relief under Appearance, with preview, Apply, reset, and persistence.
-- Align sidebar navigation to the top and left with consistent spacing and short-window scrolling.
-- Move scan, sync, organization, and undo controls into Settings; retain visible global progress and errors.
-- Apply the agreed names to navigation, commands, dialogs, and Settings.
+**Status: Implemented and verified, December 11, 2026.**
 
-**Complete when:** All four fonts work across windows, text scaling and sidebar layouts remain usable, and maintenance actions and their status are accessible in Settings. Dependencies: M1.
+- Cantarell is the default. All four bundled families load into Pango without a system-wide installation; one app-wide provider replaces the Adwaita Sans override and leaves size/scaling intact.
+- Appearance includes preview, pending-change feedback, independent Apply, reset to Cantarell/system theme, saved font selection, and immediate application to existing/new windows. Failed saves preserve the current preferences and report the problem.
+- Sidebar rows have uniform leading alignment, icon slots, minimum heights, and spacing, with distinct group gaps and short-window scrolling. Hidden pages no longer force the current page's minimum window size. Initial keyboard focus preserves the restored library selection.
+- Maintenance actions moved from the header/sidebar into Settings → Library, outside the PIN. Scan covers the selected library's watched/unwatched roots; organization continues to use its primary watched root. Matching/details cover all libraries.
+- Settings shows session results and recent recorded operations. A compact global activity indicator opens that page and retains visible errors while Settings is closed. Organization failures remain visible after follow-up scans.
+- Cancellation is available for matching/artwork and detail workers after the current title. Cancelling matching suppresses automatic follow-up jobs. Scan/file-operation cancellation is not offered by the current backends.
+- Saving profile, appearance, or Advanced preferences does not launch unrelated scans or network work. Behavior applies monitoring changes without an immediate scan; applying library locations reconciles the configuration.
+- M1 names are applied to navigation, Settings, setup, common commands, rankings, and comparison controls. Watching's page and Mark as Watched still belong to later milestones.
+
+**Validation:** All 47 tests passed, including 13 UI integration cases with display access and temporary app data. Coverage includes font persistence/reset and failed saves; regular/bold loading and Japanese fallback for all four families; text scaling; independent settings groups; a real temporary-library scan from Settings; cancellation/follow-up suppression; history and persistent error visibility; restored selection; keyboard traversal; and a 1120×520 scrollable sidebar. Rendered previews were inspected for all four fonts, a 650×680 Settings window, maintenance, and increased text scaling. No live settings/databases/media were modified by validation. The UI tests skip in headless environments.
+
+**Complete when:** All four fonts work across windows, text scaling and sidebar layouts remain usable, and maintenance actions and their status are accessible in Settings. Dependencies: M1. **Met.**
 
 ### M3 — Consistent Title Cards
 

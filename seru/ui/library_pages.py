@@ -7,8 +7,8 @@ from pathlib import Path
 from .library_data import open_repository
 from .library_gi import Adw, GLib, Gtk
 
-_SORT_OPTIONS = (("Title", "title"), ("Recently added", "recent"),
-                 ("Most episodes", "episodes"), ("Largest", "size"))
+_SORT_OPTIONS = (("Title", "title"), ("Recently Added", "recent"),
+                 ("Most Episodes", "episodes"), ("Largest", "size"))
 
 
 class LibraryPageBase(Gtk.Box):

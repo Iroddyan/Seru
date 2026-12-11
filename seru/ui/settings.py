@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime
 import hashlib
 import hmac
 import secrets
+import threading
 from pathlib import Path
 import gi
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk, Pango
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
+from ..presentation.fonts import DEFAULT_FONT_KEY, bundled_fonts
+from ..presentation.wording import ACTIONS, DESTINATIONS, SETTINGS_GROUPS
+from .appearance import apply_appearance
 
 
 def _pin_hash(pin: str, salt: bytes | None = None) -> str:
@@ -28,9 +33,14 @@ def _pin_matches(pin: str, stored: str) -> bool:
 
 
 class SettingsWindow(Adw.PreferencesWindow):
-    def __init__(self, parent: Gtk.Window, settings: Settings, on_saved: object) -> None:
-        super().__init__(transient_for=parent, modal=True, title="Settings", default_width=650, default_height=680)
+    def __init__(self, parent: Gtk.Window, settings: Settings, on_saved: object,
+                 maintenance_widgets: dict[str, Gtk.Widget] | None = None,
+                 operations_path: Path | None = None) -> None:
+        super().__init__(transient_for=parent, modal=True, title=DESTINATIONS["settings"],
+                         default_width=650, default_height=680, hide_on_close=True)
         self.settings, self.on_saved = settings, on_saved
+        self.operations_path = operations_path
+        self._history_loading = False
         self.rows: dict[str, Adw.EntryRow] = {}
         self.basic = Adw.PreferencesPage()
         self.basic.set_title("Basic")
@@ -39,19 +49,21 @@ class SettingsWindow(Adw.PreferencesWindow):
         self.advanced.set_title("Advanced")
         self.advanced.set_icon_name("applications-engineering-symbolic")
         self.add(self.basic)
+        self.maintenance = Adw.PreferencesPage(title="Library", icon_name="folder-symbolic")
+        self.add(self.maintenance)
         self.add(self.advanced)
-        profile = Adw.PreferencesGroup(title="Profile")
-        self.name = Adw.EntryRow(title="Display name")
+        profile = Adw.PreferencesGroup(title=SETTINGS_GROUPS["profile"])
+        self.name = Adw.EntryRow(title="Display Name")
         self.name.set_text(settings.data.get("display_name", ""))
         self.name.add_suffix(self._reset_button(lambda: self.name.set_text("")))
         profile.add(self.name)
-        profile.add(self._action_row("Apply profile", self._apply_profile))
-        profile.add(self._action_row("Reset profile", self._reset_profile))
+        profile.add(self._action_row("Apply Profile", self._apply_profile))
+        profile.add(self._action_row("Reset Profile", self._reset_profile))
         self.basic.add(profile)
-        locations = Adw.PreferencesGroup(title="Library locations", description=(
+        locations = Adw.PreferencesGroup(title=SETTINGS_GROUPS["libraries"], description=(
             "Choose a folder for each library. The unwatched folder holds new downloads in "
             "Anime, TV Shows, Movies, Animated Movies or Cartoons subfolders. Seru lists them "
-            "under Downloads &amp; Unwatched and never moves them. Changes take effect after scanning."))
+            "under Unwatched. Scanning never moves files. Location changes take effect after scanning."))
         for kind in LIBRARY_TYPES:
             row = Adw.EntryRow(title=LIBRARY_LABELS[kind])
             selected = settings.library_paths(kind)
@@ -63,7 +75,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             row.add_suffix(choose)
             self.rows[kind] = row
             locations.add(row)
-        animated_movies = Adw.EntryRow(title="Animated Movies (additional Movies folder)")
+        animated_movies = Adw.EntryRow(title=DESTINATIONS["animated_movies"])
         movie_roots = settings.library_paths("movies")
         if len(movie_roots) > 1:
             animated_movies.set_text(str(movie_roots[1]))
@@ -73,7 +85,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         animated_movies.add_suffix(choose_animated)
         self.rows["movies_animated"] = animated_movies
         locations.add(animated_movies)
-        unwatched = Adw.EntryRow(title="Unwatched folder")
+        unwatched = Adw.EntryRow(title="Unwatched Folder")
         folder = settings.unwatched_folder()
         if folder is not None:
             unwatched.set_text(str(folder))
@@ -83,56 +95,155 @@ class SettingsWindow(Adw.PreferencesWindow):
         unwatched.add_suffix(choose_unwatched)
         self.rows["unwatched"] = unwatched
         locations.add(unwatched)
-        locations.add(self._action_row("Apply library locations", self._apply_locations))
-        locations.add(self._action_row("Reset library locations", self._reset_locations))
+        locations.add(self._action_row("Apply Libraries", self._apply_locations))
+        locations.add(self._action_row("Reset Libraries", self._reset_locations))
         self.basic.add(locations)
         behavior = Adw.PreferencesGroup(title="Behavior")
-        self.watch = Adw.SwitchRow(title="Watch for changes while Seru is open")
+        self.watch = Adw.SwitchRow(title="Watch for Changes", subtitle="Monitor folders while Seru is open.")
         self.watch.set_active(bool(settings.data.get("watch_changes", True)))
         self.watch.add_suffix(self._reset_button(lambda: self.watch.set_active(True)))
-        self.startup = Adw.SwitchRow(title="Reconcile libraries when Seru opens")
+        self.startup = Adw.SwitchRow(title="Scan on Startup", subtitle="Reconcile libraries when Seru opens.")
         self.startup.set_active(bool(settings.data.get("scan_on_startup", True)))
         self.startup.add_suffix(self._reset_button(lambda: self.startup.set_active(True)))
         behavior.add(self.watch)
         behavior.add(self.startup)
-        behavior.add(self._action_row("Apply behavior", self._apply_behavior))
-        behavior.add(self._action_row("Reset behavior", self._reset_behavior))
+        behavior.add(self._action_row("Apply Behavior", self._apply_behavior))
+        behavior.add(self._action_row("Reset Behavior", self._reset_behavior))
         self.basic.add(behavior)
-        appearance = Adw.PreferencesGroup(title="Appearance")
+        appearance = Adw.PreferencesGroup(title=SETTINGS_GROUPS["appearance"],
+                                          description="Preview changes, then apply them to every window.")
+        self.appearance_group = appearance
         self.theme = Adw.ComboRow(title="Theme")
         self.theme.set_model(Gtk.StringList.new(["System", "Light", "Dark"]))
         self.theme.set_selected({"system": 0, "light": 1, "dark": 2}.get(settings.data.get("theme", "system"), 0))
         self.theme.add_suffix(self._reset_button(lambda: self.theme.set_selected(0)))
         appearance.add(self.theme)
-        appearance.add(self._action_row("Apply appearance", self._apply_appearance))
-        appearance.add(self._action_row("Reset appearance", self._reset_appearance))
+        self.font_families = bundled_fonts()
+        self.font = Adw.ComboRow(title="Font", model=Gtk.StringList.new(
+            [family.label for family in self.font_families]))
+        self.font.set_selected(next((i for i, family in enumerate(self.font_families)
+                                     if family.key == settings.data.get("font", DEFAULT_FONT_KEY)), 0))
+        self.font.add_suffix(self._reset_button(lambda: self.font.set_selected(0)))
+        appearance.add(self.font)
+        self.font_preview = Gtk.Label(label="The quick brown fox jumps over the lazy dog.\nセル · 日本語 · 0123456789",
+                                      xalign=0, wrap=True, margin_top=12, margin_bottom=12,
+                                      margin_start=12, margin_end=12)
+        self.font_preview.update_property([Gtk.AccessibleProperty.LABEL], ["Font preview"])
+        self.appearance_note = Gtk.Label(xalign=0, wrap=True, margin_start=12, margin_end=12)
+        self.appearance_note.add_css_class("dim-label")
+        self.appearance_note.set_margin_bottom(12)
+        preview = Adw.PreferencesRow(selectable=False, activatable=False)
+        preview_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        preview_content.append(self.font_preview)
+        preview_content.append(self.appearance_note)
+        preview.set_child(preview_content)
+        appearance.add(preview)
+        self.font.connect("notify::selected", self._appearance_changed)
+        self.theme.connect("notify::selected", self._appearance_changed)
+        self._appearance_changed()
+        appearance.add(self._action_row("Apply Appearance", self._apply_appearance))
+        appearance.add(self._action_row("Reset Appearance", self._reset_appearance))
         self.basic.add(appearance)
         self.basic_status = Gtk.Label(label="", xalign=0, wrap=True)
         feedback = Adw.PreferencesGroup(title="Changes")
         feedback.add(self.basic_status)
         self.basic.add(feedback)
-        gate = Adw.PreferencesGroup(title="Advanced settings", description="Protected by a local six-digit PIN.")
-        self.pin = Adw.PasswordEntryRow(title="Six-digit PIN")
+        self._build_maintenance(maintenance_widgets or {})
+        gate = Adw.PreferencesGroup(title="Advanced Settings", description="Protected by a local six-digit PIN.")
+        self.pin = Adw.PasswordEntryRow(title="Six-Digit PIN")
         gate.add(self.pin)
         self.pin_status = Gtk.Label(label="", xalign=0, wrap=True)
         gate.add(self.pin_status)
-        gate.add(self._action_row("Unlock advanced settings", self._unlock))
+        gate.add(self._action_row("Unlock Advanced Settings", self._unlock))
         self.advanced.add(gate)
         self.advanced_group = Adw.PreferencesGroup(title="Advanced")
         self.advanced_group.set_visible(False)
-        self.probe_metadata = Adw.SwitchRow(title="Read technical media details with ffprobe")
+        self.probe_metadata = Adw.SwitchRow(title="Read Media Details", subtitle="Use ffprobe to read technical metadata.")
         self.probe_metadata.set_active(bool(settings.data.get("probe_metadata", True)))
         self.probe_metadata.add_suffix(self._reset_button(lambda: self.probe_metadata.set_active(True)))
         self.advanced_group.add(self.probe_metadata)
-        self.advanced_pin = Adw.PasswordEntryRow(title="Set a new six-digit PIN")
+        self.advanced_pin = Adw.PasswordEntryRow(title="New Six-Digit PIN")
         self.advanced_group.add(self.advanced_pin)
-        self.advanced_group.add(self._action_row("Apply advanced settings", self._apply_advanced))
-        self.advanced_group.add(self._action_row("Reset advanced settings", self._reset_advanced))
+        self.advanced_group.add(self._action_row("Apply Advanced Settings", self._apply_advanced))
+        self.advanced_group.add(self._action_row("Reset Advanced Settings", self._reset_advanced))
         self.advanced.add(self.advanced_group)
+
+    def _build_maintenance(self, widgets: dict[str, Gtk.Widget]) -> None:
+        self.maintenance_group = Adw.PreferencesGroup(title=SETTINGS_GROUPS["maintenance"])
+        self.maintenance.add(self.maintenance_group)
+        for key in ("scan", "status", "metadata", "details"):
+            if key in widgets:
+                self.maintenance_group.add(widgets[key])
+        organization = Adw.PreferencesGroup(title=SETTINGS_GROUPS["organization"], description=(
+            "Review proposed file changes before applying them. Undo uses the recorded operation history."))
+        for key in ("organize", "undo", "organization_status"):
+            if key in widgets:
+                organization.add(widgets[key])
+        self.maintenance.add(organization)
+        history = Adw.PreferencesGroup(title="Operation History",
+                                       description="Recent operation records. Undo applies to the latest operation.")
+        self.history_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.history_list.add_css_class("boxed-list")
+        history.add(self.history_list)
+        history.add(self._action_row("Refresh History", self.refresh_history))
+        self.maintenance.add(history)
+
+    def set_library_context(self, library: str) -> None:
+        self.maintenance_group.set_description(
+            f"Scan Library checks watched and unwatched folders for {library}. "
+            "Organize Files uses its primary watched folder. "
+            "Match Titles and Update Details cover all libraries.")
+
+    def refresh_history(self, *_args: object) -> None:
+        if self._history_loading:
+            return
+        self._history_loading = True
+        def work() -> None:
+            try:
+                paths = sorted((path for path in self.operations_path.glob("organization-*") if path.is_file()),
+                               key=lambda path: path.name, reverse=True)[:20] if self.operations_path else []
+                error = None
+            except OSError as problem:
+                paths, error = [], str(problem)
+            GLib.idle_add(self._show_history, paths, error)
+        threading.Thread(target=work, name="SeruOperationHistory", daemon=True).start()
+
+    def _show_history(self, paths: list[Path], error: str | None) -> bool:
+        self._history_loading = False
+        while child := self.history_list.get_first_child():
+            self.history_list.remove(child)
+        if not paths:
+            self.history_list.append(Adw.ActionRow(
+                title="History unavailable" if error else "No organization history",
+                subtitle=error or "Completed and partial operations will appear here.", use_markup=False))
+        for path in paths:
+            try:
+                parts = path.stem.split("-")
+                stamp = datetime.strptime(parts[1] + parts[2], "%Y%m%d%H%M%S")
+                title = "Organization · " + stamp.strftime("%b %d, %Y at %H:%M")
+            except (ValueError, IndexError):
+                title = "Organization"
+            row = Adw.ActionRow(title=title, subtitle="Latest operation" if str(path) ==
+                               self.settings.data.get("last_organization_manifest") else "Operation record",
+                               use_markup=False)
+            row.set_tooltip_text(str(path))
+            self.history_list.append(row)
+        return GLib.SOURCE_REMOVE
+
+    def _appearance_changed(self, *_args: object) -> None:
+        family = self.font_families[min(self.font.get_selected(), len(self.font_families) - 1)]
+        attributes = Pango.AttrList()
+        attributes.insert(Pango.attr_family_new(family.family))
+        self.font_preview.set_attributes(attributes)
+        theme = ("system", "light", "dark")[min(self.theme.get_selected(), 2)]
+        pending = (family.key != self.settings.data.get("font", DEFAULT_FONT_KEY)
+                   or theme != self.settings.data.get("theme", "system"))
+        self.appearance_note.set_label("You have unapplied appearance changes." if pending
+                                       else "Appearance is up to date.")
 
     @staticmethod
     def _reset_button(callback: object) -> Gtk.Button:
-        button = Gtk.Button(label="Reset", valign=Gtk.Align.CENTER)
+        button = Gtk.Button(label="Reset", tooltip_text=ACTIONS["reset"], valign=Gtk.Align.CENTER)
         button.connect("clicked", lambda _button: callback())
         return button
 
@@ -166,7 +277,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             self.settings.data.update(previous)
             self.basic_status.set_label(str(error))
             return
-        self.on_saved()
+        self.on_saved("libraries")
         self.basic_status.set_label("Library locations applied.")
 
     def _choose_folder(self, _button: Gtk.Button, kind: str) -> None:
@@ -187,13 +298,13 @@ class SettingsWindow(Adw.PreferencesWindow):
     def _apply_profile(self, *_args: object) -> None:
         self.settings.data["display_name"] = self.name.get_text().strip()
         self.settings.save()
-        self.on_saved()
+        self.on_saved("profile")
 
     def _reset_profile(self, *_args: object) -> None:
         self.name.set_text("")
         self.settings.data["display_name"] = ""
         self.settings.save()
-        self.on_saved()
+        self.on_saved("profile")
 
     def _reset_locations(self, *_args: object) -> None:
         for row in self.rows.values():
@@ -202,13 +313,13 @@ class SettingsWindow(Adw.PreferencesWindow):
             self.settings.set_library_paths(kind, [])
         self.settings.set_unwatched_folder(None)
         self.settings.save()
-        self.on_saved()
+        self.on_saved("libraries")
 
     def _apply_behavior(self, *_args: object) -> None:
         self.settings.data["watch_changes"] = self.watch.get_active()
         self.settings.data["scan_on_startup"] = self.startup.get_active()
         self.settings.save()
-        self.on_saved()
+        self.on_saved("behavior")
 
     def _reset_behavior(self, *_args: object) -> None:
         self.watch.set_active(True)
@@ -216,17 +327,27 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._apply_behavior()
 
     def _apply_appearance(self, *_args: object) -> None:
-        choice = self.theme.get_selected()
-        value = ("system", "light", "dark")[min(choice, 2)]
-        self.settings.data["theme"] = value
-        manager = Adw.StyleManager.get_default()
-        scheme = {"system": Adw.ColorScheme.DEFAULT, "light": Adw.ColorScheme.FORCE_LIGHT,
-                  "dark": Adw.ColorScheme.FORCE_DARK}[value]
-        manager.set_color_scheme(scheme)
-        self.settings.save()
+        previous = copy.deepcopy(self.settings.data)
+        choice = min(self.theme.get_selected(), 2)
+        self.settings.data["theme"] = ("system", "light", "dark")[choice]
+        self.settings.data["font"] = self.font_families[
+            min(self.font.get_selected(), len(self.font_families) - 1)].key
+        try:
+            self.settings.save()
+        except OSError as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
+            self.basic_status.set_label(f"Could not save appearance: {error}")
+            return
+        errors = apply_appearance(self.settings.data)
+        self.on_saved("appearance")
+        self._appearance_changed()
+        self.basic_status.set_label("Appearance applied." if not errors else
+                                   "Appearance applied with font fallback: " + "; ".join(errors))
 
     def _reset_appearance(self, *_args: object) -> None:
         self.theme.set_selected(0)
+        self.font.set_selected(0)
         self._apply_appearance()
 
     def _unlock(self, *_args: object) -> None:
@@ -253,7 +374,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             self.settings.data["advanced_pin_hash"] = _pin_hash(pin)
         self.settings.data["probe_metadata"] = self.probe_metadata.get_active()
         self.settings.save()
-        self.on_saved()
+        self.on_saved("advanced")
         self.advanced_pin.set_text("")
         self.pin_status.set_label("Advanced settings applied.")
 
@@ -263,5 +384,5 @@ class SettingsWindow(Adw.PreferencesWindow):
         self.probe_metadata.set_active(True)
         self.advanced_pin.set_text("")
         self.settings.save()
-        self.on_saved()
+        self.on_saved("advanced")
         self.pin_status.set_label("Advanced settings reset. Choose a new PIN when you unlock them.")

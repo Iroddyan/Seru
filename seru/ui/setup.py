@@ -23,12 +23,12 @@ class SetupPage(Gtk.Box):
         self.append(clamp)
         body.append(Adw.StatusPage(icon_name="video-x-generic-symbolic", title="Welcome to Seru",
                                    description="Set up your local libraries. You can change these locations later."))
-        profile = Adw.PreferencesGroup(title="Your profile")
-        self.name_entry = Adw.EntryRow(title="Display name")
+        profile = Adw.PreferencesGroup(title="Profile")
+        self.name_entry = Adw.EntryRow(title="Display Name")
         self.name_entry.set_text(settings.data.get("display_name", ""))
         profile.add(self.name_entry)
         body.append(profile)
-        libraries = Adw.PreferencesGroup(title="Library folders",
+        libraries = Adw.PreferencesGroup(title="Libraries",
                                          description="Choose existing folders, or leave a library empty and configure it later.")
         for kind in LIBRARY_TYPES:
             row = Adw.EntryRow(title=LIBRARY_LABELS[kind])
@@ -42,7 +42,7 @@ class SetupPage(Gtk.Box):
             row.add_suffix(choose)
             libraries.add(row)
             self.entries[kind] = row
-        animated = Adw.EntryRow(title="Animated Movies (additional Movies folder)")
+        animated = Adw.EntryRow(title="Animated Movies")
         movie_roots = settings.library_paths("movies")
         if len(movie_roots) > 1:
             animated.set_text(str(movie_roots[1]))
@@ -52,7 +52,7 @@ class SetupPage(Gtk.Box):
         animated.add_suffix(choose)
         libraries.add(animated)
         self.animated_movies_entry = animated
-        unwatched = Adw.EntryRow(title="Unwatched folder (optional, new downloads)")
+        unwatched = Adw.EntryRow(title="Unwatched Folder (Optional)")
         folder = settings.unwatched_folder()
         if folder is not None:
             unwatched.set_text(str(folder))
@@ -93,7 +93,7 @@ class SetupPage(Gtk.Box):
         self.structure_preview.set_label("Seru will create:\n" + "\n".join(targets) if targets else "No empty starter folders are proposed for the selected locations.")
 
     def _choose_folder(self, _button: Gtk.Button, kind: str) -> None:
-        dialog = Gtk.FileChooserNative(title=f"Choose {LIBRARY_LABELS[kind]} folder", action=Gtk.FileChooserAction.SELECT_FOLDER)
+        dialog = Gtk.FileChooserNative(title=f"Choose {LIBRARY_LABELS[kind]} Folder", action=Gtk.FileChooserAction.SELECT_FOLDER)
         dialog.set_transient_for(self.get_root())
         def response(native: Gtk.FileChooserNative, response_id: int) -> None:
             if response_id == Gtk.ResponseType.ACCEPT:
@@ -105,7 +105,7 @@ class SetupPage(Gtk.Box):
         dialog.show()
 
     def _choose_animated_movies(self, _button: Gtk.Button) -> None:
-        dialog = Gtk.FileChooserNative(title="Choose Animated Movies folder",
+        dialog = Gtk.FileChooserNative(title="Choose Animated Movies Folder",
                                        action=Gtk.FileChooserAction.SELECT_FOLDER)
         dialog.set_transient_for(self.get_root())
         def response(native: Gtk.FileChooserNative, response_id: int) -> None:
@@ -118,7 +118,7 @@ class SetupPage(Gtk.Box):
         dialog.show()
 
     def _choose_unwatched(self, _button: Gtk.Button) -> None:
-        dialog = Gtk.FileChooserNative(title="Choose Unwatched folder",
+        dialog = Gtk.FileChooserNative(title="Choose Unwatched Folder",
                                        action=Gtk.FileChooserAction.SELECT_FOLDER)
         dialog.set_transient_for(self.get_root())
         def response(native: Gtk.FileChooserNative, response_id: int) -> None:

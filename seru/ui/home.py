@@ -22,6 +22,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from ..database.repository import LibraryRepository
 from .library import format_size, poster_card
+from ..presentation.wording import DESTINATIONS
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
 
@@ -630,7 +631,7 @@ class HomePage(Gtk.ScrolledWindow):
         """'All libraries' plus one entry per library that has titles."""
         options: list[str | None] = [None, *available]
         dropdown = Gtk.DropDown(model=Gtk.StringList.new(
-            ["All libraries", *(LIBRARY_LABELS[kind] for kind in available)]))
+            ["All Libraries", *(LIBRARY_LABELS[kind] for kind in available)]))
         dropdown.set_selected(options.index(selected) if selected in options else 0)
         dropdown.connect("notify::selected",
                          lambda widget, _pspec: on_changed(options[widget.get_selected()]))
@@ -672,11 +673,11 @@ class HomePage(Gtk.ScrolledWindow):
         missing = attention["no_metadata"]
         if missing:
             items.append((f"{missing:,} title{' has' if missing == 1 else 's have'} no metadata",
-                          "Match", self._on_match_metadata))
+                          "Open Settings…", self._on_match_metadata))
         details = attention["missing_details"]
         if details:
             items.append((f"{details:,} title{' is' if details == 1 else 's are'} missing details",
-                          "Fetch", self._on_fetch_details))
+                          "Open Settings…", self._on_fetch_details))
         if not items:
             return None
         strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -1088,7 +1089,7 @@ class HomePage(Gtk.ScrolledWindow):
             recent_and_pick.append(recent_section)
             self.content.append(recent_and_pick)
         if rated:
-            row = PosterRow("Highest Rated", self)
+            row = PosterRow(DESTINATIONS["rankings"], self)
             row.set_cards(rated, self._opener(rated), self._on_open_personal_favorites)
             self.content.append(row)
         panels = self._insight_panels(insights) if insights else None

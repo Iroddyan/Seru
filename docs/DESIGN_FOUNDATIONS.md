@@ -121,7 +121,8 @@ See [DETAIL_PAGES.md](DETAIL_PAGES.md) for Anime detail rules.
 ## Card-surface inventory
 
 Every row below needs the M3 shared year/count/spacing audit. M1 leaves the
-existing layouts in place. Counts must come from distinct item identities,
+existing card layouts in place; M2 applies naming and typography, while M3
+will apply metadata and artwork rules. Counts must come from distinct item identities,
 including when multiple encodings are present.
 
 | Surface | Current renderer / entry point | Current data path or special case |
@@ -162,10 +163,10 @@ See [the font manifest and licenses](../assets/fonts/README.md).
 - Original ZIP is retained locally and ignored by Git.
 - Fontconfig inspection verified each face's embedded family name.
 
-M2 still needs process-local registration, selection, preview, persistence,
-system text scaling, real weight selection, Japanese/symbol fallback checks,
-and removal of the Adwaita Sans override. Prepared assets alone do not change
-the current interface font.
+M2 implements process-local registration, selection, preview, persistence,
+reset, and one app-wide family provider in place of Adwaita Sans. Regular/bold
+loading, Japanese fallback, text scaling, and all four previews were verified.
+No system-wide installation is performed.
 
 ## M1 validation and boundaries
 
@@ -179,6 +180,5 @@ imports required no GTK. A read-only compatibility check accepted 259 cached
 title records, resolving 257 provider years and two explicit unknowns. All 16
 font faces passed family inspection and hash checks.
 
-No media files, live settings, or live databases are changed by M1. Screen-wide
-wording, font, and artwork rollout belongs to M2/M3; no live visual verification
-is claimed for those pending changes.
+No media files, live settings, or live databases are changed by M1. M2 now applies and visually verifies wording, font, navigation, and maintenance
+changes. The title-card metadata/artwork rollout remains pending in M3.

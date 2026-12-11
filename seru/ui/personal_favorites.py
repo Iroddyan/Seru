@@ -39,6 +39,7 @@ from ..favorites import (
     restore_favorites,
 )
 from ..library.summary import show_line
+from ..presentation.wording import ACTIONS, DESTINATIONS
 from .library_cards import poster_card, poster_picture
 from .library_data import open_repository
 from .library_format import format_size
@@ -469,7 +470,7 @@ class _PlacementDialog(Adw.Dialog):
                  opponents: list[tuple[str, str, object]], placement: Placement,
                  on_done: Callable[[int], None]) -> None:
         """`newcomer` and each opponent are (title, caption, artwork path)."""
-        super().__init__(title="This or that?", content_width=2 * CHOICE_W + 48)
+        super().__init__(title=ACTIONS["compare_titles"].rstrip("…"), content_width=2 * CHOICE_W + 48)
         self._newcomer = newcomer
         self._opponents = opponents
         self._placement = placement
@@ -563,13 +564,13 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=12, margin_bottom=24, margin_start=18, margin_end=18)
         heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-        heading.append(_label("Personal Favorites", "tag-results-title"))
+        heading.append(_label(DESTINATIONS["personal-favorites"], "tag-results-title"))
         self.summary_label = _label("", "dim-label")
         heading.append(self.summary_label)
 
-        self.add_menu = Gtk.MenuButton(label="Add title\u2026", valign=Gtk.Align.CENTER,
+        self.add_menu = Gtk.MenuButton(label="Add Title…", valign=Gtk.Align.CENTER,
                                        visible=False, popover=self._build_add_popover())
-        self.edit_button = Gtk.ToggleButton(label="Edit ranking", valign=Gtk.Align.CENTER)
+        self.edit_button = Gtk.ToggleButton(label=ACTIONS["edit_ranking"].rstrip("…"), valign=Gtk.Align.CENTER)
         self.edit_button.connect("toggled", self._on_edit_toggled)
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         top.append(heading)
@@ -641,7 +642,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             title="No Personal Favorites yet",
             description="Rank titles in personal_favorites.json, or star a title on its page.",
         )
-        start = Gtk.Button(label="Start ranking", halign=Gtk.Align.CENTER)
+        start = Gtk.Button(label="Start Ranking", halign=Gtk.Align.CENTER)
         start.add_css_class("suggested-action")
         start.add_css_class("pill")
         start.connect("clicked", lambda _button: self.edit_button.set_active(True))
@@ -821,7 +822,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
              lambda: self._apply(lambda: move_favorite(rank, title, position + 1)),
              position < total)
         bar.append(self._move_to_button(position, rank, title, total))
-        versus = Gtk.Button(label="vs", tooltip_text="Re-place with This or that?",
+        versus = Gtk.Button(label="vs", tooltip_text=ACTIONS["compare_titles"],
                             sensitive=total > 1, has_frame=False)
         versus.connect("clicked", lambda _button: _defer(
             lambda: self._compare_ranked(rank, title)))
@@ -886,7 +887,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         row.append(_label("Rank"))
         row.append(spin)
         row.append(add)
-        compare = Gtk.Button(label="This or that?", margin_bottom=8, margin_start=8,
+        compare = Gtk.Button(label=ACTIONS["compare_titles"], margin_bottom=8, margin_start=8,
                              margin_end=8)
         choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         choices.append(row)
@@ -1078,8 +1079,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         rank_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         rank_row.append(_label("Add at rank", hexpand=True))
         rank_row.append(self.add_rank)
-        typed = Gtk.ToggleButton(label="Type a rank", active=True, hexpand=True)
-        self.add_compare = Gtk.ToggleButton(label="This or that?", group=typed, hexpand=True)
+        typed = Gtk.ToggleButton(label="Enter a Rank", active=True, hexpand=True)
+        self.add_compare = Gtk.ToggleButton(label=ACTIONS["compare_titles"], group=typed, hexpand=True)
         self.add_compare.connect(
             "toggled", lambda toggle: rank_row.set_visible(not toggle.get_active()))
         modes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)

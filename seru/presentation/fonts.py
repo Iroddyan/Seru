@@ -1,4 +1,4 @@
-"""Catalog of bundled faces, ready for process-local registration in M2."""
+"""Catalog of bundled faces used by process-local font registration."""
 from __future__ import annotations
 
 from dataclasses import dataclass
