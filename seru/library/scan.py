@@ -8,7 +8,7 @@ from .scanner import LibraryScanner
 
 DEFAULT_LIBRARY_ROOT = "/run/media/iroddyan/Warehouse/Theatre/Anime"
 def default_database_path() -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "seru" / "library.sqlite3"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "seru" / "index.db"
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build or update Seru's local library index.")
     parser.add_argument("library_root", nargs="?", default=os.environ.get("SERU_LIBRARY_ROOT", DEFAULT_LIBRARY_ROOT))

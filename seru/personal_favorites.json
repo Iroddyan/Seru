@@ -1,0 +1,83 @@
+{
+  "source": "/mnt/Warehouse/Theatre/Lab/Scripts/theatre_smart_list.sh",
+  "favorites": [
+    {
+      "rank": 1,
+      "title": "The Apothecary Diaries"
+    },
+    {
+      "rank": 2,
+      "title": "Classroom Of The Elite"
+    },
+    {
+      "rank": 3,
+      "title": "That Time I Got Reincarnated as a Slime",
+      "aliases": [
+        "Tensei Shitara Slime Datta Ken"
+      ]
+    },
+    {
+      "rank": 4,
+      "title": "Summer Time Rendering"
+    },
+    {
+      "rank": 5,
+      "title": "Asobi Asobase"
+    },
+    {
+      "rank": 6,
+      "title": "Code Geass"
+    },
+    {
+      "rank": 7,
+      "title": "Odd Taxi"
+    },
+    {
+      "rank": 8,
+      "title": "Moriarty the Patriot"
+    },
+    {
+      "rank": 9,
+      "title": "Your Name",
+      "aliases": [
+        "Kimi no Na wa",
+        "Your Name."
+      ]
+    },
+    {
+      "rank": 10,
+      "title": "Makeine - Too Many Losing Heroines!",
+      "aliases": [
+        "Makeine: Too Many Losing Heroines!",
+        "Too Many Losing Heroines!"
+      ]
+    },
+    {
+      "rank": 11,
+      "title": "Grand Blue"
+    },
+    {
+      "rank": 12,
+      "title": "Violet Evergarden"
+    },
+    {
+      "rank": 13,
+      "title": "Hunter x Hunter (2011)"
+    },
+    {
+      "rank": 14,
+      "title": "Parasyte -the maxim-"
+    },
+    {
+      "rank": 15,
+      "title": "Eighty-Six",
+      "aliases": [
+        "86"
+      ]
+    },
+    {
+      "rank": 16,
+      "title": "Saga of Tanya the Evil"
+    }
+  ]
+}

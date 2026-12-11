@@ -1,0 +1,285 @@
+"""Poster cards shared by metadata-tag results and Home rows."""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+from .library_format import count_line, format_size
+from .library_gi import Gdk, GLib, Gtk, Pango
+from .library_images import posters
+from .library_style import GRID_POSTER_H, GRID_POSTER_W, install_detail_css
+from .library_widgets import FixedWidthBin
+
+
+# A stylesheet min-width applies to the button itself, outside _PinnedWidth, so the pin cannot
+# stop it. This sits one step above application CSS, so provider load order does not matter.
+_COMPACT_CARD_CSS = b"button.favorite-compact { min-width: 0; }"
+_COMPACT_CARD_CSS_INSTALLED = False
+
+
+def _install_compact_card_css() -> None:
+    global _COMPACT_CARD_CSS_INSTALLED
+    if _COMPACT_CARD_CSS_INSTALLED:
+        return
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    provider.load_from_data(_COMPACT_CARD_CSS)
+    Gtk.StyleContext.add_provider_for_display(
+        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+    )
+    _COMPACT_CARD_CSS_INSTALLED = True
+
+
+def subtitle_markup(value: str) -> str:
+    """Escape filesystem-derived text for Adw.ActionRow's markup subtitle."""
+    return GLib.markup_escape_text(value)
+
+
+def _poster_placeholder() -> Gtk.Widget:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True,
+                  halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
+    icon = Gtk.Image.new_from_icon_name("video-x-generic-symbolic")
+    icon.set_vexpand(True)
+    box.append(icon)
+    box.add_css_class("poster-placeholder")
+    return box
+
+
+def _poster_frame(artwork_path: object, width: int = GRID_POSTER_W,
+                  height: int = GRID_POSTER_H) -> Gtk.Widget:
+    # A fixed 2:3 frame crops every poster to the same size, whatever its own aspect ratio.
+    frame = Gtk.AspectFrame(ratio=width / height, obey_child=False,
+                            xalign=0.5, yalign=0.5, hexpand=True,
+                            overflow=Gtk.Overflow.HIDDEN)
+    frame.set_size_request(width, height)
+    frame.add_css_class("poster-art")  # same 12px corners as the hero poster
+    frame.set_child(poster_picture(artwork_path))
+
+    # An AspectFrame only gets a minimum size from set_size_request; its natural width still
+    # follows the artwork, so a row of cards could differ by a pixel depending on which
+    # posters it holds. An Overlay measures only its main child, so an empty spacer of exactly
+    # poster size fixes the slot, and the frame is laid over it.
+    spacer = Gtk.Box()
+    spacer.set_size_request(width, height)
+    slot = Gtk.Overlay(hexpand=True)
+    slot.set_child(spacer)
+    slot.add_overlay(frame)
+    return slot
+
+
+def poster_picture(artwork_path: object) -> Gtk.Widget:
+    """Poster art over its placeholder, scaled to fit its parent frame."""
+    picture = Gtk.Picture(can_shrink=True, hexpand=True, vexpand=True,
+                          overflow=Gtk.Overflow.HIDDEN)
+    picture.set_content_fit(Gtk.ContentFit.COVER)
+    picture.add_css_class("poster-art")
+    overlay = Gtk.Overlay(child=_poster_placeholder(), hexpand=True, vexpand=True,
+                          overflow=Gtk.Overflow.HIDDEN)
+    overlay.add_overlay(picture)
+
+    if artwork_path:
+        def show_artwork(texture: Gdk.Texture | None) -> None:
+            if texture is not None:
+                picture.set_paintable(texture)
+        posters.load_async(str(artwork_path), show_artwork)
+    return overlay
+
+
+def personal_rank_link(rank: object, on_open: Callable[[], None] | None) -> Gtk.Label | None:
+    """Clickable Personal Top badge, usable inside an existing title card button."""
+    if not isinstance(rank, int):
+        return None
+    label = Gtk.Label(label=f'<a href="personal-favorites">Personal Top #{rank}</a>',
+                      use_markup=True, xalign=0)
+    label.add_css_class("personal-rank")
+    if on_open is not None:
+        label.connect("activate-link", lambda *_args: (on_open(), True)[1])
+    return label
+
+
+def _card_text(title: str, details_line: str, rating: object, rank: object,
+               on_open_personal_favorites: Callable[[], None] | None,
+               ranking_position: int | None = None) -> Gtk.Widget:
+    # The fixed-width bin keeps the text column exactly poster-wide, so card width
+    # never depends on title length. Titles are capped at two lines without reserving a blank line.
+    text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    if ranking_position is not None:
+        position = Gtk.Label(label=f"#{ranking_position}", xalign=0)
+        position.add_css_class("ranking-position")
+        text_box.append(position)
+    title_label = Gtk.Label(label=title, wrap=True, xalign=0, yalign=0)
+    title_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    title_label.set_lines(2)
+    title_label.set_ellipsize(Pango.EllipsizeMode.END)
+    title_label.add_css_class("poster-title")
+    text_box.append(title_label)
+    rank_label = personal_rank_link(rank, on_open_personal_favorites)
+    if rank_label is not None:
+        text_box.append(rank_label)
+    details = Gtk.Label(label=details_line, xalign=0)
+    details.set_lines(1)
+    details.set_ellipsize(Pango.EllipsizeMode.END)
+    details.add_css_class("dim-label")
+    details.add_css_class("poster-details")
+    text_box.append(details)
+    if isinstance(rating, (int, float)):
+        rating_label = Gtk.Label(label=f"★ {float(rating):.1f}", xalign=0)
+        rating_label.add_css_class("accent")
+        rating_label.add_css_class("poster-details")
+        text_box.append(rating_label)
+    text_bin = FixedWidthBin(GRID_POSTER_W)
+    text_bin.set_child(text_box)
+    return text_bin
+
+
+def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
+                on_open_personal_favorites: Callable[[], None] | None = None, *,
+                ranking_position: int | None = None) -> Gtk.Button:
+    """One rounded poster card; on_open(title_id) runs when it is clicked."""
+    install_detail_css()
+    title = str(anime["title"])
+    details_line = count_line(int(anime["episode_count"] or 0), int(anime["movie_count"] or 0),
+                              format_size(int(anime["total_size"] or 0)))
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    content.append(_poster_frame(anime.get("artwork_path")))
+    content.append(_card_text(title, details_line, anime.get("rating"),
+                              anime.get("personal_rank"), on_open_personal_favorites,
+                              ranking_position))
+    button = Gtk.Button(child=content, halign=Gtk.Align.START, hexpand=False)
+    button.add_css_class("poster-card")
+    button.set_tooltip_text(f"{title}\n{details_line}")
+    title_id = int(anime["anime_id"])
+    button.connect("clicked", lambda _button: on_open(title_id))
+    return button
+
+
+class _PinnedWidth(Gtk.Widget):
+    """Holds one child at a fixed natural width, whatever the child itself asks for.
+
+    A wrapped, ellipsized label can report a natural width wider than its column, and a
+    homogeneous grid sizes every cell by the widest card. Reporting exactly `width` here keeps
+    the card's requested width constant, so the grid's column count depends only on `width`.
+    Height is still the child's, measured at the width it will really get.
+    """
+
+    __gtype_name__ = "SeruPinnedWidth"
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self._width = width
+        self._child: Gtk.Widget | None = None
+
+    def set_child(self, child: Gtk.Widget) -> None:
+        self._child = child
+        child.set_parent(self)
+
+    def do_measure(self, orientation: Gtk.Orientation,
+                   for_size: int) -> tuple[int, int, int, int]:
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return self._width, self._width, -1, -1
+        if self._child is None:
+            return 0, 0, -1, -1
+        return self._child.measure(Gtk.Orientation.VERTICAL,
+                                   for_size if for_size >= 0 else self._width)
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if self._child is not None:
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = 0, 0, width, height
+            self._child.size_allocate(rect, baseline)
+
+    def do_dispose(self) -> None:
+        if self._child is not None:
+            self._child.unparent()
+            self._child = None
+        Gtk.Widget.do_dispose(self)
+
+
+def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int], None],
+                           on_open_personal_favorites: Callable[[], None] | None = None,
+                           *, width: int = 196, inset: int = 10) -> Gtk.Button:
+    """A Production Studio-style title card with a wide backdrop in its art well.
+
+    `width` is the card's natural width: the backdrop slot and the text column are both pinned
+    to it, so a long title or detail line can never make a card (and so a grid column) wider.
+    `inset` is the side padding around the backdrop and text. Below 170px wide the card is in
+    compact form: "episodes" is shortened to "eps" and a detail line that still does not fit
+    loses its middle rather than its size.
+    """
+    compact = width < 170
+    install_detail_css()
+    title = str(anime["title"])
+    backdrop = Gtk.AspectFrame(ratio=16 / 9, obey_child=False, xalign=0.5, yalign=0.5,
+                               hexpand=True, overflow=Gtk.Overflow.HIDDEN)
+    backdrop.add_css_class("favorite-backdrop")
+    backdrop.set_child(poster_picture(anime.get("backdrop_path")))
+
+    # Give the image a stable wide slot. The spacer controls the Overlay's natural
+    # size while the frame fills that slot, so artwork with a different intrinsic
+    # size cannot shrink the visible backdrop inside the card.
+    spacer = Gtk.Box()
+    art_width = width - 2 * inset  # the slot has `inset` margins either side
+    spacer.set_size_request(art_width, round(art_width * 9 / 16))
+    art_slot = Gtk.Overlay(halign=Gtk.Align.FILL, hexpand=True)
+    art_slot.set_child(spacer)
+    art_slot.add_overlay(backdrop)
+    art_slot.set_margin_top(inset)
+    art_slot.set_margin_start(inset)
+    art_slot.set_margin_end(inset)
+
+    # A label's minimum width is width_chars, so it must stay below the text column's width
+    # or the card would be forced wider than `width`. 18 is the roomy default.
+    name_chars = min(18, max(4, (width - 2 * inset) // 11))
+    name = Gtk.Label(label=title, xalign=0, yalign=0, wrap=True,
+                     width_chars=name_chars, max_width_chars=name_chars)
+    name.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    name.set_lines(2)
+    name.set_ellipsize(Pango.EllipsizeMode.END)
+    name.add_css_class("studio-name")
+    rank = personal_rank_link(anime.get("personal_rank"), on_open_personal_favorites)
+    details = count_line(int(anime["episode_count"] or 0), int(anime["movie_count"] or 0),
+                         format_size(int(anime["total_size"] or 0)))
+    shown = details.replace(" episodes", " eps").replace(" episode", " ep") if compact else details
+    detail_label = Gtk.Label(
+        label=shown, xalign=0,
+        ellipsize=Pango.EllipsizeMode.MIDDLE if compact else Pango.EllipsizeMode.END)
+    detail_label.add_css_class("dim-label")
+    detail_label.add_css_class("caption")
+
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    body.append(art_slot)
+    info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                   margin_top=10, margin_bottom=10, margin_start=inset, margin_end=inset)
+    info.append(name)
+    if rank is not None:
+        info.append(rank)
+    info.append(detail_label)
+    body.append(info)
+    pinned = _PinnedWidth(width)
+    pinned.set_child(body)
+    button = Gtk.Button(child=pinned, halign=Gtk.Align.FILL, hexpand=False)
+    button.add_css_class("personal-favorite-card")
+    button.add_css_class("card")
+    button.add_css_class("studio-card")
+    if compact:
+        _install_compact_card_css()
+        button.add_css_class("favorite-compact")
+    button.set_tooltip_text(f"{title}\n{details}")
+    title_id = int(anime["anime_id"])
+    button.connect("clicked", lambda _button: on_open(title_id))
+    return button
+
+
+def poster_only_card(anime: Mapping[str, object], on_open: Callable[[int], None], *,
+                     width: int = GRID_POSTER_W, height: int = GRID_POSTER_H) -> Gtk.Button:
+    """A clickable poster with no title or details beneath it."""
+    install_detail_css()
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    content.append(_poster_frame(anime.get("artwork_path"), width, height))
+    button = Gtk.Button(child=content, halign=Gtk.Align.START, hexpand=False)
+    button.add_css_class("poster-card")
+    button.set_tooltip_text(str(anime["title"]))
+    title_id = int(anime["anime_id"])
+    button.connect("clicked", lambda _button: on_open(title_id))
+    return button

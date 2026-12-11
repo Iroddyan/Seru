@@ -57,7 +57,7 @@ class StatisticsPage(Gtk.ScrolledWindow):
         self._clear(self.content)
         repository = LibraryRepository(self.database_path)
         try:
-            summary, codecs, resolutions = repository.library_statistics(self.location_id)
+            summary, codecs, resolutions = repository.library_statistics(self.location_id, "watched")
         finally:
             repository.close()
 

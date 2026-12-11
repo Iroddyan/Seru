@@ -1,0 +1,1249 @@
+"""Personal Favorites page.
+
+Wide layout (the page area is wider than ~1300px): a grid of backdrop tiles for the ranked
+Top list on the left (#1 in gold, the rest of the top seven with accent badges), and two
+narrow panels on the right: a taste summary and the Top list's share of the library. Under the grid, titles that dropped off
+the ranking; below that, your honorable mentions: titles you starred but have not ranked.
+
+Tiles also show how far each title moved in the latest editing session, and a "New episodes"
+(or "New movie") badge when the title has anything in Downloads & Unwatched.
+
+At 1300px or narrower the panels move under the grid and sit side by side, and at 900px or
+narrower they stack. The tile grid reflows by itself (4 -> 3 -> 2 columns) as the width shrinks.
+
+The order comes from personal_favorites.json. An entry in that file that matches nothing in the
+library gets a dimmed "Not in library" tile at its rank, so a typo or a missing title shows up
+instead of leaving a silent gap.
+
+"Edit ranking" adds controls to each tile (move up, move down, move to a rank, re-place,
+remove), an "Add title..." picker for any library title, an "Add to ranking" button on each
+starred title and "Add back" on each dropped one. Adding takes either a typed rank or "This or
+that?" comparisons; when the ranking is full, the last title drops off.
+Every change rewrites the JSON file (see favorites.py) and offers Undo where it matters.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Mapping
+from datetime import date
+import json
+from pathlib import Path
+
+from gi.repository import GLib
+
+from ..config.settings import LIBRARY_TYPES
+from ..database.repository import LibraryRepository
+from ..favorites import (
+    MAX_RANKED, FavoritesEditError, Placement, Snapshot, add_favorite, begin_session,
+    dropped_off, end_session, favorites, move_favorite, movements, name_key, remove_favorite,
+    restore_favorites,
+)
+from ..library.summary import show_line
+from .library_cards import poster_card, poster_picture
+from .library_data import open_repository
+from .library_format import format_size
+from .library_gi import Adw, Gdk, Gtk, Pango
+from .library_style import install_detail_css
+
+TILE_H = 180              # tile height; five rows come out level with the side panels
+TILE_MIN_W = 200          # natural width the tile grid plans its columns around
+SIDE_W = 300              # width of the right-hand column in the wide layout
+PANEL_TEXT_CHARS = 28     # wrapping panel text asks for no more width than this
+WIDE_BELOW = 1300         # at or under this page width the panels move under the grid
+NARROW_BELOW = 900        # at or under this page width the panels stack
+TOP_ACCENT = 7            # ranks 2..N get an accent-coloured badge; #1 is always gold
+GENRE_ROWS = 8
+STUDIO_ROWS = 3
+CHOICE_W, CHOICE_H = 280, 160   # artwork size in the "This or that?" dialog
+BELOW_NAMES = 3           # titles named in the "below 1080p" note
+
+# Resolution labels as LibraryRepository.home_title_facts reports them, best first.
+_RESOLUTION_ORDER = ("2160p", "1440p", "1080p", "720p", "480p", "360p")
+
+_CSS = b"""
+.favorites-tile { padding: 0; }
+.favorites-tile-shade {
+    background-image: linear-gradient(to top, alpha(black, 0.88), alpha(black, 0));
+    padding: 34px 10px 8px 10px;
+}
+.favorites-tile-title { color: white; font-weight: 700; }
+.favorites-tile-details { color: alpha(white, 0.8); font-size: 11px; }
+.favorites-tile.first {
+    border: 2px solid #d9ad45; box-shadow: 0 0 10px alpha(#d9ad45, 0.35);
+}
+.favorites-rank {
+    background-color: alpha(black, 0.62); color: white; font-weight: 800; font-size: 18px;
+    padding: 0 9px; margin: 8px; border-radius: 8px; min-width: 18px;
+}
+.favorites-rank.elite { background-color: @accent_bg_color; color: @accent_fg_color; }
+.favorites-rank.first {
+    background-image: linear-gradient(135deg, #f7dc8a, #cf9d2e); color: #2a1e00;
+}
+.favorites-tile-rating {
+    background-color: alpha(black, 0.62); color: white; font-weight: 700; font-size: 12px;
+    padding: 1px 7px; margin: 8px; border-radius: 8px;
+}
+.favorites-missing { opacity: 0.55; }
+.favorites-missing-rank { font-size: 26px; font-weight: 800; }
+.favorites-panel { padding: 14px; }
+.favorites-panel progressbar > trough { min-width: 60px; }
+.favorites-move {
+    background-color: alpha(black, 0.62); font-weight: 800; font-size: 11px;
+    padding: 1px 6px; margin-left: -3px; border-radius: 6px;
+}
+.favorites-move.up { color: #7ee08f; }
+.favorites-move.down { color: #ff9d90; }
+.favorites-move.new { color: #8fc7ff; }
+.favorites-waiting {
+    background-color: #1c71d8; color: white; font-weight: 700; font-size: 11px;
+    padding: 1px 7px; margin-right: 8px; border-radius: 8px;
+}
+.favorites-dropped { padding: 8px 10px; }
+.favorites-choice { padding: 0 0 10px 0; }
+flowbox.favorites-flat > flowboxchild { padding: 0; }
+.favorites-edit-bar { background-color: alpha(black, 0.72); border-radius: 12px; padding: 2px; }
+.favorites-edit-bar button { color: white; min-width: 28px; min-height: 28px; padding: 0; }
+.favorites-edit-bar button:disabled { opacity: 0.35; }
+"""
+_css_provider: Gtk.CssProvider | None = None
+
+
+def _install_css() -> None:
+    global _css_provider
+    if _css_provider is not None:
+        return
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    provider.load_from_data(_CSS)
+    Gtk.StyleContext.add_provider_for_display(
+        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    _css_provider = provider
+
+
+# -- provider metadata ------------------------------------------------------------------
+
+
+def _payload(repository: LibraryRepository, library_type: str, title_key: str) -> dict | None:
+    """The title's cached provider record (AniList / Kitsu / TMDB), honouring manual overrides."""
+    source = (repository.metadata_override(library_type, title_key)
+              or repository.metadata_match(library_type, title_key))
+    if source is None:
+        return None
+    cached = repository.cached_metadata(str(source["provider"]), str(source["provider_id"]))
+    if cached is None or not cached["payload_json"]:
+        return None
+    try:
+        payload = json.loads(cached["payload_json"])
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _genres(payload: dict | None) -> list[str]:
+    raw = payload.get("genres") if payload else None
+    if not isinstance(raw, list):
+        return []
+    names = [str(item.get("name", "")) if isinstance(item, dict) else str(item) for item in raw]
+    return list(dict.fromkeys(name.strip() for name in names if name.strip()))
+
+
+def _studios(payload: dict | None) -> list[str]:
+    """Studio / production-company names, read the same way the Production Studio page does."""
+    if not payload:
+        return []
+    studios = payload.get("studios")
+    raw = studios.get("nodes", []) if isinstance(studios, dict) else []
+    production = payload.get("production_companies") or payload.get("networks") or []
+    if isinstance(production, list):
+        raw = [*(raw if isinstance(raw, list) else []), *production]
+    names = ([str(item.get("name", "")).strip() for item in raw if isinstance(item, dict)]
+             if isinstance(raw, list) else [])
+    return list(dict.fromkeys(name for name in names if name))
+
+
+def _year(payload: dict | None, fallback: object) -> int | None:
+    """Release year from the same sources the Release Years page uses.
+
+    The index's own `year` column is often empty, so provider data comes first.
+    """
+    payload = payload or {}
+    date = payload.get("first_air_date") or payload.get("release_date") or ""
+    year = payload.get("seasonYear") or (str(date)[:4] if date else None) or fallback
+    try:
+        return int(str(year).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _dominant_resolution(repository: LibraryRepository, card: Mapping[str, object]) -> str:
+    """The resolution most of the title's files have, or "Unknown" if none were probed."""
+    side = str(card.get("collection") or "preferred")
+    counts = repository.home_title_facts(int(card["anime_id"]), side).get("resolutions") or {}
+    known = {label: count for label, count in counts.items() if label in _RESOLUTION_ORDER}
+    if not known:
+        return "Unknown"
+    return max(known, key=lambda label: (known[label], -_RESOLUTION_ORDER.index(label)))
+
+
+def _waiting(rows: list[dict[str, object]]) -> dict[str, str] | None:
+    """The badge and description for a title's files in Downloads & Unwatched, if any."""
+    unwatched = [row for row in rows if row["unwatched"]]
+    if not unwatched:
+        return None
+    if any(row["episode_id"] is not None for row in unwatched):
+        badge = "New episodes"
+    else:
+        badge = "New movie" if len({row["movie_id"] for row in unwatched}) == 1 else "New movies"
+    return {"badge": badge, "line": show_line(rows)}
+
+
+# -- small helpers ----------------------------------------------------------------------
+
+
+def _marker(changes: Mapping[str, int | None], title: str) -> tuple[str, str] | None:
+    """Text and style class for a tile's movement marker."""
+    if title not in changes:
+        return None
+    places = changes[title]
+    if places is None:
+        return "NEW", "new"
+    return (f"▲{places}", "up") if places > 0 else (f"▼{-places}", "down")
+
+
+def _short_date(text: str) -> str:
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        return ""
+    year = "" if day.year == date.today().year else f" {day.year}"
+    return f"{day.day} {day:%b}{year}"
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count:,} {noun}{'' if count == 1 else 's'}"
+
+
+def _percent(part: float, whole: float) -> str:
+    if whole <= 0:
+        return "–"
+    value = part / whole * 100
+    return f"{value:.0f}%" if value >= 10 else f"{value:.1f}%"
+
+
+def _is_movie(card: Mapping[str, object]) -> bool:
+    return not int(card.get("episode_count") or 0) and int(card.get("movie_count") or 0) > 0
+
+
+def _short_facts(card: Mapping[str, object], year: int | None) -> str:
+    """Year · episodes or movies · size, for the line under a tile title."""
+    parts: list[str] = []
+    if year:
+        parts.append(str(year))
+    episodes = int(card.get("episode_count") or 0)
+    movies = int(card.get("movie_count") or 0)
+    if episodes:
+        parts.append(f"{episodes:,} eps" if episodes != 1 else "1 ep")
+    if movies:
+        parts.append("1 movie" if movies == 1 else f"{movies} movies")
+    parts.append(format_size(int(card.get("total_size") or 0)))
+    return " · ".join(parts)
+
+
+def _label(text: str, *classes: str, xalign: float = 0, wrap: bool = False,
+           **kwargs: object) -> Gtk.Label:
+    label = Gtk.Label(label=text, xalign=xalign, wrap=wrap, **kwargs)
+    for name in classes:
+        label.add_css_class(name)
+    return label
+
+
+def _panel_text(text: str, *classes: str, **kwargs: object) -> Gtk.Label:
+    """Wrapping text for a side panel. Without the cap, one long line widens the whole column."""
+    return _label(text, *classes, wrap=True, max_width_chars=PANEL_TEXT_CHARS, **kwargs)
+
+
+def _clear(container: Gtk.Widget) -> None:
+    while child := container.get_first_child():
+        container.remove(child)
+
+
+class _TileSlot(Gtk.Widget):
+    """Holds one tile at a fixed natural width and a fixed height.
+
+    A FlowBox plans its columns from its children's natural width, and a backdrop's own size
+    would otherwise make every tile enormous (one column). Pinning the natural width to
+    TILE_MIN_W lets the FlowBox fit as many columns as the page allows and then stretch the
+    tiles to fill the row. The height is constant (TILE_H): a FlowBox sizes its rows from the
+    width it planned with, not the stretched one, so a height derived from the width came out
+    too short on the real page.
+    """
+
+    __gtype_name__ = "SeruFavoriteTileSlot"
+
+    def __init__(self, width: int = TILE_MIN_W, height: int = TILE_H) -> None:
+        super().__init__()
+        self._width = width
+        self._height = height
+        self._child: Gtk.Widget | None = None
+
+    def set_child(self, child: Gtk.Widget) -> None:
+        self._child = child
+        child.set_parent(self)
+
+    def do_measure(self, orientation: Gtk.Orientation,
+                   for_size: int) -> tuple[int, int, int, int]:
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return self._width, self._width, -1, -1
+        return self._height, self._height, -1, -1
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if self._child is not None:
+            self._child.allocate(width, height, baseline, None)
+
+    def do_dispose(self) -> None:
+        if self._child is not None:
+            self._child.unparent()
+            self._child = None
+        Gtk.Widget.do_dispose(self)
+
+
+# -- tiles ------------------------------------------------------------------------------
+
+
+def _slot(widget: Gtk.Widget) -> Gtk.Widget:
+    slot = _TileSlot()
+    slot.set_child(widget)
+    return slot
+
+
+def _with_controls(widget: Gtk.Widget, controls: Gtk.Widget | None) -> Gtk.Widget:
+    """Lay edit controls over a tile as its sibling, so they are not buttons inside a button."""
+    if controls is None:
+        return widget
+    overlay = Gtk.Overlay(child=widget)
+    overlay.add_overlay(controls)
+    return overlay
+
+
+def _defer(callback: Callable[[], None]) -> None:
+    """Run `callback` after the current click or popover has finished.
+
+    An edit rebuilds the tiles, including the button that was just clicked, so it must not run
+    inside that button's own signal handler.
+    """
+    def run() -> bool:
+        callback()
+        return GLib.SOURCE_REMOVE
+    GLib.idle_add(run)
+
+
+def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, object],
+                 on_open: Callable[[], None],
+                 controls: Gtk.Widget | None = None,
+                 marker: tuple[str, str] | None = None) -> Gtk.Widget:
+    """Backdrop tile: rank and movement top-left, rating and Downloads badge top-right,
+    title and facts over a gradient."""
+    # Titles with no backdrop fall back to their poster, cropped to the tile.
+    art = card.get("backdrop_path") or card.get("artwork_path")
+    overlay = Gtk.Overlay(child=poster_picture(art))
+
+    title = str(card["title"])
+    year = extras.get("year")
+    facts = _short_facts(card, year if isinstance(year, int) else None)
+    shade = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
+                    halign=Gtk.Align.FILL, valign=Gtk.Align.END)
+    shade.add_css_class("favorites-tile-shade")
+    name = _label(title, "favorites-tile-title", wrap=True, yalign=0, lines=2,
+                  ellipsize=Pango.EllipsizeMode.END)
+    name.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    shade.append(name)
+    shade.append(_label(facts, "favorites-tile-details", ellipsize=Pango.EllipsizeMode.END))
+    overlay.add_overlay(shade)
+
+    badge = _label(str(rank), "favorites-rank", xalign=0.5,
+                   halign=Gtk.Align.START, valign=Gtk.Align.START)
+    if rank == 1:
+        badge.add_css_class("first")
+    elif rank <= TOP_ACCENT:
+        badge.add_css_class("elite")
+    corner = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.START)
+    corner.append(badge)
+    if marker:
+        moved = _label(marker[0], "favorites-move", marker[1], valign=Gtk.Align.CENTER)
+        moved.set_tooltip_text("Since your latest editing session began")
+        corner.append(moved)
+    overlay.add_overlay(corner)
+
+    tags = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                   halign=Gtk.Align.END, valign=Gtk.Align.START)
+    rating = extras.get("rating")
+    if isinstance(rating, (int, float)):
+        tags.append(_label(f"★ {float(rating):.1f}", "favorites-tile-rating", xalign=0.5,
+                           halign=Gtk.Align.END))
+    waiting = extras.get("waiting")
+    if isinstance(waiting, Mapping):
+        tags.append(_label(str(waiting["badge"]), "favorites-waiting", halign=Gtk.Align.END))
+    overlay.add_overlay(tags)
+
+    button = Gtk.Button(child=overlay, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL,
+                        hexpand=True, vexpand=True)
+    button.set_overflow(Gtk.Overflow.HIDDEN)  # round the artwork's corners with the card
+    button.add_css_class("card")
+    button.add_css_class("favorites-tile")
+    if rank == 1:
+        button.add_css_class("first")
+    tooltip = f"#{rank} {title}\n{facts}"
+    if isinstance(waiting, Mapping):
+        tooltip += f"\nIn Downloads: {waiting['line']}"
+    button.set_tooltip_text(tooltip)
+    button.connect("clicked", lambda _button: on_open())
+    return _slot(_with_controls(button, controls))
+
+
+def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None) -> Gtk.Widget:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                  halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_start=8, margin_end=8)
+    box.append(_label(str(rank), "favorites-missing-rank", xalign=0.5))
+    box.append(_label(title, xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER,
+                      lines=2, ellipsize=Pango.EllipsizeMode.END))
+    box.append(_label("Not in library", "dim-label", "caption", xalign=0.5))
+    card = Gtk.Box(halign=Gtk.Align.FILL, valign=Gtk.Align.FILL, hexpand=True, vexpand=True)
+    card.append(box)
+    card.set_overflow(Gtk.Overflow.HIDDEN)
+    card.add_css_class("card")
+    card.add_css_class("favorites-missing")
+    return _slot(_with_controls(card, controls))
+
+
+# -- panels -----------------------------------------------------------------------------
+
+
+def _panel(title: str) -> tuple[Gtk.Box, Gtk.Box]:
+    """A card with a heading, and the box its content goes into."""
+    panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True,
+                    valign=Gtk.Align.START)
+    panel.add_css_class("card")
+    panel.add_css_class("favorites-panel")
+    panel.append(_label(title, "heading"))
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    panel.append(body)
+    return panel, body
+
+
+def _bar(fraction: float) -> Gtk.ProgressBar:
+    return Gtk.ProgressBar(fraction=max(0.0, min(1.0, fraction)), valign=Gtk.Align.CENTER,
+                           hexpand=True)
+
+
+def _genre_row(name: str, count: int, peak: int) -> Gtk.Widget:
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    row.append(_label(name, width_chars=12, max_width_chars=12,
+                      ellipsize=Pango.EllipsizeMode.END))
+    row.append(_bar(count / peak))
+    row.append(_label(str(count), "dim-label", xalign=1, width_chars=2))
+    return row
+
+
+def _two_line_bar(name: str, value: str, fraction: float) -> Gtk.Widget:
+    top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    top.append(_label(name, hexpand=True))
+    top.append(_label(value, "dim-label", xalign=1))
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    box.append(top)
+    box.append(_bar(fraction))
+    return box
+
+
+# -- "This or that?" ----------------------------------------------------------------------
+
+
+class _PlacementDialog(Adw.Dialog):
+    """Shows the title being placed beside one ranked title at a time until its rank is known."""
+
+    __gtype_name__ = "SeruPlacementDialog"
+
+    def __init__(self, newcomer: tuple[str, str, object],
+                 opponents: list[tuple[str, str, object]], placement: Placement,
+                 on_done: Callable[[int], None]) -> None:
+        """`newcomer` and each opponent are (title, caption, artwork path)."""
+        super().__init__(title="This or that?", content_width=2 * CHOICE_W + 48)
+        self._newcomer = newcomer
+        self._opponents = opponents
+        self._placement = placement
+        self._on_done = on_done
+
+        self.step = _label("", "dim-label", xalign=0.5)
+        self.choices = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
+                               homogeneous=True)
+        self.back = Gtk.Button(label="Back", halign=Gtk.Align.CENTER)
+        self.back.connect("clicked", lambda _button: _defer(self._go_back))
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6,
+                       margin_bottom=18, margin_start=18, margin_end=18)
+        body.append(_label("Which do you rank higher?", "heading", xalign=0.5))
+        body.append(self.step)
+        body.append(self.choices)
+        body.append(self.back)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        self._show()
+
+    def _show(self) -> None:
+        index = self._placement.opponent
+        if index is None:
+            return
+        _clear(self.choices)
+        self.step.set_label(f"Pick {self._placement.asked + 1} of up to "
+                            f"{self._placement.most_questions}")
+        self.choices.append(self._choice(*self._newcomer, newcomer_wins=True))
+        self.choices.append(self._choice(*self._opponents[index], newcomer_wins=False))
+        self.choices.set_sensitive(True)
+        self.back.set_sensitive(self._placement.asked > 0)
+
+    def _choice(self, title: str, caption: str, art: object,
+                newcomer_wins: bool) -> Gtk.Widget:
+        slot = _TileSlot(CHOICE_W, CHOICE_H)
+        picture = poster_picture(art)
+        picture.set_overflow(Gtk.Overflow.HIDDEN)
+        slot.set_child(picture)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.append(slot)
+        # One line, so the dialog keeps its height from one question to the next.
+        box.append(_label(title, "heading", xalign=0.5, max_width_chars=24, tooltip_text=title,
+                          ellipsize=Pango.EllipsizeMode.END, margin_start=8, margin_end=8))
+        box.append(_label(caption, "dim-label", "caption", xalign=0.5))
+        button = Gtk.Button(child=box)
+        button.set_overflow(Gtk.Overflow.HIDDEN)
+        button.add_css_class("card")
+        button.add_css_class("favorites-choice")
+
+        def clicked(_button: Gtk.Button) -> None:
+            self.choices.set_sensitive(False)  # one answer per question
+            _defer(lambda: self._choose(newcomer_wins))
+        button.connect("clicked", clicked)
+        return button
+
+    def _choose(self, newcomer_wins: bool) -> None:
+        self._placement.choose(newcomer_wins)
+        if self._placement.opponent is None:
+            self.close()
+            self._on_done(self._placement.position)
+        else:
+            self._show()
+
+    def _go_back(self) -> None:
+        self._placement.back()
+        self._show()
+
+
+class PersonalFavoritesPage(Adw.BreakpointBin):
+    """The ranked Personal Top tiles, summary panels, and the titles waiting around them."""
+
+    def __init__(self, database_path: Path, on_open_title: Callable[..., None],
+                 on_open_personal_favorites: Callable[[], None] | None = None) -> None:
+        super().__init__()
+        _install_css()
+        install_detail_css()
+        self.database_path = database_path
+        self.on_open_title = on_open_title
+        self.on_open_personal_favorites = on_open_personal_favorites
+        self.set_size_request(320, 240)
+        self._editing = False
+        self._has_entries = False
+        self._has_content = False
+        self._ranked_count = 0
+        self._card_faces: dict[int, tuple[str, object]] = {}  # (title, artwork) by rank
+        self.placement_dialog: _PlacementDialog | None = None
+        self._edit_widgets: list[Gtk.Widget] = []
+        self._toast: Adw.Toast | None = None
+
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                         margin_top=12, margin_bottom=24, margin_start=18, margin_end=18)
+        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+        heading.append(_label("Personal Favorites", "tag-results-title"))
+        self.summary_label = _label("", "dim-label")
+        heading.append(self.summary_label)
+
+        self.add_menu = Gtk.MenuButton(label="Add title\u2026", valign=Gtk.Align.CENTER,
+                                       visible=False, popover=self._build_add_popover())
+        self.edit_button = Gtk.ToggleButton(label="Edit ranking", valign=Gtk.Align.CENTER)
+        self.edit_button.connect("toggled", self._on_edit_toggled)
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        top.append(heading)
+        top.append(self.add_menu)
+        top.append(self.edit_button)
+        column.append(top)
+        self.rank_hint = _label(
+            "Nothing is ranked yet. Use Add title\u2026 above, or Add to ranking on a starred "
+            "title below.", "dim-label", wrap=True, visible=False)
+        column.append(self.rank_hint)
+
+        self.body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
+                            hexpand=True, vexpand=True)
+        self.tiles = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+            min_children_per_line=2, max_children_per_line=4,
+            row_spacing=12, column_spacing=12,
+            hexpand=True, valign=Gtk.Align.START,
+        )
+        self.tiles.add_css_class("favorites-flat")
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, hexpand=True)
+        main.append(self.tiles)
+        self.dropped_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                   visible=False)
+        self.dropped_heading = _label("", "show-section-title")
+        self.dropped_box.append(self.dropped_heading)
+        # Keep this one filling the width. With halign START it is measured as several
+        # chips per row, then given one, and spills over the heading below.
+        self.dropped_grid = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
+            max_children_per_line=6, row_spacing=8, column_spacing=8,
+            valign=Gtk.Align.START,
+        )
+        self.dropped_grid.add_css_class("favorites-flat")
+        self.dropped_box.append(self.dropped_grid)
+        main.append(self.dropped_box)
+        self.body.append(main)
+
+        self.side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                            valign=Gtk.Align.START, hexpand=False)
+        self.side.set_size_request(SIDE_W, -1)
+        taste, self.taste_body = _panel("Taste summary")
+        share, self.share_body = _panel("Share of library")
+        self.side.append(taste)
+        self.side.append(share)
+        self.body.append(self.side)
+        column.append(self.body)
+
+        self.starred_heading = _label("", "show-section-title")
+        column.append(self.starred_heading)
+        self.starred_hint = _label(
+            "Titles you star on their page appear here until you rank them.", "dim-label",
+            wrap=True)
+        column.append(self.starred_hint)
+        self.starred_grid = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
+            max_children_per_line=30, row_spacing=12, column_spacing=12, homogeneous=True,
+            halign=Gtk.Align.FILL, hexpand=True, valign=Gtk.Align.START,
+        )
+        self.starred_grid.add_css_class("favorites-flat")
+        column.append(self.starred_grid)
+
+        scroll = Gtk.ScrolledWindow(vexpand=True,
+                                    hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.set_child(column)
+
+        self.empty = Adw.StatusPage(
+            icon_name="starred-symbolic",
+            title="No Personal Favorites yet",
+            description="Rank titles in personal_favorites.json, or star a title on its page.",
+        )
+        start = Gtk.Button(label="Start ranking", halign=Gtk.Align.CENTER)
+        start.add_css_class("suggested-action")
+        start.add_css_class("pill")
+        start.connect("clicked", lambda _button: self.edit_button.set_active(True))
+        self.empty.set_child(start)
+        self.content = Gtk.Stack(vexpand=True)
+        self.content.add_named(scroll, "results")
+        self.content.add_named(self.empty, "empty")
+        self.toasts = Adw.ToastOverlay()
+        self.toasts.set_child(self.content)
+        self.set_child(self.toasts)
+
+        self._add_breakpoints()
+
+    def _add_breakpoints(self) -> None:
+        """Stack the analytics panels below the tiles as the page gets narrower."""
+        vertical, horizontal = Gtk.Orientation.VERTICAL, Gtk.Orientation.HORIZONTAL
+        for limit, side_orientation in ((WIDE_BELOW, horizontal), (NARROW_BELOW, vertical)):
+            condition = Adw.BreakpointCondition.parse(f"max-width: {limit}px")
+            breakpoint_ = Adw.Breakpoint.new(condition)
+            breakpoint_.add_setter(self.body, "orientation", vertical)
+            breakpoint_.add_setter(self.side, "orientation", side_orientation)
+            breakpoint_.add_setter(self.side, "homogeneous", side_orientation == horizontal)
+            breakpoint_.add_setter(self.side, "width-request", -1)
+            self.add_breakpoint(breakpoint_)
+
+    # -- data ---------------------------------------------------------------------------
+
+    def _load(self) -> dict[str, object]:
+        with open_repository(self.database_path) as repository:
+            cards = repository.home_personal_favorites()
+            extras: dict[int, dict[str, object]] = {}
+            files = repository.card_files([int(card["anime_id"]) for card in cards])
+            for card in cards:
+                payload = _payload(repository, str(card["library_type"]), str(card["title_key"]))
+                extras[int(card["anime_id"])] = {
+                    "rating": repository.home_title_rating(int(card["anime_id"])),
+                    "genres": _genres(payload),
+                    "studios": _studios(payload),
+                    "year": _year(payload, card.get("year")),
+                    "resolution": _dominant_resolution(repository, card),
+                    "waiting": _waiting(files.get(int(card["anime_id"]), [])),
+                }
+            library = dict(repository.home_insights().get("library") or {})
+            starred: list[dict[str, object]] = []
+            for library_type in LIBRARY_TYPES:
+                starred.extend(
+                    item for item in repository.list_anime(
+                        library_type, folder_filter="preferred",
+                        favorites_only=True, sort_by="title")
+                    if item.get("personal_rank") is None
+                )
+        starred.sort(key=lambda item: str(item["title"]).casefold())
+        return {"cards": cards, "extras": extras, "library": library, "starred": starred}
+
+    def reload(self) -> None:
+        # The ranking is a hand-edited file; drop the cache so edits show without a restart.
+        favorites.cache_clear()
+        self._edit_widgets.clear()
+        entries = favorites()
+        self._ranked_count = len(entries)
+        data = self._load()
+        cards: list[dict[str, object]] = data["cards"]  # type: ignore[assignment]
+        extras: dict[int, dict[str, object]] = data["extras"]  # type: ignore[assignment]
+        starred: list[dict[str, object]] = data["starred"]  # type: ignore[assignment]
+        library: Mapping[str, object] = data["library"]  # type: ignore[assignment]
+
+        by_rank: dict[int, list[dict[str, object]]] = {}
+        for card in cards:
+            by_rank.setdefault(int(card["personal_rank"]), []).append(card)
+        first_entry: dict[int, dict[str, object]] = {}
+        for entry in sorted(entries, key=lambda item: int(item["rank"])):
+            first_entry.setdefault(int(entry["rank"]), entry)
+
+        self._card_faces = {
+            rank: (str(found[0]["title"]),
+                   found[0].get("backdrop_path") or found[0].get("artwork_path"))
+            for rank, found in by_rank.items()}
+        changes = movements()
+        _clear(self.tiles)
+        missing = 0
+        total = len(first_entry)
+        for position, rank in enumerate(sorted(first_entry), start=1):
+            entry_title = str(first_entry[rank]["title"])
+            matches = by_rank.get(rank, [])
+            if not matches:
+                missing += 1
+                self.tiles.append(_missing_tile(
+                    rank, entry_title,
+                    self._edit_controls(position, rank, entry_title, total, corner=True)))
+            for card in matches:
+                self.tiles.append(_ranked_tile(
+                    rank, card, extras[int(card["anime_id"])], self._opener(card),
+                    self._edit_controls(position, rank, entry_title, total),
+                    _marker(changes, entry_title)))
+        self._fill_taste(cards, extras)
+        self._fill_share(cards, extras, library)
+        self._fill_dropped(dropped_off())
+        self.tiles.set_visible(bool(first_entry))
+        self.body.set_visible(bool(first_entry))
+
+        _clear(self.starred_grid)
+        for item in starred:
+            poster = poster_card(item, lambda title_id: self.on_open_title(title_id),
+                                 self.on_open_personal_favorites)
+            self.starred_grid.append(_with_controls(
+                poster, self._starred_add_button(str(item["title"]))))
+            child = self.starred_grid.get_last_child()
+            if isinstance(child, Gtk.FlowBoxChild):
+                child.set_halign(Gtk.Align.START)
+        self.starred_heading.set_label(f"Honorable Mentions · {len(starred)}" if starred
+                                       else "Honorable Mentions")
+        self.starred_hint.set_visible(not starred)
+        self.starred_grid.set_visible(bool(starred))
+
+        self.summary_label.set_label(self._summary(len(first_entry), missing, cards))
+        self._has_entries = bool(first_entry)
+        self._has_content = bool(first_entry or starred)
+        self._sync_edit_mode()
+
+    def _opener(self, card: Mapping[str, object]) -> Callable[[], None]:
+        # Open on the side (watched or unwatched) the tile describes, as Home does.
+        title_id = int(card["anime_id"])
+        collection = str(card["collection"]) if card.get("collection") else None
+
+        def open_title() -> None:
+            if self._editing:
+                return  # while editing, clicks belong to the edit controls
+            if collection:
+                self.on_open_title(title_id, collection)
+            else:
+                self.on_open_title(title_id)
+        return open_title
+
+    # -- editing ------------------------------------------------------------------------
+
+    def _on_edit_toggled(self, button: Gtk.ToggleButton) -> None:
+        self._editing = button.get_active()
+        if self._editing:
+            begin_session()  # movement markers compare with the order from before this
+        else:
+            end_session()
+        button.set_label("Done" if self._editing else "Edit ranking")
+        self._sync_edit_mode()
+
+    def _sync_edit_mode(self) -> None:
+        """Show or hide everything that only belongs to editing, and pick the right view."""
+        for widget in self._edit_widgets:
+            widget.set_visible(self._editing)
+        self.add_menu.set_visible(self._editing)
+        self.rank_hint.set_visible(self._editing and not self._has_entries)
+        showing = self._has_content or self._editing
+        self.content.set_visible_child_name("results" if showing else "empty")
+
+    def _edit_controls(self, position: int, rank: int, title: str, total: int,
+                       corner: bool = False) -> Gtk.Widget:
+        """Move up / move down / move to a rank / re-place / remove, as a bar over the tile.
+
+        `position` is where the tile sits in the list (1 = first); `rank` and `title` are what
+        the file holds for it, which the edit checks so a stale page cannot hit the wrong entry.
+        """
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
+                      halign=Gtk.Align.END if corner else Gtk.Align.CENTER,
+                      valign=Gtk.Align.START if corner else Gtk.Align.CENTER,
+                      margin_top=8 if corner else 0, margin_end=8 if corner else 0)
+        bar.add_css_class("favorites-edit-bar")
+
+        def tool(icon: str, tip: str, action: Callable[[], None], enabled: bool = True) -> None:
+            button = Gtk.Button(icon_name=icon, tooltip_text=tip, sensitive=enabled,
+                                has_frame=False)
+            button.connect("clicked", lambda _button: _defer(action))
+            bar.append(button)
+
+        tool("go-previous-symbolic", "Move up one place",
+             lambda: self._apply(lambda: move_favorite(rank, title, position - 1)),
+             position > 1)
+        tool("go-next-symbolic", "Move down one place",
+             lambda: self._apply(lambda: move_favorite(rank, title, position + 1)),
+             position < total)
+        bar.append(self._move_to_button(position, rank, title, total))
+        versus = Gtk.Button(label="vs", tooltip_text="Re-place with This or that?",
+                            sensitive=total > 1, has_frame=False)
+        versus.connect("clicked", lambda _button: _defer(
+            lambda: self._compare_ranked(rank, title)))
+        bar.append(versus)
+        tool("user-trash-symbolic", "Remove from ranking",
+             lambda: self._apply(lambda: remove_favorite(rank, title),
+                                 f"Removed {title} from your ranking"))
+        bar.set_visible(self._editing)
+        self._edit_widgets.append(bar)
+        return bar
+
+    def _move_to_button(self, position: int, rank: int, title: str,
+                        total: int) -> Gtk.MenuButton:
+        adjustment = Gtk.Adjustment(value=position, lower=1, upper=max(1, total),
+                                    step_increment=1, page_increment=5)
+        spin = Gtk.SpinButton(adjustment=adjustment, numeric=True)
+        go = Gtk.Button(label="Move")
+        go.add_css_class("suggested-action")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8,
+                      margin_bottom=8, margin_start=8, margin_end=8)
+        row.append(spin)
+        row.append(go)
+        popover = Gtk.Popover(child=row)
+
+        def commit(*_args: object) -> None:
+            target = spin.get_value_as_int()
+            popover.popdown()
+            if target != position:
+                _defer(lambda: self._apply(lambda: move_favorite(rank, title, target),
+                                           f"Moved {title} to #{target}"))
+        go.connect("clicked", commit)
+        spin.connect("activate", commit)
+        return Gtk.MenuButton(icon_name="view-list-ordered-symbolic", popover=popover,
+                              tooltip_text="Move to a rank\u2026", has_frame=False)
+
+    def _next_place(self) -> int:
+        """The lowest rank a new title can take: the end of the list, or last place when full."""
+        return min(self._ranked_count + 1, MAX_RANKED)
+
+    def _add_at(self, title: str, position: int) -> None:
+        self._apply(lambda: add_favorite(title, position), f"Added {title} at #{position}")
+
+    def _starred_add_button(self, title: str) -> Gtk.Widget:
+        button = self._add_menu_button(title, "Add to ranking")
+        button.set_halign(Gtk.Align.CENTER)
+        button.set_valign(Gtk.Align.END)
+        button.set_margin_bottom(10)
+        button.add_css_class("suggested-action")
+        button.add_css_class("pill")
+        return button
+
+    def _add_menu_button(self, title: str, text: str) -> Gtk.MenuButton:
+        """An edit-mode button offering both ways to add: type a rank, or compare."""
+        last = self._next_place()
+        adjustment = Gtk.Adjustment(value=last, lower=1, upper=last,
+                                    step_increment=1, page_increment=5)
+        spin = Gtk.SpinButton(adjustment=adjustment, numeric=True)
+        add = Gtk.Button(label="Add")
+        add.add_css_class("suggested-action")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8,
+                      margin_bottom=8, margin_start=8, margin_end=8)
+        row.append(_label("Rank"))
+        row.append(spin)
+        row.append(add)
+        compare = Gtk.Button(label="This or that?", margin_bottom=8, margin_start=8,
+                             margin_end=8)
+        choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        choices.append(row)
+        choices.append(compare)
+        popover = Gtk.Popover(child=choices)
+
+        def commit(*_args: object) -> None:
+            spin.update()  # take a typed number that has not been confirmed yet
+            position = spin.get_value_as_int()
+            popover.popdown()
+            _defer(lambda: self._add_at(title, position))
+        add.connect("clicked", commit)
+        spin.connect("activate", commit)
+
+        def start_comparing(_button: Gtk.Button) -> None:
+            popover.popdown()
+            _defer(lambda: self._compare_new(title))
+        compare.connect("clicked", start_comparing)
+
+        # A child instead of a label keeps the drop-down arrow off, so the pill fits the poster.
+        button = Gtk.MenuButton(child=_label(text, xalign=0.5), popover=popover)
+        button.set_visible(self._editing)
+        self._edit_widgets.append(button)
+        return button
+
+    def _apply(self, action: Callable[[], Snapshot | None], message: str | None = None) -> None:
+        """Run one edit of the file, redraw, and offer Undo when there is a message to show."""
+        if self._toast is not None:
+            self._toast.dismiss()  # an old Undo would also undo whatever happens after it
+            self._toast = None
+        try:
+            snapshot = action()
+        except FavoritesEditError as error:
+            self.reload()
+            self._notify(str(error))
+            return
+        if snapshot is None:
+            return
+        self.reload()
+        if message and snapshot.dropped:
+            message += f" · {', '.join(snapshot.dropped)} dropped off"
+        if snapshot.warning:
+            message = f"{message} · {snapshot.warning}" if message else snapshot.warning
+        if message:
+            self._notify(message, snapshot)
+
+    # -- "This or that?" ------------------------------------------------------------------
+
+    @staticmethod
+    def _entries() -> list[tuple[int, str]]:
+        """(rank, title) for the ranking as the file has it now, best first."""
+        favorites.cache_clear()
+        return [(int(entry["rank"]), str(entry["title"])) for entry in favorites()]
+
+    def _compare_new(self, title: str) -> None:
+        """Find the rank for a title that is not in the ranking yet, then add it there."""
+        def settle(position: int) -> None:
+            if position > MAX_RANKED:
+                self._notify(f"{title} did not beat #{MAX_RANKED}, so it was not added")
+            else:
+                self._add_at(title, position)
+        self._compare((title, "Not ranked yet", self._art_for(title)), self._entries(), settle)
+
+    def _compare_ranked(self, rank: int, title: str) -> None:
+        """Run the comparisons again for a ranked title and move it to where it lands."""
+        entries = self._entries()
+        if (rank, title) not in entries:
+            self.reload()
+            self._notify("The ranking file changed since this page was drawn.")
+            return
+        current = entries.index((rank, title)) + 1
+
+        def settle(position: int) -> None:
+            if position == current:
+                self._notify(f"{title} stays at #{current}")
+            else:
+                self._apply(lambda: move_favorite(rank, title, position),
+                            f"Moved {title} to #{position}")
+        others = [entry for entry in entries if entry != (rank, title)]
+        self._compare(self._face(rank, title), others, settle)
+
+    def _face(self, rank: int, title: str) -> tuple[str, str, object]:
+        """How a ranked title looks in the dialog: the library's name and art when it has them."""
+        shown, art = self._card_faces.get(rank, (title, None))
+        return shown, f"Currently #{rank}", art
+
+    def _compare(self, newcomer: tuple[str, str, object], others: list[tuple[int, str]],
+                 settle: Callable[[int], None]) -> None:
+        started_with = self._entries()
+
+        def finished(position: int) -> None:
+            if self._entries() != started_with:
+                self.reload()
+                self._notify("The ranking changed while you were comparing. Try again.")
+                return
+            settle(position)
+
+        placement = Placement([title for _rank, title in others])
+        if placement.opponent is None:  # nothing to compare against
+            finished(placement.position)
+            return
+        opponents = [self._face(rank, title) for rank, title in others]
+        self.placement_dialog = _PlacementDialog(
+            newcomer, opponents, placement,
+            lambda position: _defer(lambda: finished(position)))
+        self.placement_dialog.present(self)
+
+    def _art_for(self, title: str) -> object:
+        """Backdrop (or poster) path of the library title with this name, if there is one."""
+        wanted = name_key(title) or title.casefold()
+        with open_repository(self.database_path) as repository:
+            for library_type in LIBRARY_TYPES:
+                for item in repository.list_anime(
+                        library_type, folder_filter="preferred", sort_by="title"):
+                    if wanted not in (name_key(item["title"]) or str(item["title"]).casefold(),
+                                      name_key(item["title_key"])):
+                        continue
+                    backdrop = repository.metadata_backdrop(library_type,
+                                                            str(item["title_key"]))
+                    if backdrop is not None and backdrop["status"] == "ok":
+                        return backdrop["artwork_path"] or item.get("artwork_path")
+                    return item.get("artwork_path")
+        return None
+
+    # -- dropped off ----------------------------------------------------------------------
+
+    def _fill_dropped(self, records: list[dict[str, object]]) -> None:
+        _clear(self.dropped_grid)
+        self.dropped_box.set_visible(bool(records))
+        self.dropped_heading.set_label(f"Dropped off · {len(records)}")
+        for record in records:
+            title = str(record["title"])
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
+                           valign=Gtk.Align.CENTER)
+            text.append(_label(title, ellipsize=Pango.EllipsizeMode.END, max_width_chars=28))
+            details = [f"was #{record['rank']}" if record.get("rank") else "",
+                       _short_date(str(record.get("date", "")))]
+            text.append(_label(" · ".join(part for part in details if part),
+                               "dim-label", "caption"))
+            chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
+                           halign=Gtk.Align.START)
+            chip.add_css_class("card")
+            chip.add_css_class("favorites-dropped")
+            chip.append(text)
+            button = self._add_menu_button(title, "Add back")
+            button.set_valign(Gtk.Align.CENTER)
+            chip.append(button)
+            self.dropped_grid.append(chip)
+
+    def _notify(self, message: str, snapshot: Snapshot | None = None) -> None:
+        toast = Adw.Toast.new(GLib.markup_escape_text(message))
+        toast.set_timeout(8)
+        if snapshot is not None:
+            toast.set_button_label("Undo")
+            toast.connect("button-clicked", lambda _toast: self._undo(snapshot))
+        toast.connect("dismissed", self._on_toast_dismissed)
+        self._toast = toast
+        self.toasts.add_toast(toast)
+
+    def _on_toast_dismissed(self, toast: Adw.Toast) -> None:
+        if self._toast is toast:
+            self._toast = None
+
+    def _undo(self, snapshot: Snapshot) -> None:
+        try:
+            restore_favorites(snapshot)
+        except FavoritesEditError as error:
+            self._notify(str(error))
+            return
+        self.reload()
+
+    # -- "Add title..." picker ------------------------------------------------------------
+
+    def _build_add_popover(self) -> Gtk.Popover:
+        self.add_search = Gtk.SearchEntry(placeholder_text="Search your library")
+        self.add_search.connect("search-changed", lambda _entry: self.add_list.invalidate_filter())
+        self.add_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.add_list.set_filter_func(self._add_row_visible)
+        self.add_list.set_placeholder(_label("No unranked titles match.", "dim-label",
+                                             margin_top=12, margin_bottom=12))
+        self.add_list.connect("row-activated", self._on_add_row)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      min_content_height=300, min_content_width=360,
+                                      child=self.add_list)
+        self.add_rank = Gtk.SpinButton(
+            adjustment=Gtk.Adjustment(value=1, lower=1, upper=MAX_RANKED,
+                                      step_increment=1, page_increment=5),
+            numeric=True)
+        rank_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        rank_row.append(_label("Add at rank", hexpand=True))
+        rank_row.append(self.add_rank)
+        typed = Gtk.ToggleButton(label="Type a rank", active=True, hexpand=True)
+        self.add_compare = Gtk.ToggleButton(label="This or that?", group=typed, hexpand=True)
+        self.add_compare.connect(
+            "toggled", lambda toggle: rank_row.set_visible(not toggle.get_active()))
+        modes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        modes.add_css_class("linked")
+        modes.append(typed)
+        modes.append(self.add_compare)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8,
+                      margin_bottom=8, margin_start=8, margin_end=8)
+        box.append(modes)
+        box.append(rank_row)
+        box.append(self.add_search)
+        box.append(scroller)
+        popover = Gtk.Popover(child=box)
+        popover.connect("show", self._fill_add_list)
+        self.add_popover = popover
+        return popover
+
+    def _unranked_titles(self) -> list[str]:
+        titles: dict[str, str] = {}
+        with open_repository(self.database_path) as repository:
+            for library_type in LIBRARY_TYPES:
+                for item in repository.list_anime(
+                        library_type, folder_filter="preferred", favorites_only=False,
+                        sort_by="title"):
+                    if item.get("personal_rank") is None:
+                        titles.setdefault(str(item["title"]).casefold(), str(item["title"]))
+        return sorted(titles.values(), key=str.casefold)
+
+    def _fill_add_list(self, _popover: Gtk.Popover) -> None:
+        _clear(self.add_list)
+        for title in self._unranked_titles():
+            row = Gtk.ListBoxRow(child=_label(
+                title, xalign=0, margin_top=6, margin_bottom=6, margin_start=10, margin_end=10,
+                ellipsize=Pango.EllipsizeMode.END))
+            row.favorite_title = title  # type: ignore[attr-defined]
+            row.favorite_key = title.casefold()  # type: ignore[attr-defined]
+            self.add_list.append(row)
+        last = self._next_place()
+        self.add_rank.get_adjustment().configure(last, 1, last, 1, 5, 0)
+        self.add_search.set_text("")
+        self.add_search.grab_focus()
+
+    def _add_row_visible(self, row: Gtk.ListBoxRow) -> bool:
+        needle = self.add_search.get_text().strip().casefold()
+        return not needle or needle in getattr(row, "favorite_key", "")
+
+    def _on_add_row(self, _list: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        title = str(getattr(row, "favorite_title", ""))
+        self.add_rank.update()
+        position = self.add_rank.get_value_as_int()
+        comparing = self.add_compare.get_active()
+        self.add_popover.popdown()
+        if title:
+            _defer(lambda: self._compare_new(title) if comparing
+                   else self._add_at(title, position))
+
+    @staticmethod
+    def _summary(ranked: int, missing: int, cards: list[dict[str, object]]) -> str:
+        parts = [f"{ranked} ranked"]
+        if missing:
+            parts.append(f"{missing} not in library")
+        if cards:
+            parts.append(_plural(sum(int(card.get("episode_count") or 0) for card in cards),
+                                 "episode"))
+            parts.append(format_size(sum(int(card.get("total_size") or 0) for card in cards)))
+        return " · ".join(parts)
+
+    # -- panels -------------------------------------------------------------------------
+
+    def _fill_taste(self, cards: list[dict[str, object]],
+                    extras: Mapping[int, Mapping[str, object]]) -> None:
+        self._fill_taste_body(self.taste_body, cards, extras)
+
+    @staticmethod
+    def _fill_taste_body(body: Gtk.Box, cards: list[dict[str, object]],
+                         extras: Mapping[int, Mapping[str, object]]) -> None:
+        _clear(body)
+        if not cards:
+            body.append(_panel_text("Nothing to summarise yet: none of your ranked titles are "
+                                    "in the library.", "dim-label"))
+            return
+        rows = [extras[int(card["anime_id"])] for card in cards]
+
+        genre_counts = Counter(genre for row in rows for genre in row["genres"])  # type: ignore[union-attr]
+        if genre_counts:
+            ranked = sorted(genre_counts.items(), key=lambda item: (-item[1], item[0]))
+            peak = ranked[0][1]
+            body.append(_label("Top genres", "dim-label", "caption"))
+            for name, count in ranked[:GENRE_ROWS]:
+                body.append(_genre_row(name, count, peak))
+
+        studio_counts = Counter(name for row in rows for name in row["studios"])  # type: ignore[union-attr]
+        repeated = [(name, count) for name, count in
+                    sorted(studio_counts.items(), key=lambda item: (-item[1], item[0]))
+                    if count >= 2][:STUDIO_ROWS]
+        if repeated:
+            body.append(_label("Studios with more than one favorite", "dim-label", "caption",
+                               margin_top=4))
+            body.append(_panel_text(" · ".join(f"{name} ×{count}" for name, count in repeated)))
+
+        movies = sum(1 for card in cards if _is_movie(card))
+        body.append(_label(f"{len(cards) - movies} series · {movies} "
+                           f"{'movie' if movies == 1 else 'movies'}", "dim-label", "caption",
+                           margin_top=4))
+
+    def _fill_share(self, cards: list[dict[str, object]],
+                    extras: Mapping[int, Mapping[str, object]],
+                    library: Mapping[str, object]) -> None:
+        self._fill_share_body(self.share_body, cards, extras, library)
+
+    @staticmethod
+    def _fill_share_body(body: Gtk.Box, cards: list[dict[str, object]],
+                         extras: Mapping[int, Mapping[str, object]],
+                         library: Mapping[str, object]) -> None:
+        _clear(body)
+        # The denominator is the watched library, the same totals Home's stat cards show, so a
+        # favorite that only exists in Downloads is left out of the numerator.
+        counted = [card for card in cards if str(card.get("collection")) != "downloads"]
+        left_out = len(cards) - len(counted)
+        total_titles = int(library.get("titles") or 0)
+        total_episodes = int(library.get("episodes") or 0)
+        total_size = int(library.get("size") or 0)
+        if not counted or not total_titles:
+            body.append(_label("Nothing to compare yet.", "dim-label"))
+            return
+
+        titles = len(counted)
+        episodes = sum(int(card.get("episode_count") or 0) for card in counted)
+        size = sum(int(card.get("total_size") or 0) for card in counted)
+        body.append(_panel_text(
+            f"Your Top {titles} is {_percent(titles, total_titles)} of your titles but "
+            f"{_percent(size, total_size)} of your size."))
+        body.append(_two_line_bar(
+            "Titles", f"{titles:,} of {total_titles:,} · {_percent(titles, total_titles)}",
+            titles / total_titles))
+        if total_episodes:
+            body.append(_two_line_bar(
+                "Episodes", f"{episodes:,} of {total_episodes:,} · "
+                            f"{_percent(episodes, total_episodes)}", episodes / total_episodes))
+        if total_size:
+            body.append(_two_line_bar(
+                "Size", f"{format_size(size)} of {format_size(total_size)} · "
+                        f"{_percent(size, total_size)}", size / total_size))
+        if left_out:
+            body.append(_panel_text(
+                f"{_plural(left_out, 'favorite')} only exist{'s' if left_out == 1 else ''} in "
+                "Downloads and are not counted.", "dim-label", "caption"))
+
+        body.append(Gtk.Separator(margin_top=4))
+        body.append(_label("Quality", "dim-label", "caption"))
+        resolutions = Counter(str(extras[int(card["anime_id"])]["resolution"]) for card in cards)
+        ordered = [label for label in (*_RESOLUTION_ORDER, "Unknown") if resolutions.get(label)]
+        body.append(_panel_text(" · ".join(f"{label} ×{resolutions[label]}"
+                                           for label in ordered)))
+        below = [card for card in cards if str(extras[int(card["anime_id"])]["resolution"])
+                 in _RESOLUTION_ORDER[3:]]
+        if below:
+            names = ", ".join(str(card["title"]) for card in below[:BELOW_NAMES])
+            more = f" +{len(below) - BELOW_NAMES} more" if len(below) > BELOW_NAMES else ""
+            body.append(_panel_text(f"Below 1080p: {names}{more}", "dim-label", "caption"))
+        elif resolutions.get("Unknown") != len(cards):
+            body.append(_panel_text("Every probed favorite is 1080p or better.", "dim-label",
+                                    "caption"))
+        if resolutions.get("Unknown"):
+            body.append(_panel_text(
+                f"{resolutions['Unknown']} not probed yet, so their quality is unknown.",
+                "dim-label", "caption"))

@@ -10,13 +10,19 @@ MOVIE_SIZE_THRESHOLD = 800 * 1024 * 1024
 ABSOLUTE_NUMBERING_SHOWS = {"Bleach", "Bleach; Thousand-Year Blood War"}
 FORCE_MOVIE_FOLDERS = {("Jujutsu Kaisen", "Season 4 - Jujutsu Kaisen 0")}
 FORCE_EPISODE_SHOWS = {"Pluto"}
-FORCE_MOVIE_SHOWS = {"Cosmic Princess Kaguya", "Sword of the Stranger", "Your Name"}
+FORCE_MOVIE_SHOWS = {"Cosmic Princess Kaguya", "Sword of the Stranger", "Your Name", "Spirited Away"}
 MANUAL_REVIEW_FOLDER = "_Needs Manual Sorting"
 SEASON_FOLDER_PATTERN = re.compile(r"^(?:season|cour|s)\s*0*(\d+)\b", re.I)
-SEASON_IN_FILENAME_PATTERN = re.compile(r"\b(?:season|s)\s*0*(\d{1,2})(?=\b|e)", re.I)
+SEASON_IN_FILENAME_PATTERN = re.compile(r"\b(?:season\s*[._ ]*|s\s*[._ -]*)0*(\d{1,2})(?=\b|e|[._ -])", re.I)
+ORDINAL_SEASON_PATTERN = re.compile(r"\b0*(\d{1,2})(?:st|nd|rd|th)\s+season\b", re.I)
 SEASON_SUFFIX_PATTERN = re.compile(r"(?:^|[\s._-])(?:season|cour)\s*0*(\d+)\s*$", re.I)
 COUR_EPISODE_RANGE_PATTERN = re.compile(r"^cour\s*\d+\b.*?\[\s*episodes?\s*(\d+)\s*[-–—]\s*(\d+)\s*\]", re.I)
-COUR_EPISODE_RANGE_PATTERN = re.compile(r"^cour\s*\d+\b.*?\[\s*episodes?\s*(\d+)\s*[-–—]\s*(\d+)\s*\]", re.I)
+SEASON_DASH_EPISODE_PATTERN = re.compile(
+    r"\b(?:season\s*[._ ]*|s\s*[._ -]*)\d{1,2}\s*[._ -]+\s*(\d{1,4})(?:v\d+)?(?![\dp])", re.I)
+SEASON_TOKEN_STRIP_PATTERN = re.compile(
+    r"\b(?:\d{1,2}(?:st|nd|rd|th)\s+season|season\s*[._ ]*\d{1,2}|s\s*[._ -]*\d{1,2}(?![\dpe]))", re.I)
+BARE_NUMBER_PATTERN = re.compile(r"(?<![A-Za-z\d])(?<!\d\.)(\d{1,4})(?:(?=v\d)|(?![A-Za-z\d])(?!\.\d(?!\d)))")
+MOVIE_MARKER_PATTERN = re.compile(r"\b(?:movie|film)\s*(?:#?\s*\d+)?\b", re.I)
 
 @dataclass(frozen=True)
 class ParsedMedia:
@@ -45,10 +51,17 @@ def season_number_in_subfolder(folder: str) -> int | None:
     return int(match.group(1)) if match else None
 
 def season_number_in_filename(filename: str) -> int | None:
-    match = SEASON_IN_FILENAME_PATTERN.search(Path(filename).stem.replace("_", " "))
+    stem = Path(filename).stem.replace("_", " ")
+    x_season = re.search(r"\b(\d{1,2})\s*x\s*\d{1,4}\b", stem, re.I)
+    if x_season:
+        return int(x_season.group(1))
+    ordinal = ORDINAL_SEASON_PATTERN.search(stem)
+    if ordinal:
+        return int(ordinal.group(1))
+    match = SEASON_IN_FILENAME_PATTERN.search(stem)
     return int(match.group(1)) if match else None
 
-def extract_episode_number(filename: str) -> int | None:
+def extract_episode_number(filename: str, show_name: str | None = None) -> int | None:
     """Use the renamer's explicit-first parser, avoiding resolution/year tokens."""
     stem = Path(filename).stem.replace("_", " ")
     for pattern in (
@@ -57,15 +70,43 @@ def extract_episode_number(filename: str) -> int | None:
     ):
         match = re.search(pattern, stem, re.I)
         if match: return int(match.group(1))
-    for match in re.finditer(r"(?<!\d)(\d{1,4})(?!\d)", stem):
+
+    x_episode = re.search(r"\b\d{1,2}\s*x\s*(\d{1,4})\b", stem, re.I)
+    if x_episode:
+        return int(x_episode.group(1))
+
+    # Port LibraryKit's common season-dash and bracketed-number forms.
+    season_episode = SEASON_DASH_EPISODE_PATTERN.search(stem)
+    if season_episode:
+        return int(season_episode.group(1))
+    bracketed = re.search(r"\[\s*(\d{1,4})(?:v\d+)?\s*[-–—]\s*", stem)
+    if bracketed:
+        return int(bracketed.group(1))
+
+    # Strip known title digits, release tags, and season tokens before the
+    # conservative bare-number fallback (e.g. "Overlord - S2 - 03").
+    candidate = stem
+    if show_name:
+        title = re.escape(Path(show_name).stem.replace("_", " ").strip())
+        candidate = re.sub(rf"^\s*{title}\b", " ", candidate, count=1, flags=re.I)
+    candidate = re.sub(r"\[[^]]*\]", " ", candidate)
+    candidate = SEASON_TOKEN_STRIP_PATTERN.sub(" ", candidate)
+    for match in BARE_NUMBER_PATTERN.finditer(candidate):
         number = int(match.group(1))
-        if number not in {480, 576, 720, 1080, 1440, 2160, 4320} and not 1900 <= number <= 2100:
+        followed_by = candidate[match.end():match.end() + 1].casefold()
+        if (number not in {480, 576, 720, 1080, 1440, 2160, 4320}
+                and followed_by != "p" and not 1900 <= number <= 2100):
             return number
     return None
 
-def extract_episode_range(filename: str) -> tuple[int, int | None] | None:
+def extract_episode_range(filename: str, show_name: str | None = None) -> tuple[int, int | None] | None:
     """Return the complete episode identity, preserving two-episode bundles."""
     stem = Path(filename).stem.replace("_", " ")
+    x_range = re.search(r"\b\d{1,2}\s*x\s*(\d{1,4})\s*[-–—]\s*(\d{1,4})\b", stem, re.I)
+    if x_range:
+        first, last = (int(value) for value in x_range.groups())
+        if last > first:
+            return first, last
     for pattern in (
         r"\bs\d{1,2}\s*[._ -]*e\s*(\d{1,4})\s*(?:&|and|to|-)\s*(?:e\s*)?(\d{1,4})\b",
         r"\b(?:e|ep|episode)\s*[._ -]*(\d{1,4})\s*(?:&|and|to|-)\s*(?:e|ep|episode)?\s*(\d{1,4})\b",
@@ -76,7 +117,7 @@ def extract_episode_range(filename: str) -> tuple[int, int | None] | None:
             first, last = (int(value) for value in match.groups())
             if last > first:
                 return first, last
-    episode = extract_episode_number(filename)
+    episode = extract_episode_number(filename, show_name)
     return (episode, None) if episode is not None else None
 
 def cour_episode_range(folder: str) -> tuple[int, int] | None:
@@ -146,7 +187,12 @@ def discover_loose_media_files(root: Path) -> list[tuple[Path, Path]]:
 
 def parse_loose_media_file(file_path: Path, collection: Path) -> ParsedMedia:
     """Parse a collection-level intake file without assigning it to a folder."""
-    is_movie = file_path.stat().st_size > MOVIE_SIZE_THRESHOLD
+    return parse_loose_media_file_for_library(file_path, collection, "anime")
+
+def parse_loose_media_file_for_library(file_path: Path, collection: Path,
+                                       library_type: str) -> ParsedMedia:
+    """Parse a collection-level file using the selected library's rules."""
+    is_movie = library_type == "anime" and file_path.stat().st_size > MOVIE_SIZE_THRESHOLD
     children = [child for child in collection.iterdir() if child.is_dir() and child.name != MANUAL_REVIEW_FOLDER]
     file_key = normalise_for_match(file_path.stem)
     matches = [child for child in children if normalise_for_match(child.name)
@@ -156,10 +202,10 @@ def parse_loose_media_file(file_path: Path, collection: Path) -> ParsedMedia:
     if title is None:
         return ParsedMedia("Unknown / Needs Review", None, None, None, is_movie, True,
                            "Could not confidently identify a title", False)
-    absolute_numbering = title in ABSOLUTE_NUMBERING_SHOWS
+    absolute_numbering = library_type == "anime" and title in ABSOLUTE_NUMBERING_SHOWS
     if is_movie:
         return ParsedMedia(title, None, None, None, True, False, None, absolute_numbering)
-    episode = extract_episode_range(file_path.name)
+    episode = extract_episode_range(file_path.name, title)
     if episode is None:
         return ParsedMedia(title, None, None, None, False, True,
                            "Could not confidently parse an episode number", absolute_numbering)
@@ -167,18 +213,21 @@ def parse_loose_media_file(file_path: Path, collection: Path) -> ParsedMedia:
     season = season_number_in_filename(file_path.name)
     return ParsedMedia(title, None if absolute_numbering else season, start, end, False, False, None, absolute_numbering)
 
-def parse_media_file(file_path: Path, anime_dir: Path) -> ParsedMedia:
-    """Classify a file with current forced-movie and season precedence rules."""
+def parse_media_file(file_path: Path, anime_dir: Path,
+                     library_type: str = "anime") -> ParsedMedia:
+    """Parse an episode, keeping anime-specific movie and numbering rules scoped."""
     parent_folders = file_path.relative_to(anime_dir).parts[:-1]
     title = anime_dir.name.strip() or "Unknown / Needs Review"
-    absolute_numbering = title in ABSOLUTE_NUMBERING_SHOWS
+    absolute_numbering = library_type == "anime" and title in ABSOLUTE_NUMBERING_SHOWS
     forced_movie = any((title, folder) in FORCE_MOVIE_FOLDERS for folder in parent_folders)
     seasons = [number for folder in parent_folders if (number := season_number_in_subfolder(folder)) is not None]
-    episode_identity = extract_episode_range(file_path.name)
-    is_movie = title in FORCE_MOVIE_SHOWS or forced_movie or (
+    movie_marker = MOVIE_MARKER_PATTERN.search(file_path.stem) is not None or any(
+        MOVIE_MARKER_PATTERN.search(folder) is not None for folder in parent_folders)
+    episode_identity = extract_episode_range(file_path.name, title)
+    is_movie = library_type == "anime" and (title in FORCE_MOVIE_SHOWS or forced_movie or movie_marker or (
         title not in FORCE_EPISODE_SHOWS and not seasons and episode_identity is None
         and file_path.stat().st_size > MOVIE_SIZE_THRESHOLD
-    )
+    ))
     if is_movie:
         return ParsedMedia(title, None, None, None, True, False, None, absolute_numbering)
     episode = episode_identity
@@ -195,3 +244,45 @@ def parse_media_file(file_path: Path, anime_dir: Path) -> ParsedMedia:
     # their canonical identity as E### only, avoiding season-token conflicts.
     if absolute_numbering: effective_season = None
     return ParsedMedia(title, effective_season, episode_number, episode_end_number, False, False, None, absolute_numbering)
+
+
+MOVIE_NOISE_PATTERN = re.compile(
+    r"\b(?:2160|1440|1080|720|576|480)p?\b|\b(?:4k|8k|uhd|hdr10?|hevc|h\.?265|x265|av1|avc|h\.?264|x264|"
+    r"web[ ._-]?dl|webrip|bluray|blu[ ._-]?ray|bdrip|dvdrip|aac\d?(?:\.\d)?|dts(?:-hd)?|truehd|"
+    r"atmos|ddp?\d?(?:\.\d)?|proper|repack|remastered|extended|limited|internal|multi(?:sub)?|"
+    r"dual[ ._-]?audio|subbed|dubbed)\b", re.I)
+
+def infer_movie_title(filename: str) -> str | None:
+    """Remove common release labels while preserving a trailing year."""
+    stem = Path(filename).stem
+    stem = re.sub(r"\[\s*((?:19|20|21)\d{2})\s*\]", r"(\1)", stem)
+    stem = re.sub(r"\[[^]]*\]|\{[^}]*\}", " ", stem)
+    stem = MOVIE_NOISE_PATTERN.sub(" ", stem)
+    stem = re.sub(r"\b(?:proper|repack|remux|limited|internal)\b", " ", stem, flags=re.I)
+    stem = re.sub(r"[._]+", " ", stem)
+    stem = re.sub(r"\s*[-–—]+\s*(?:YTS|RARBG)\s*$", " ", stem, flags=re.I)
+    stem = re.sub(r"\s+", " ", stem).strip(" -–—:.")
+    stem = re.sub(r"\s+((?:19|20|21)\d{2})$", r" (\1)", stem)
+    if len(normalise_for_match(stem)) < 3:
+        return None
+    if re.fullmatch(r"(?:sample|trailer|featurette|extras?|unknown|video)", stem, re.I):
+        return None
+    return stem
+
+def parse_movie_file(file_path: Path, library_root: Path, movie_dir: Path | None = None) -> ParsedMedia:
+    """Parse a Movies-root file conservatively from its title folder or name."""
+    title = movie_dir.name.strip() if movie_dir is not None and movie_dir != library_root else ""
+    if title.casefold() == "movies":
+        title = ""
+    if title:
+        confident = len(normalise_for_match(title)) >= 3 and title.casefold() not in {
+            "movie", "movies", "film", "films", "unknown", "sample", "extras", "trailers"
+        }
+    else:
+        title = infer_movie_title(file_path.name) or "Unknown / Needs Review"
+        confident = title != "Unknown / Needs Review"
+    return ParsedMedia(
+        title, None, None, None, True, not confident,
+        None if confident else "Could not confidently identify a movie title from its folder or filename",
+        False,
+    )

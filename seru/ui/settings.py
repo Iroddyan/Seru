@@ -1,6 +1,7 @@
 """Basic and PIN-gated advanced preferences."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import secrets
@@ -47,18 +48,41 @@ class SettingsWindow(Adw.PreferencesWindow):
         profile.add(self._action_row("Apply profile", self._apply_profile))
         profile.add(self._action_row("Reset profile", self._reset_profile))
         self.basic.add(profile)
-        locations = Adw.PreferencesGroup(title="Library locations", description="Choose a folder for each library. Changes take effect after scanning.")
+        locations = Adw.PreferencesGroup(title="Library locations", description=(
+            "Choose a folder for each library. The unwatched folder holds new downloads in "
+            "Anime, TV Shows, Movies, Animated Movies or Cartoons subfolders. Seru lists them "
+            "under Downloads &amp; Unwatched and never moves them. Changes take effect after scanning."))
         for kind in LIBRARY_TYPES:
             row = Adw.EntryRow(title=LIBRARY_LABELS[kind])
-            selected = settings.library_path(kind)
+            selected = settings.library_paths(kind)
             if selected:
-                row.set_text(str(selected))
+                row.set_text(str(selected[0]))
             row.add_suffix(self._reset_button(lambda row=row: row.set_text("")))
             choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
             choose.connect("clicked", self._choose_folder, kind)
             row.add_suffix(choose)
             self.rows[kind] = row
             locations.add(row)
+        animated_movies = Adw.EntryRow(title="Animated Movies (additional Movies folder)")
+        movie_roots = settings.library_paths("movies")
+        if len(movie_roots) > 1:
+            animated_movies.set_text(str(movie_roots[1]))
+        animated_movies.add_suffix(self._reset_button(lambda: animated_movies.set_text("")))
+        choose_animated = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        choose_animated.connect("clicked", self._choose_folder, "movies_animated")
+        animated_movies.add_suffix(choose_animated)
+        self.rows["movies_animated"] = animated_movies
+        locations.add(animated_movies)
+        unwatched = Adw.EntryRow(title="Unwatched folder")
+        folder = settings.unwatched_folder()
+        if folder is not None:
+            unwatched.set_text(str(folder))
+        unwatched.add_suffix(self._reset_button(lambda: unwatched.set_text("")))
+        choose_unwatched = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        choose_unwatched.connect("clicked", self._choose_folder, "unwatched")
+        unwatched.add_suffix(choose_unwatched)
+        self.rows["unwatched"] = unwatched
+        locations.add(unwatched)
         locations.add(self._action_row("Apply library locations", self._apply_locations))
         locations.add(self._action_row("Reset library locations", self._reset_locations))
         self.basic.add(locations)
@@ -120,21 +144,35 @@ class SettingsWindow(Adw.PreferencesWindow):
         return row
 
     def _apply_locations(self, *_args: object) -> None:
+        previous = copy.deepcopy(self.settings.data)
         try:
-            for kind, row in self.rows.items():
-                value = row.get_text().strip()
-                path = Path(value).expanduser() if value else None
-                if path is not None and path.exists() and not path.is_dir():
-                    raise ValueError(f"{path} is not a folder")
-                self.settings.set_library_path(kind, path)
+            roots: dict[str, list[Path]] = {}
+            for kind in LIBRARY_TYPES:
+                value = self.rows[kind].get_text().strip()
+                roots[kind] = [Path(value).expanduser()] if value else []
+            value = self.rows["movies_animated"].get_text().strip()
+            if value:
+                roots["movies"].append(Path(value).expanduser())
+            for kind, paths in roots.items():
+                for path in paths:
+                    if path.exists() and not path.is_dir():
+                        raise ValueError(f"{path} is not a folder")
+                self.settings.set_library_paths(kind, paths)
+            value = self.rows["unwatched"].get_text().strip()
+            self.settings.set_unwatched_folder(Path(value) if value else None)
             self.settings.save()
-            self.on_saved()
-            self.basic_status.set_label("Library locations applied.")
         except (OSError, ValueError) as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
             self.basic_status.set_label(str(error))
+            return
+        self.on_saved()
+        self.basic_status.set_label("Library locations applied.")
 
     def _choose_folder(self, _button: Gtk.Button, kind: str) -> None:
-        chooser = Gtk.FileChooserNative(title=f"Choose {LIBRARY_LABELS[kind]} folder",
+        label = {"movies_animated": "Animated Movies", "unwatched": "Unwatched"}.get(
+            kind) or LIBRARY_LABELS[kind]
+        chooser = Gtk.FileChooserNative(title=f"Choose {label} folder",
                                         action=Gtk.FileChooserAction.SELECT_FOLDER)
         chooser.set_transient_for(self)
         def response(dialog: Gtk.FileChooserNative, response_id: int) -> None:
@@ -161,7 +199,8 @@ class SettingsWindow(Adw.PreferencesWindow):
         for row in self.rows.values():
             row.set_text("")
         for kind in LIBRARY_TYPES:
-            self.settings.set_library_path(kind, None)
+            self.settings.set_library_paths(kind, [])
+        self.settings.set_unwatched_folder(None)
         self.settings.save()
         self.on_saved()
 

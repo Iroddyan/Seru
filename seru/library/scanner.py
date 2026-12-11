@@ -6,7 +6,13 @@ import re
 import os
 from ..database.repository import LibraryRepository
 from ..media.ffprobe import MediaMetadata, probe_media
-from .parser import ParsedMedia, VIDEO_EXTENSIONS, parse_loose_media_file, parse_media_file
+from .parser import (
+    ParsedMedia,
+    VIDEO_EXTENSIONS,
+    parse_loose_media_file_for_library,
+    parse_media_file,
+    parse_movie_file,
+)
 
 @dataclass
 class ScanResult:
@@ -15,6 +21,8 @@ class ScanResult:
     reused_metadata: int = 0
     errors: int = 0
     stale_removed: int = 0
+    stale_titles: int = 0
+    stale_title_names: list[str] | None = None
 
 def title_key(title: str) -> str:
     return re.sub(r"\s+", " ", title).strip().casefold()
@@ -44,6 +52,8 @@ class LibraryScanner:
         result.errors += len(walk_errors)
         # An incomplete walk must never make indexed media appear deleted.
         if not walk_errors:
+            result.stale_title_names = self.repository.stale_title_names(self.location_id, seen_paths)
+            result.stale_titles = len(result.stale_title_names)
             result.stale_removed = self.repository.remove_stale_files(self.location_id, seen_paths)
         self.repository.commit()
         return result
@@ -53,7 +63,7 @@ class LibraryScanner:
         if not self.library_root.is_dir():
             raise ValueError(f"Library root is not available: {self.library_root}")
         self.repository.begin_scan(self.location_id, self.library_root, self.library_type)
-        result, seen = ScanResult(), set()
+        result, seen = ScanResult(stale_title_names=[]), set()
         for changed in sorted(paths, key=lambda path: not path.exists()):
             try:
                 changed = changed.resolve(strict=False)
@@ -65,6 +75,10 @@ class LibraryScanner:
                 else:
                     found = [changed] if changed.is_file() and changed.suffix.lower() in VIDEO_EXTENSIONS else []
                 if not found:
+                    if changed.exists() is False:
+                        result.stale_title_names.extend(
+                            self.repository.title_names_removed_by_path(self.location_id, relative)
+                        )
                     result.stale_removed += self.repository.remove_path(self.location_id, relative)
                     continue
                 for file_path in found:
@@ -74,6 +88,8 @@ class LibraryScanner:
             except Exception as error:
                 result.errors += 1
         self.repository.commit()
+        result.stale_title_names = sorted(set(result.stale_title_names or []), key=str.casefold)
+        result.stale_titles = len(result.stale_title_names)
         return result
 
     def _media_files(self, on_error: object | None = None):
@@ -110,7 +126,7 @@ class LibraryScanner:
                 return self.library_root / dirs[0] / dirs[1]
             return self.library_root / dirs[0]
         # Recommended layout: Series/Title/Season N/episode; Movies/Title (Year)/file.
-        if dirs[0].casefold() in {"series", "anime", "tv shows", "cartoons"} and len(dirs) > 1:
+        if dirs[0].casefold() in {"series", "anime", "tv", "tv shows", "cartoons"} and len(dirs) > 1:
             return self.library_root / dirs[0] / dirs[1]
         # A season immediately below the root title means this is a flat title library.
         if len(dirs) > 1 and self._is_season(dirs[1]):
@@ -148,12 +164,11 @@ class LibraryScanner:
                 self.location_id, relative_path, int(file_stat.st_dev), int(file_stat.st_ino)
             )
             if self.library_type == "movies":
-                title = anime_dir.name if anime_dir != self.library_root else file_path.stem
-                parsed = ParsedMedia(title, None, None, None, True, False, None, False)
+                parsed = parse_movie_file(file_path, self.library_root, anime_dir)
             elif is_loose_file:
-                parsed = parse_loose_media_file(file_path, anime_dir)
+                parsed = parse_loose_media_file_for_library(file_path, anime_dir, self.library_type)
             else:
-                parsed = parse_media_file(file_path, anime_dir)
+                parsed = parse_media_file(file_path, anime_dir, self.library_type)
             existing = self.repository.existing_file(self.location_id, relative_path)
             unchanged = existing is not None and existing["file_size"] == file_stat.st_size and existing["modified_ns"] == file_stat.st_mtime_ns
             metadata, probe_error = None, None
