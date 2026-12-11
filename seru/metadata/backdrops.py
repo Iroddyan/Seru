@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import sqlite3
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ BACKDROP_SIZE = "original"
 class TmdbError(Exception):
     """Network, HTTP, JSON or image failure; the title is retried on the next run."""
 
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 # --- TMDB images ------------------------------------------------------------
 
@@ -60,7 +65,12 @@ def _get_json(path: str, credential: str, params: dict[str, str] | None = None, 
     url = f"{API}{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
-            return json.load(response)
+            data = json.load(response)
+        if not isinstance(data, dict):
+            raise TmdbError("Invalid TMDB JSON response")
+        return data
+    except urllib.error.HTTPError as error:
+        raise TmdbError(f"HTTP {error.code}", status_code=error.code) from error
     except (OSError, ValueError) as error:  # URLError/HTTPError are OSError subclasses
         raise TmdbError(str(error)) from error
 

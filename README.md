@@ -100,6 +100,22 @@ python -m seru.library.scan "/path/to/library" --library-type anime --location-i
 
 Types are `anime`, `tv`, `movies`, and `cartoons`. Reuse the configured location ID for an existing root; do not give the same root a second identity. `SERU_LIBRARY_ROOT` is an Anime fallback for older setups.
 
+### Episode metadata and graphics diagnostics
+
+Episode names from TMDB are optional. A missing show/season (HTTP 404) now leaves local or cached names in place and does not stop other seasons from loading. Missing resources are remembered for one day; successful season names stay fresh for 90 days. Network/authentication/server failures retain stale names without being saved as missing seasons. Cache freshness is tracked per season, and existing caches are read automatically. Cache write failures do not prevent fetched names from appearing.
+
+Ctrl+C exits without a Python traceback and returns status 130.
+
+The `MESA-INTEL` Haswell Vulkan messages are graphics-driver warnings, separate from episode metadata. To test Seru with GTK's OpenGL renderer for this launch:
+
+```bash
+GSK_RENDERER=gl python -m seru
+```
+
+This launch option leaves system settings and the normal app renderer selection unchanged. GTK documents the available renderer overrides in its [running/debugging guide](https://docs.gtk.org/gtk4/running.html#gsk_renderer).
+
+Runtime follow-up verification: **73 tests passed**, including all **19 interface checks**, with `GSK_RENDERER=gl` and temporary app data. New offline checks reproduce season 404s, partial success, expired/malformed caches, outages/authentication failures, cache write errors, typed HTTP errors, and clean interruption. Live metadata services were mocked; no live settings, databases, media, or caches were changed by these checks.
+
 ## Development and validation
 
 ```bash

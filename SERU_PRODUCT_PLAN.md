@@ -279,6 +279,18 @@ Update README and this plan in each implementation change that alters status or 
 - Existing scanning, search, playback launch, setup, favorites, and optional metadata remain functional. Verify changed flows with relevant tests and live visual checks.
 - Both planning documents accurately distinguish proposed, implemented, and verified behavior.
 
+## Runtime follow-up after M3
+
+**Implemented and verified, December 11, 2026.** A reported optional TMDB episode-name lookup failed with HTTP 404, and terminal interruption displayed a Python traceback.
+
+- Preserve HTTP status codes in TMDB transport errors, distinguishing missing resources from authentication failures and outages.
+- Handle episode-name requests per season. Keep successful/cached names when another season fails; use the existing local labels when names are unavailable. Remember 404 responses for one day, retry other failures on a later lookup, and keep each successful season fresh for 90 days independently.
+- Read legacy caches automatically, retain stale names on refresh failures, ignore malformed cache entries, and keep fetched names usable if cache writes fail. Expected metadata failures no longer produce background tracebacks; temporary failures retain concise diagnostics.
+- Catch terminal interruption at the application entry point and return status 130 without a traceback.
+- Document an optional, per-launch OpenGL renderer override for Haswell Vulkan warnings. No system or persistent renderer configuration changes.
+
+**Validation:** All 73 tests passed, including 19 display-backed interface cases, under `GSK_RENDERER=gl` with temporary app data and mocked metadata services. Thirteen new regression cases cover partial lookup success, cached missing resources and retry, independent season expiry, stale/malformed cache handling, HTTP/transport errors, cache write failures, and normal/interrupted exit status. No live settings, databases, media, or metadata caches were modified by validation. Milestone scope and ordering remain unchanged.
+
 ## Standing requirements
 
 ### Data and ownership

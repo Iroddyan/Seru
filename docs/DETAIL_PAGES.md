@@ -32,3 +32,12 @@ Watched state (path based, no progress tracking):
   `Watched` tag.
 - Files under `.../Telegram Downloads/Organized Titles/Anime` -> `Unwatched` tag.
 - No progress bars, "Started / In progress" labels or "Start Watching" buttons.
+
+## Optional episode names
+
+TMDB episode names augment local labels. Missing show/season data leaves the
+existing local or cached name visible and does not abort other season lookups.
+Successful season caches expire after 90 days; a missing resource is retried
+after one day. Other network/provider failures retain stale names and remain
+retryable. Cache writes are optional for displaying fetched names. Episode group
+selection and the title/generation guard for asynchronous updates remain intact.
