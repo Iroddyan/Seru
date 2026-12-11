@@ -1,0 +1,55 @@
+"""Canonical interface vocabulary. Keys are stable; labels are presentation only."""
+from types import MappingProxyType
+
+DESTINATIONS = MappingProxyType({
+    "home": "Home",
+    "watching": "Watching",
+    "watched": "Watched",
+    "downloads": "Unwatched",
+    "anime": "Anime",
+    "tv": "TV Shows",
+    "movies": "Movies",
+    "cartoons": "Cartoons",
+    "animated_movies": "Animated Movies",
+    "favorites": "Favorites",
+    "personal-favorites": "Personal Favorites",
+    "studio": "Studios",
+    "genres": "Genres",
+    "years": "Years",
+    "rankings": "Top Rated",
+    "review": "Review",
+    "statistics": "Statistics",
+    "settings": "Settings",
+})
+
+ACTIONS = MappingProxyType({
+    "scan_library": "Scan Library",
+    "match_titles": "Match Titles",
+    "update_details": "Update Details",
+    "organize_files": "Organize Files…",
+    "undo_organization": "Undo Organization…",
+    "add_to_watching": "Add to Watching",
+    "remove_from_watching": "Remove from Watching",
+    "mark_as_watched": "Mark as Watched…",
+    "add_to_favorites": "Add to Favorites",
+    "remove_from_favorites": "Remove from Favorites",
+    "compare_titles": "Compare Titles…",
+    "edit_ranking": "Edit Ranking…",
+    "play": "Play",
+    "apply": "Apply",
+    "reset": "Reset to Defaults",
+    "cancel": "Cancel",
+    "continue": "Continue",
+    "done": "Done",
+})
+
+SETTINGS_GROUPS = MappingProxyType({
+    "profile": "Profile",
+    "libraries": "Libraries",
+    "appearance": "Appearance",
+    "maintenance": "Library Maintenance",
+    "organization": "Organization",
+    "advanced": "Advanced",
+})
+
+UNKNOWN_YEAR = "Year Unknown"

@@ -22,3 +22,6 @@ venv/
 .agents/
 .codex/
 tmdb_key
+
+# Keep the supplied font source archive locally; version the selected faces/licenses.
+/assets/fonts/*.zip

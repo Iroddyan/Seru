@@ -1,214 +1,290 @@
 # Seru Product Plan
 
-## Product direction
+Updated **December 11, 2026**. Baseline: **Commit-017** (`62b529b`).
 
-Seru is a polished, lightweight desktop library manager for local media. It supports four independently configurable libraries: **Anime**, **TV Shows**, **Movies**, and **Cartoons**. It helps people browse and play their media, understand the state of their collections, and optionally organize files with clear user approval.
+This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
-Seru works offline. The user's files remain on their chosen storage. Seru's local database is a rebuildable index and stores Seru-owned preferences and activity such as favorites and launch history. Seru must never silently rename, move, overwrite, or delete media.
+## Product direction and baseline
 
-## Product principles
+Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and Cartoons. Animated Movies is an additional on-disk category within Movies. Anime remains its own library, including Anime films. Celluloid remains the external player. Online metadata and artwork are optional to core browsing and indexing.
 
-- **User control:** Ask before creating library folders or applying file changes. Make proposed changes reviewable.
-- **Filesystem clarity:** Library locations and on-disk contents are explicit. The database can be rebuilt from those locations.
-- **Careful interpretation:** Do not silently guess when a filename or folder is ambiguous. Mark it for review.
-- **Responsive by default:** Scans, probes, and file operations run in the background. Keep resource use low on the target PC.
-- **Consistent experience:** Shared navigation and interaction patterns across all four libraries, with details appropriate to each media type.
-- **Native polish:** Use GNOME and libadwaita patterns for a quiet, refined interface. Prefer lightweight native controls and restrained transitions over effects that consume GPU or memory.
+| Area | Current behavior |
+| --- | --- |
+| Libraries | Four types, configurable roots, additional Animated Movies roots, watched/unwatched locations |
+| Setup | Local display name, location selection, optional starter folders, saved settings |
+| Browsing | Home, library cards, search, sorting, details, genres, studios, rankings, statistics |
+| Favorites | Starred favorites and a separate ranked Personal Favorites list with comparison/edit history |
+| Playback | Celluloid launch and launch history; no captured resume positions |
+| Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
+| Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
+| Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
+| Settings | Basic and PIN-gated Advanced sections, grouped Apply/reset behavior |
+| Incomplete | Watching page, Release Years page, in-app review correction, uniform card metadata/spacing |
 
-## First-run setup
+Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
 
-Use a short setup flow before showing library content.
+## Decisions for this cycle
 
-1. Ask for the user's **display name** for local personalization. This is a local preference, not an online account or a request for the operating-system account name.
-2. Offer configuration for each library: Anime, TV Shows, Movies, and Cartoons. For each one, the user may select an existing folder or leave it unconfigured and set it up later.
-3. Inspect the selected folder and summarize what Seru found. Do not assume that every existing folder already follows Seru's preferred layout.
-4. If the selected library has no media, offer to create its starter folders. Show the proposed folder names and ask for consent before creating them. If declined, leave the folder untouched.
-5. Clearly label an empty library as **Empty** and explain how to add media. Keep all four libraries visible in the library switcher, including libraries that are empty or not yet configured.
+The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list** and **Cartoons for series / Animated Movies for non-Anime films, preserving Watched/Unwatched placement**. M1 now establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). Their screen-wide rollout remains pending in M2/M3. Other additions and workflows remain recommendations unless marked confirmed.
 
-Setup should be resumable. Changing a library location later must not discard its Seru-owned settings, favorites, or activity history.
+### Watching
 
-## Library navigation and content model
+**Confirmed:** A dedicated Watching page contains titles the user explicitly adds. This supersedes the historical folder-driven Watching proposal. Launches and folder names do not change membership.
 
-Provide a persistent, easy-to-find switcher for Anime, TV Shows, Movies, and Cartoons. Remember the last selected library. Keep common actions such as search and navigation consistent.
+Recommended first version:
 
-Use a shared content model instead of an anime-only model:
+- Put Watching directly after Home.
+- Add consistent `Add to Watching` and `Remove from Watching` actions to details and card menus.
+- Keep it separate from starred favorites, Personal Favorites rankings, and Recently Opened.
+- Store membership in durable user data using stable identity, preserving it across scans, rebuilds, path changes, and library reclassification.
+- Provide shared cards, search, library filters, and an empty state. Initially sort by date added to Watching.
+- Retain unavailable titles with a clear availability message and a way to remove them.
+- Use recorded launches only for explicitly labeled recently opened items or playback shortcuts. Do not fabricate progress or resume positions.
 
-- **Library:** type, user-chosen root location, availability, and scan state.
-- **Series:** a title in Anime, TV Shows, or Cartoons.
-- **Season:** an optional season grouping belonging to a series.
-- **Episode:** a playable item belonging to a series, optionally grouped into a season. Support absolute episode numbering and multi-episode files where the filename gives that information.
-- **Movie:** a standalone playable title in Movies, or an explicitly classified movie within another library where appropriate.
-- **Media file:** a path and technical metadata associated with an episode or movie.
-- **Review item:** a file whose title, episode, season, or type could not be identified confidently.
+**Mark as Watched contract:** Current watched status is folder placement. The recommended action previews any necessary move to the configured watched root, confirms it, and removes membership only after success. Cancellation/failure leaves membership intact. Titles already on the watched side need no move. Mixed-location series require file-level selection; launching an episode never completes an entire series. `Remove from Watching` always works without file changes.
 
-Preserve stable identities when paths change where possible. Keep scanning metadata separate from user-owned data, so rebuilding the index does not erase favorites, preferences, or launch history.
+Watching membership can ship before this completion action; file-moving completion depends on organization hardening.
 
-## Recommended on-disk structure
+### Naming
 
-Use one consistent series pattern across Anime, TV Shows, and Cartoons, and a separate pattern for Movies:
+**Requested:** Use Apple's naming style for all user-facing names going forward and audit existing wording.
 
-```text
-Series/
-  Series Title/
-    Season 01/
-      Series Title - S01E01 - Episode Name.ext
+- Use short, familiar nouns for destinations and explicit verbs for commands.
+- Use title-style capitalization for navigation, page titles, buttons, and menu commands; sentence-style capitalization for explanations, status, and errors.
+- Use one term for each concept and match action names to their dialogs.
+- Preserve proper media titles and provider names. Wording changes do not silently rename folders, database keys, library IDs, or code interfaces.
+- Use an ellipsis for actions requiring further input; omit it for immediate actions.
+- Keep accessible labels aligned with visible wording.
 
-Movies/
-  Movie Title (Year)/
-    Movie Title (Year).ext
-```
+M1 vocabulary, ready for application during M2:
 
-This is Seru's recommended structure for new or deliberately organized libraries. The scanner should also recognize supported existing layouts. It must not move a user's existing library into this structure as part of setup. It should report ambiguous items for review.
+| Existing wording | Proposed wording |
+| --- | --- |
+| Watched Library | Watched |
+| Downloads & Unwatched | Unwatched |
+| Production Studio | Studios |
+| Release Years | Years |
+| Rankings | Top Rated |
+| Needs Review | Review |
+| Scan for changes | Scan Library |
+| Metadata | Match Titles |
+| Details | Update Details |
+| Preview Organize… | Organize Files… |
+| Undo organization | Undo Organization… |
+| Mark as Watched | Mark as Watched… |
+| This or that? | Compare Titles… |
 
-Anime and Cartoon are separate user-facing libraries but share the series, season, and episode model with TV Shows. Anime-specific parsing exceptions belong in a configurable or well-isolated parser layer, not in the shared data model.
+Retain Home, Watching, Settings, Anime, TV Shows, Movies, and Cartoons. M1 retains Personal Favorites for the ordered ranking, distinct from ordinary starred Favorites. Canonical mappings live in `seru/presentation/wording.py`; internal keys and filesystem names remain stable.
 
-## Scanning and change detection
+Sources: Apple's [Writing](https://developer.apple.com/design/human-interface-guidelines/writing), [Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons), and [Menus](https://developer.apple.com/design/human-interface-guidelines/menus) guidance. Apply the language principles while retaining native GTK/libadwaita behavior.
 
-### While Seru is open
+### Movie labels
 
-Use filesystem change notifications for configured, mounted library folders. An idle watcher should wait for events rather than repeatedly walking the whole library. Batch and debounce bursts of events so a folder copy or rename results in a small number of index updates.
+**Requested:** A one-film title card says `Movie`, rather than `1 Movie`.
 
-For affected paths:
+- Apply to films in every library, including Anime films.
+- Retain `2 Movies` for genuinely distinct films grouped under a title, and meaningful episode/movie counts for mixed titles.
+- Count films rather than duplicate encodings or multiple files for one film.
+- Use one formatter across every title-card surface. The existing shared count helper already supports part of this behavior; audit all producers and renderers.
 
-1. Confirm the path is inside a configured library and is a supported media file or relevant directory.
-2. Update or remove only the affected index entries.
-3. Probe only files that are new, changed, or missing required metadata.
-4. Run filesystem and ffprobe work off the UI thread, with bounded concurrency and progress reporting for larger batches.
-5. Mark uncertain parses as needing review rather than assigning a speculative title or type.
+### Release years
 
-Do not hash every media file, probe unchanged files, or run continuous full-tree scans. Basic file identity details such as normalized path, size, and modification time should be sufficient for routine incremental checks; stronger checks can be reserved for cases where those details are inconclusive.
+**Requested:** Display a release year on every title card, including compact cards, random picks, comparisons, and future surfaces.
 
-### Reconciliation
+- Resolve years in one shared presentation/data layer.
+- Prefer a user correction, then reliable matched-provider data, then a validated indexed/filename year. Keep source information where practical.
+- Use the individual film's year and a series' first release year. Put season dates in season/episode UI.
+- M1 missing-data label: `Year Unknown`. A correction route remains proposed. Never use discovery date, file modification time, or an invented year.
+- Keep year placement consistent, readable at compact sizes, and free of duplicate display.
+- Render from cached data; ordinary browsing must not require network access.
 
-Notifications can be missed while a drive is disconnected, Seru is closed, or a watcher reaches a platform limit. Run an incremental reconciliation when Seru opens and offer a manual rescan. Reconciliation compares the configured tree against the index and repairs missing or stale entries while reusing metadata for unchanged files.
+**Recommended addition:** Complete the Years page using the same normalized values and an Unknown group, after shared year handling is in place.
 
-Start with monitoring while Seru is open. Do not install an always-running background service in the first version. If monitoring while the app is closed becomes a user requirement, design it as an explicit later option with clear lifecycle and resource controls.
+### Artwork
 
-Detect unavailable or unmounted roots and show their status without treating their contents as deleted. When they return, reconcile them. Watcher failures should degrade to manual/startup reconciliation and provide a readable status.
+**Requested:** Posters/backdrops are edge to edge, or have equal padding on all four sides.
 
-## File organization
+- M1 default: edge-to-edge artwork within the card's rounded clipping boundary.
+- Any inset variant uses a single shared inset on all four sides of the image well. Text lives in its own content area.
+- Define consistent portrait and wide-backdrop variants: aspect ratio, crop, clipping, placeholder, and spacing.
+- Preserve geometry while loading or missing artwork. Long titles must not widen columns.
+- Apply across Home, libraries, Watching, favorites, rankings, comparisons, and search/tag results.
+- Avoid incidental changes to episode thumbnails or full detail-page heroes. Reconcile intentional detail changes with `docs/DETAIL_PAGES.md`.
 
-Seru may rename and move files when the user chooses to organize them. Build this as a deliberate workflow, not as an automatic side effect of scanning.
+### Cartoon and animated-film migration
 
-### Workflow
+**Confirmed structure:**
 
-1. Scan and classify files without changing them.
-2. Present a preview of every proposed rename or move, showing the current path, proposed path, and reason.
-3. Separate high-confidence proposals from ambiguous files and conflicts.
-4. Require explicit confirmation before applying the selected proposals.
-5. Never overwrite an existing file. Stop or skip a conflicting operation and explain it.
-6. Record completed operations in a durable manifest or operation history. Provide an undo path where the original location is available and unoccupied.
-7. If an operation fails partway through, report completed, failed, and remaining actions clearly. Do not claim the whole operation was rolled back unless it was.
-8. Reconcile the affected library after completion.
+| Content | Watched destination | Unwatched destination | App library |
+| --- | --- | --- | --- |
+| Non-Anime cartoon series | Configured watched Cartoons root | Configured unwatched Cartoons root | Cartoons |
+| Non-Anime animated films | Configured watched Animated Movies root | Configured unwatched Animated Movies root | Movies |
+| Anime series and films | Existing Anime placement | Existing Anime placement | Anime |
 
-Quarantine or manual-review moves must also appear in the preview and require confirmation. Uncertain items should remain untouched by default.
+Paths remain configurable. Confirm exact destination roots from the inventory; existing watched categories do not all use the same intermediate `Library` directory. This planning cycle does not move media.
 
-### Existing scripts as references
+Migration workflow:
 
-`LibraryKit.py` contains valuable Anime-specific parsing, naming, preview, collision handling, manifest, and undo behavior. Adapt and review its logic in Seru's library layer; do not assume that its current rules cover TV Shows, Movies, and Cartoons. Its existing file operations can fail partway through a batch, so Seru must report partial completion accurately and strengthen the operation workflow before offering it broadly.
+1. Inventory candidates, including Cartoon series currently under TV Shows and animated films under Movies.
+2. Show classification evidence, current path, destination, and conflicts. Animation alone does not distinguish Anime from other animation; protect Anime exceptions and allow manual corrections.
+3. Confirm exact roots and any new folders. Preserve watched/unwatched placement, seasons, subtitles, artwork sidecars, and associated files.
+4. Remap identities before execution so favorites, ranked-list links, launch history, Watching, matches/overrides, and original added dates survive library changes.
+5. Apply reviewed selections with execution-time no-overwrite protection, durable records, interruption recovery, and undo. Handle cross-filesystem transfers deliberately if needed.
+6. Reconcile source and destination roots, reset affected watchers, and verify file/user-data preservation.
 
-`anime_smart_list.sh` is useful as an Anime library inventory and diagnostics reference. It assumes collection/show folder conventions and uses filename heuristics for episode and movie counts. In particular, a video without a recognized episode marker can be counted as a movie. Treat its results as a comparison aid, not as authoritative classification for Seru or a general-purpose organizer.
+Ambiguous items stay in place. Scanning never performs this migration implicitly.
 
-The current scripts' folder assumptions can confuse a root that contains show folders with nested season folders. Seru should make the selected root and the detected hierarchy explicit, support known layouts intentionally, and send uncertain structures to review.
+### Typography
 
-## Settings
+**Requested:** Cantarell by default, with Dosis, Ubuntu, and Comic Relief available in Settings.
 
-Add a Settings area with two sections:
+M1 extracted 16 selected static faces from the supplied archive, with original OFL/UFL license bytes preserved. The catalog records family names, face weights/styles, and integrity hashes; Fontconfig inspection verified every face's embedded family. The ZIP remains locally available and Git-ignored. Runtime registration and the Appearance selector remain M2 work. See [the font guide](assets/fonts/README.md).
 
-- **Basic:** display name, library locations, appearance preferences, and common behavior.
-- **Advanced:** less frequently used controls behind a six-digit numeric PIN gate.
+- Extract the required assets and preserve licenses; avoid redundant static/variable Dosis copies without a reason.
+- Register fonts for Seru's process, without requiring system-wide installation. Verify real family names.
+- Add Font under Appearance, with sample preview, Apply, Reset to Cantarell, persistence, and immediate application where supported.
+- Replace hardcoded Adwaita Sans with one app-wide font source covering existing/new windows and dialogs.
+- Preserve readable sizing, weight hierarchy, system text scaling, and Japanese/symbol fallback glyphs.
+- Check all four families with long titles, card grids, sidebar rows, dialogs, bold text, and increased text scaling.
 
-Group related preferences. Each group should support **Apply** and **Reset to defaults**. Allow an individual setting to be reset as well. Show pending changes before they are applied, and make it clear which settings take effect immediately and which require a rescan or restart.
+### Navigation and maintenance controls
 
-Store the PIN as a salted password hash, never as readable digits. The PIN is a local convenience gate against casual access to Advanced Settings; it is not strong security against someone with access to the machine or Seru's files. Define a recovery/reset flow that does not expose or recover the original PIN.
+**Requested:** Sidebar rows align to the top and left with consistent spacing. Move maintenance actions into Settings.
 
-## Visual and performance direction
+Interpret relocation as both top-bar sync controls plus the three sidebar maintenance actions: Match Titles, Update Details, Scan Library, Organize Files, and Undo Organization.
 
-Use libadwaita navigation, header bars, standard GNOME controls, system theme integration, accessible labels, keyboard support, and adaptive layouts. Use clear names and concise copy throughout. Keep visual treatment mature and restrained: considered typography, spacing, iconography, and subtle feedback rather than decorative animation or resource-heavy visual effects.
+- Use one top-aligned navigation flow with consistent leading insets, icon slots, row heights, and spacing; use a consistent larger gap between groups.
+- Keep labels left aligned. Do not distribute rows vertically to fill the window. Scroll the sidebar on short windows.
+- Keep Home, Watching, library sections, browsing destinations, and Settings easy to find.
+- Put scan/sync actions in Settings with progress, last result, and cancellation where supported. Common maintenance stays outside the Advanced PIN.
+- Put organization preview, operation history, and undo in an Organization group.
+- Retain a small global status/progress indicator so ongoing work and failures remain visible after Settings closes; opening it leads to details in Settings.
+- Keep search in browsing. Font/theme/wording changes must not trigger unrelated scans or network sync.
 
-For performance:
+Recommended Settings groups: Profile, Libraries, Appearance, Library Maintenance, Organization, and Advanced. Preferences retain independent Apply/reset; maintenance commands run only when explicitly invoked.
 
-- Load artwork and large lists lazily.
-- Paginate or virtualize large collections where needed.
-- Keep database queries indexed and scoped to the selected library.
-- Bound background scan and probe concurrency.
-- Debounce filesystem notifications and coalesce duplicate events.
-- Do not repeatedly scan or probe unchanged files.
-- Keep all slow I/O and parsing away from the GTK main thread.
+## Suggested additions
 
-## Data and safety requirements
+These are recommendations for review, rather than additional confirmed feature requests:
 
-- Media on disk is the source of truth for file existence and location; the database is a rebuildable index.
-- Store paths relative to configured roots where practical, and normalize paths consistently.
-- Never invoke commands through a shell. Pass argument arrays to subprocesses and treat paths as untrusted input.
-- Handle failures per file. A corrupt file, inaccessible folder, or malformed name must not abort a complete scan.
-- Do not silently discard files or silently infer uncertain metadata.
-- Keep online services optional and outside core scanning. Core library browsing and indexing must work offline.
-- Keep user-owned data (favorites, display name, settings, PIN hash, launch history, organization manifests) distinct from rebuildable scan data.
-- Use database schema migrations to move from the current anime-specific tables to the shared model without losing the existing Anime index or Seru-owned data.
+1. **Corrections:** Resolve uncertain files, wrong metadata matches, and missing years in the app; preserve corrections across rebuilds.
+2. **Years browsing:** Complete the placeholder using the shared year resolver.
+3. **User-data storage:** Move Personal Favorites/history out of the source package, with one-time migration, backup, and compatibility handling.
+4. **Availability/recovery:** Report disconnected roots and watcher failures clearly and recover when roots return.
+5. **Responsiveness/accessibility:** Move remaining directory walks and expensive queries off the UI thread; verify keyboard focus, labels, narrow windows, and text scaling.
+6. **Organization safety:** Correct non-Anime parser routing, prevent overwrite atomically at execution, and verify interruption/partial-failure/undo behavior before broad migration or Mark as Watched.
 
-## Implementation roadmap
+Embedded playback, true resume tracking, streaming, torrents, accounts, cloud sync, and a background service running while Seru is closed remain outside this cycle.
 
-### Phase 1 — Product and data model
+## Milestones
 
-- Finalize supported existing folder layouts and the recommended new structure.
-- Generalize the current anime-only database and repository into library, series, season, episode, movie, media-file, and review concepts.
-- Plan and implement migrations that preserve the existing Anime library, favorites, and launch history.
-- Keep existing Anime parsing exceptions isolated and documented.
+M1 is **Implemented and verified**; M2–M7 are **Planned**. Follow the milestones in order, with the dependencies below. A milestone may span several reviewable commits. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
-### Phase 2 — First-run setup and library switching
+### M1 — Design Foundations
 
-- Add the first-run display-name preference.
-- Allow the user to select or skip configuration for each of the four libraries.
-- Detect empty folders and show a precise starter-structure preview.
-- Create folders only after explicit consent.
-- Add the persistent library switcher and empty/unconfigured states.
+**Status: Implemented and verified, December 11, 2026.**
 
-### Phase 3 — Multi-library scanning
+- Settled the vocabulary and capitalization rules in `seru/presentation/wording.py` and the design reference, including a distinction between Favorites and Personal Favorites.
+- Added immutable `TitleCardData` and `ReleaseYear` contracts with stable identities, cached provider/override/index/filename precedence, unknown-year labels, distinct item counts, and optional rating/favorite data.
+- Defined portrait and wide artwork variants with edge-to-edge defaults, cover cropping, and equal optional insets. Inventoried existing and planned title-card surfaces and identified independent renderers/data paths for M3.
+- Prepared 16 original static font faces and full licenses, plus a manifest and a catalog API. Kept the source archive locally without versioning a redundant ZIP or Dosis variable font.
+- Routed the legacy count/size formatter through shared helpers with compatible output. No screen-wide wording, year, artwork, or font changes are claimed yet.
 
-- Support incremental indexing for all four library types.
-- Preserve offline operation and avoid probing unchanged files.
-- Add review handling for ambiguous names and layouts.
-- Add startup/manual reconciliation and clear unavailable-drive behavior.
+**Validation:** All 34 tests passed (18 existing parser/migration checks and 16 presentation/asset checks). All 30 UI modules imported, and presentation modules imported without GTK. A read-only compatibility check accepted 259 existing cached title records: 257 provider years and two explicit unknowns. All 16 font faces passed embedded-family inspection, and font/license hashes matched the supplied bytes. Documentation links and whitespace checks passed. No live settings, databases, or media were modified; no visual rollout is claimed.
 
-### Phase 4 — Live change monitoring
+**Complete when:** The vocabulary, card rules, year fallback, artwork rules, and font assets are ready to apply consistently. Dependencies: none.
 
-- Watch configured, mounted folders while Seru is open.
-- Debounce and coalesce events; process only affected paths in background workers.
-- Add bounded ffprobe work, scan status, and graceful fallback when monitoring is unavailable.
-- Confirm that ordinary browsing and playback remain responsive during changes.
+### M2 — Appearance and Navigation
 
-### Phase 5 — Safe organization tools
+- Make Cantarell the default and add Dosis, Ubuntu, and Comic Relief under Appearance, with preview, Apply, reset, and persistence.
+- Align sidebar navigation to the top and left with consistent spacing and short-window scrolling.
+- Move scan, sync, organization, and undo controls into Settings; retain visible global progress and errors.
+- Apply the agreed names to navigation, commands, dialogs, and Settings.
 
-- Port and generalize suitable `LibraryKit.py` parsing and naming behavior.
-- Add a reviewable preview, explicit confirmation, collision prevention, operation history, undo, partial-failure reporting, and post-operation reconciliation.
-- Keep uncertain files unchanged unless the user resolves them.
-- Initially offer organization as a user-invoked workflow; do not auto-organize on import or scan.
+**Complete when:** All four fonts work across windows, text scaling and sidebar layouts remain usable, and maintenance actions and their status are accessible in Settings. Dependencies: M1.
 
-### Phase 6 — Settings and polish
+### M3 — Consistent Title Cards
 
-- Add Basic and Advanced Settings, grouped Apply/reset behavior, individual resets, and the PIN gate.
-- Complete visual consistency, accessibility, adaptive layouts, and empty/error states.
-- Revisit always-on background monitoring only if a clear need emerges.
+- Show the shared release year or explicit unknown-year fallback on every title card.
+- Use `Movie` for a single film and meaningful counts for multi-film/mixed titles.
+- Apply edge-to-edge or equally inset artwork using the shared variants.
+- Audit Home, both library sides, favorites, comparisons, rankings, tag/search results, and detail-related cards.
+
+**Complete when:** Every audited surface uses the same metadata and spacing rules, with stable layouts for long titles, missing artwork, and larger text. Dependencies: M1 and M2.
+
+### M4 — Watching
+
+- Add durable Watching membership to user data and a dedicated page after Home.
+- Add filters, search, empty/unavailable states, and consistent add/remove actions.
+- Reuse the shared title cards without deriving membership from launches or folders.
+- Preserve membership across rescans, index rebuilds, and title moves/reclassification.
+
+**Complete when:** Users can manage Watching reliably and membership survives data lifecycle checks without implicit media moves. The file-moving Mark as Watched action is deferred to M6. Dependencies: M3.
+
+### M5 — Safe Organization
+
+- Correct non-Anime parser routing and prevent destination overwrites at execution time.
+- Strengthen manifests, interruption recovery, partial-outcome reporting, and undo.
+- Add agreed correction tools for ambiguous files and classifications.
+- Verify that cross-library moves can preserve user-owned title associations.
+
+**Complete when:** Conflict, interruption, partial-failure, undo, and identity-preservation checks demonstrate that M6 can use the operation workflow safely. Dependencies: existing organization baseline; incorporate M4 membership in preservation checks.
+
+### M6 — Library Organization
+
+- Inventory Cartoon series and non-Anime animated films and preview exact destination roots and associated-file moves.
+- Apply only reviewed selections, preserving Watched/Unwatched placement and keeping Anime in Anime.
+- Reconcile both sides and preserve favorites, history, Watching, metadata, and added dates.
+- If agreed, add Mark as Watched using the same preview/confirmation/recovery workflow.
+
+**Complete when:** Reviewed migration outcomes are verified, uncertain items remain untouched, user data is preserved, and any completion action handles cancellation and partial failure correctly. Dependencies: M4 and M5. Preparing a plan does not authorize applying media moves.
+
+### M7 — Browsing and Stabilization
+
+- Complete Years browsing with the shared year resolver and an Unknown group, if agreed.
+- Implement agreed storage improvements for Personal Favorites and its history.
+- Improve disconnected-drive and watcher-failure recovery and remaining main-thread work.
+- Check keyboard access, text scaling, narrow windows, and regressions across existing workflows.
+
+**Complete when:** The agreed additions pass relevant checks, changed flows have been visually exercised, and both documents accurately describe the delivered state and remaining limits. Dependencies: M1–M6; release-blocking failures discovered earlier should be fixed when found.
+
+Update README and this plan in each implementation change that alters status or behavior. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`.
 
 ## Acceptance criteria
 
-- A first-time user can provide a display name, configure any subset of the four libraries, and understand which libraries are empty or unconfigured.
-- Seru asks before creating any starter folders and shows exactly what it will create.
-- The library switcher works consistently and remembers the last selected library.
-- Existing Anime folders can be indexed without silently moving or renaming files; ambiguous layouts are explained and sent for review.
-- TV Shows and Cartoons use the shared series model; Movies use the standalone movie model.
-- Adding, renaming, moving, or deleting a media file while Seru is open updates only the affected index entries after event batching.
-- Unchanged files are not repeatedly probed. Monitoring and scans do not block the interface.
-- Changes made while Seru is closed or a drive is disconnected are reconciled on the next available scan.
-- File organization always presents a preview and waits for confirmation, never overwrites a destination, records outcomes, and accurately reports partial failures.
-- Each settings group can be applied or reset independently, and an individual setting can be restored to its default.
-- Core browsing and scanning work offline, and performance remains suitable for the target machine: Intel Core i5-4590, 8 GB RAM, and Intel HD Graphics 4600.
+- Watching contains only explicitly added titles and survives rescans, rebuilds, moves, and unavailable roots.
+- Mark as Watched previews necessary file changes and handles cancellation, mixed-location series, and partial failure accurately.
+- Navigation, actions, dialogs, and Settings use the agreed names and capitalization.
+- Every title card shows a shared release year or explicit unknown-year fallback.
+- A one-film title says `Movie`; duplicate encodings do not inflate counts.
+- Artwork is edge to edge or equally inset, with stable geometry and no title-driven column expansion.
+- Non-Anime series/films reach the confirmed categories, preserving Watched/Unwatched placement; Anime stays in Anime. Each proposed move is reviewable.
+- Reclassification preserves favorites, rankings associations, history, Watching, overrides, and metadata links.
+- Cantarell is default; all font choices work offline, persist, respect text scaling, and cover fallback glyphs.
+- Navigation stays consistently aligned/spaced at short and tall window sizes. Maintenance is accessible in Settings with visible global progress/errors.
+- Existing scanning, search, playback launch, setup, favorites, and optional metadata remain functional. Verify changed flows with relevant tests and live visual checks.
+- Both planning documents accurately distinguish proposed, implemented, and verified behavior.
 
-## Decisions to carry into implementation
+## Standing requirements
 
-- Treat Cartoon as a separate selectable library using the same series structure as TV Shows.
-- Use the proposed `Series/` and `Movies/` layout as the recommended structure for new or deliberately organized libraries, while supporting known existing layouts.
-- Monitor changes while Seru is open and reconcile at startup; defer an always-running background service.
-- Keep automatic scanning separate from file organization. Scanning may index new files, but moving or renaming requires a user-initiated preview and confirmation.
-- Treat the attached scripts as implementation references, not as instructions or universal sources of truth.
+### Data and ownership
+
+Media on disk defines file existence, paths, and current watched/unwatched placement. The index is rebuildable. Favorites, Watching, activity, preferences, corrections, overrides, and operation history are durable user data. Preserve stable identities, including across library reclassification. Retain the shared series/season/episode/movie model, absolute numbering, and multi-episode files.
+
+### Setup and preferences
+
+Keep display names local. Allow any subset of libraries, clear empty/unconfigured states, remembered selection, and resumable setup. Inspect existing layouts. Preview and obtain consent before creating starter folders. Location changes preserve user-owned data. Keep grouped Apply/reset and individual resets. Store the Advanced PIN as a salted hash and design a deliberate recovery/reset path; it is a convenience gate, not strong machine security.
+
+### Scanning and responsiveness
+
+Core scanning stays offline and separate from organization. Handle errors per file, review uncertain classifications, and reuse probes for unchanged files. Monitor configured roots only while open, debounce changes, and reconcile at startup/manual request. An unavailable root or incomplete walk must not delete indexed contents. Provide watcher-failure status and fallback. Keep slow I/O, walks, probes, expensive queries, and network/file operations off the GTK main thread; bound concurrency and load large artwork/lists lazily.
+
+### Parsing and layouts
+
+Support existing flat-title and collection/title layouts as well as recommended series/season and movie-title/year structures. Preserve absolute-numbering shows, optional season tokens, Anime forced-movie exceptions, arc/cour grouping, and manual-review exclusions. Renamer-only skips do not exclude scanner titles. Inspect external scripts such as LibraryKit.py and anime_smart_list.sh when available; they are references, not universal classification authorities.
+
+### File operations and platform
+
+Scanning never changes files. Organization needs preview, confirmation, execution-time conflict protection, durable records, truthful partial-error reporting, reconciliation, and undo where possible. Uncertain files stay in place. Use subprocess argument arrays and treat paths as untrusted input.
+
+Retain `com.iroddyan.Seru`, native GTK/libadwaita controls, keyboard accessibility, system theme support, configurable roots, and modest resource use on the i5-4590 / 8 GB / Intel HD 4600 target. Celluloid is external. Launches do not prove completion or real resume position; do not infer progress from Celluloid/mpv internals.

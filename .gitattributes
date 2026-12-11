@@ -1,0 +1,4 @@
+# Preserve supplied font binaries and original license bytes for manifest checks.
+assets/fonts/**/*.ttf binary
+assets/fonts/**/OFL.txt -text -whitespace
+assets/fonts/**/UFL.txt -text -whitespace

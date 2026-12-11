@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "default": "cantarell",
+  "source_archive": "Cantarell,Comic_Relief,Dosis,Ubuntu.zip",
+  "source_sha256": "158b6e7c497579d0f0b45e71f43245beac8091cb05ab38f7290b9e9b9cf16914",
+  "families": [
+    {
+      "key": "cantarell",
+      "label": "Cantarell",
+      "family": "Cantarell",
+      "license": "Cantarell/OFL.txt",
+      "license_sha256": "c9613fc7799409f48f8d674028b80dd3ddeded3dff63cd53c5a0d6e3dd3f5e85",
+      "faces": [
+        {
+          "path": "Cantarell/Cantarell-Regular.ttf",
+          "weight": 400,
+          "style": "normal",
+          "sha256": "853ec395f82c97c991bac5de44cd5ca1aa156d3571933f8321b6a800eaa1fe82"
+        },
+        {
+          "path": "Cantarell/Cantarell-Italic.ttf",
+          "weight": 400,
+          "style": "italic",
+          "sha256": "180847302a3220c75177f4eac4b7ff1de4f79fd8b3f4c26c2a16367bfa5a7a88"
+        },
+        {
+          "path": "Cantarell/Cantarell-Bold.ttf",
+          "weight": 700,
+          "style": "normal",
+          "sha256": "a5013fd9dc0fb2c545718512daa0488e84de7d1f0397243dfd2458bf370cad17"
+        },
+        {
+          "path": "Cantarell/Cantarell-BoldItalic.ttf",
+          "weight": 700,
+          "style": "italic",
+          "sha256": "3195f4224ba6ebb317c1fa7175fc0b0b2441663362d11af86ee5e3761fe18c08"
+        }
+      ]
+    },
+    {
+      "key": "dosis",
+      "label": "Dosis",
+      "family": "Dosis",
+      "license": "Dosis/OFL.txt",
+      "license_sha256": "5d0f1945bae4878d154dc08f6c9a9a75f1933bf3cceb5290eb3de7c7e39d51c8",
+      "faces": [
+        {
+          "path": "Dosis/static/Dosis-Regular.ttf",
+          "weight": 400,
+          "style": "normal",
+          "sha256": "070512adb736c2eea693f115c8226c68fd9e1cbfeae6aca804398f63b9677177"
+        },
+        {
+          "path": "Dosis/static/Dosis-Medium.ttf",
+          "weight": 500,
+          "style": "normal",
+          "sha256": "07fd4771f3e7823f2d1731b743adc534ac5f1058b22b3f295813104a020e897b"
+        },
+        {
+          "path": "Dosis/static/Dosis-SemiBold.ttf",
+          "weight": 600,
+          "style": "normal",
+          "sha256": "5972be62707b91992393357f1462c7d38f6d264b0eb694e361a26952d5002a95"
+        },
+        {
+          "path": "Dosis/static/Dosis-Bold.ttf",
+          "weight": 700,
+          "style": "normal",
+          "sha256": "145e5b9bd07f49de460f290518683d3a2eca8855c0a9fff43c970f4346491ee6"
+        }
+      ]
+    },
+    {
+      "key": "ubuntu",
+      "label": "Ubuntu",
+      "family": "Ubuntu",
+      "license": "Ubuntu/UFL.txt",
+      "license_sha256": "0cebe8aa1ba75c4fdf57946d6109ed0a8ce12ae6bb420bad4e4f302c5c147d78",
+      "faces": [
+        {
+          "path": "Ubuntu/Ubuntu-Regular.ttf",
+          "weight": 400,
+          "style": "normal",
+          "sha256": "540f19be11a368130641d00ec1c354b535c0803560f598d7d062486c9278387a"
+        },
+        {
+          "path": "Ubuntu/Ubuntu-Italic.ttf",
+          "weight": 400,
+          "style": "italic",
+          "sha256": "fac23c3966f8714a75646cca73d643da6bd86e9cd8d00f020d3c2349685af08b"
+        },
+        {
+          "path": "Ubuntu/Ubuntu-Medium.ttf",
+          "weight": 500,
+          "style": "normal",
+          "sha256": "0d685f51c3bc394f02c8c218565ba423972cfb35c2542871e0a4ac0c3a0c16a6"
+        },
+        {
+          "path": "Ubuntu/Ubuntu-MediumItalic.ttf",
+          "weight": 500,
+          "style": "italic",
+          "sha256": "6dcb2e48671a166bf56064f4062912b7ad41a2fdf2960efceb0242dbf37ca54b"
+        },
+        {
+          "path": "Ubuntu/Ubuntu-Bold.ttf",
+          "weight": 700,
+          "style": "normal",
+          "sha256": "6dbcce3fdd846f3aebc7e1890b5ccca234806cbd84763785f7ced043a99e8268"
+        },
+        {
+          "path": "Ubuntu/Ubuntu-BoldItalic.ttf",
+          "weight": 700,
+          "style": "italic",
+          "sha256": "ba949bb981880e6b78002f9d026474e87138b3015266867383399c319d9a8ab6"
+        }
+      ]
+    },
+    {
+      "key": "comic-relief",
+      "label": "Comic Relief",
+      "family": "Comic Relief",
+      "license": "Comic_Relief/OFL.txt",
+      "license_sha256": "5fe2ccfb810c966236ee8b1295b1c78083397df5cebb0a1b7206111fc47e9801",
+      "faces": [
+        {
+          "path": "Comic_Relief/ComicRelief-Regular.ttf",
+          "weight": 400,
+          "style": "normal",
+          "sha256": "023f9064c4be987dc311efba9af8f4a956e84f6380f61113af612a7430abaabb"
+        },
+        {
+          "path": "Comic_Relief/ComicRelief-Bold.ttf",
+          "weight": 700,
+          "style": "normal",
+          "sha256": "723569be8a5ffe305152d8e2a3f5b3a5319b38520c98be491380aa359b4e12cf"
+        }
+      ]
+    }
+  ]
+}
