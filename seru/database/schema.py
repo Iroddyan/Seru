@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 5
+USER_SCHEMA_VERSION = 6
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -116,6 +116,39 @@ END;
 
 USER_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS title_progress (
+    progress_id TEXT PRIMARY KEY,
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    item_kind TEXT NOT NULL CHECK(item_kind IN ('episode', 'movie')),
+    season_number INTEGER,
+    episode_number INTEGER,
+    episode_end_number INTEGER,
+    movie_key TEXT,
+    movie_title TEXT,
+    position_ms INTEGER CHECK(position_ms IS NULL OR position_ms >= 0),
+    duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms > 0),
+    completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0, 1)),
+    item_device_id INTEGER,
+    item_inode INTEGER,
+    item_file_size INTEGER,
+    item_modified_ns INTEGER,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS title_progress_aliases (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    progress_id TEXT NOT NULL REFERENCES title_progress(progress_id) ON DELETE CASCADE,
+    PRIMARY KEY(library_type,title_key)
+);
+CREATE TABLE IF NOT EXISTS title_progress_files (
+    progress_id TEXT NOT NULL REFERENCES title_progress(progress_id) ON DELETE CASCADE,
+    device_id INTEGER NOT NULL,
+    inode INTEGER NOT NULL,
+    file_size INTEGER NOT NULL,
+    modified_ns INTEGER NOT NULL,
+    PRIMARY KEY(progress_id,device_id,inode,file_size,modified_ns)
+);
 CREATE TABLE IF NOT EXISTS watching (
     watching_id TEXT PRIMARY KEY,
     library_type TEXT NOT NULL,

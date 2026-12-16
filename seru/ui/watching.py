@@ -11,6 +11,7 @@ from .library_background import run_in_pool
 from .library_cards import poster_card, unavailable_title_card
 from .library_data import open_repository
 from .library_gi import Adw, Gtk, Pango
+from .playback_progress import progress_description
 
 
 def watching_task(database_path: Path, work: Callable, done: Callable) -> None:
@@ -202,7 +203,13 @@ class WatchingPage(Gtk.Box):
                 return
             self.records = records
             self._fill()
-        watching_task(self.database_path, lambda repo: repo.watching_entries(), done)
+        def read_entries(repo):
+            entries = repo.watching_entries()
+            for entry in entries:
+                snapshot = entry["snapshot"]
+                entry["progress"] = repo.title_progress(snapshot["library_type"], snapshot["title_key"])
+            return entries
+        watching_task(self.database_path, read_entries, done)
 
     def _fill(self):
         _clear(self.grid)
@@ -246,6 +253,17 @@ class WatchingPage(Gtk.Box):
             library.add_css_class("dim-label")
             library.add_css_class("caption")
             box.append(library)
+            progress = entry.get("progress")
+            progress_label = Gtk.Label(label=progress_description(progress), xalign=0, wrap=True,
+                                       margin_start=6, max_width_chars=22)
+            progress_label.add_css_class("dim-label")
+            progress_label.add_css_class("caption")
+            box.append(progress_label)
+            if progress and progress.get("position_ms") is not None and progress.get("duration_ms"):
+                bar = Gtk.ProgressBar(margin_start=6, margin_end=6)
+                bar.set_fraction(max(0.0, min(1.0, int(progress["position_ms"]) / int(progress["duration_ms"]))))
+                bar.update_property([Gtk.AccessibleProperty.LABEL], [progress_description(progress)])
+                box.append(bar)
             remove = Gtk.Button(label="Remove", tooltip_text=ACTIONS["remove_from_watching"])
             remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
             remove.connect("clicked", lambda _button, item=entry: self.remove(item))

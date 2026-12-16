@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -31,6 +32,7 @@ from .library_style import (
     install_detail_css,
 )
 from .library_widgets import HeroBackdrop
+from .playback_progress import progress_description
 
 logger = logging.getLogger(__name__)
 
@@ -580,6 +582,8 @@ class _TitleData:
     backdrop: Mapping[str, object] | None = None
     metadata_source: Mapping[str, object] | None = None
     metadata: Mapping[str, object] | None = None
+    progress: Mapping[str, object] | None = None
+    resume_episode: Mapping[str, object] | None = None
 
 
 def _payload(metadata: Mapping[str, object] | None) -> dict[str, object] | None:
@@ -611,6 +615,10 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite = False
         self.watching = False
         self.watching_identity = None
+        self._playback_lock = threading.Lock()
+        self._playback_sessions: dict[tuple[str, str], object] = {}
+        self._saved_progress = None
+        self._resume_episode = None
         self._episode_metadata_generation = 0
         self._metadata_detail_generation = 0
         self._episode_title_labels: dict[tuple[int, int], list[Gtk.Label]] = {}
@@ -676,6 +684,14 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.playback_status.add_css_class("dim-label")
         self.playback_status.set_visible(False)
         body.append(self.playback_status)
+        progress_row = Gtk.Box(spacing=12)
+        self.progress_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        self.progress_label.add_css_class("dim-label")
+        progress_row.append(self.progress_label)
+        self.resume_button = Gtk.Button(label="Resume")
+        self.resume_button.connect("clicked", self._resume_playback)
+        progress_row.append(self.resume_button)
+        body.append(progress_row)
         self.episodes_heading = Gtk.DropDown(model=Gtk.StringList.new([]))
         self.episodes_heading.add_css_class("episode-season-selector")
         self.episodes_heading.set_halign(Gtk.Align.START)
@@ -725,6 +741,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite = bool(data.anime["favorite"])
         self._update_favorite_button()
         self._populate_episodes(data.episodes, folder_filter)
+        self._saved_progress, self._resume_episode = data.progress, data.resume_episode
+        self._show_saved_progress()
         self._request_episode_titles(data, anime_id)
 
     def _reset_view(self) -> None:
@@ -738,6 +756,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.episodes_heading.set_visible(False)
         self._reset_hero()
         self._set_playback_status("")
+        self._saved_progress = self._resume_episode = None
+        self._show_saved_progress()
         while child := self.episodes.get_first_child():
             self.episodes.remove(child)
 
@@ -755,7 +775,13 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                 source = {"provider": "tmdb", "provider_id": str(backdrop["tmdb_id"])}
             metadata = (repository.cached_metadata(source["provider"], source["provider_id"])
                         if source is not None else None)
-        return _TitleData(anime, episodes, backdrop, source, metadata)
+            progress = repository.title_progress(*identity)
+            resume_episode = None
+            if progress and progress.get("available") and progress.get("media_file_id") is not None:
+                candidates = repository.anime_episodes(anime_id, self.location_id, None)
+                resume_episode = next((episode for episode in candidates
+                                       if episode["media_file_id"] == progress["media_file_id"]), None)
+        return _TitleData(anime, episodes, backdrop, source, metadata, progress, resume_episode)
 
     def _show_header(self, data: _TitleData) -> None:
         anime = data.anime
@@ -801,7 +827,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                           chips: list[str]) -> None:
         episode_id = int(episode["episode_id"])
         play = partial(self._play_episode, None, episode_id, str(episode["relative_path"]),
-                       str(episode["location_id"]), str(episode["root_path"]))
+                       str(episode["location_id"]), str(episode["root_path"]),
+                       int(episode["media_file_id"]))
         tile = EpisodeTile(episode, group, chips, play)
         self._episode_state_labels[episode_id] = tile.state_label
         if not episode["is_movie"] and not episode["needs_review"]:
@@ -919,20 +946,95 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.playback_status.set_label(message)
         self.playback_status.set_visible(bool(message))
 
+    def _show_saved_progress(self) -> None:
+        self.progress_label.set_label(progress_description(self._saved_progress))
+        progress = self._saved_progress
+        can_resume = bool(progress and progress.get("available") and self._resume_episode
+                          and progress.get("position_ms") is not None
+                          and int(progress["position_ms"]) > 0 and not progress.get("completed"))
+        self.resume_button.set_visible(can_resume)
+
+    def _resume_playback(self, _button: Gtk.Button) -> None:
+        episode, progress = self._resume_episode, self._saved_progress
+        if not episode or not progress or progress.get("position_ms") is None:
+            return
+        self._play_episode(None, int(episode["episode_id"]), str(episode["relative_path"]),
+                           str(episode["location_id"]), str(episode["root_path"]),
+                           int(episode["media_file_id"]), resume_ms=int(progress["position_ms"]))
+
     def _play_episode(self, _button: Gtk.Button | None, episode_id: int, relative_path: str,
-                      media_location_id: str, root_path: str) -> None:
+                      media_location_id: str, root_path: str, media_file_id: int,
+                      *, resume_ms: int = 0) -> None:
         """Launch in Celluloid, then record the launch only after it starts."""
-        if self.anime_id is None:
+        if self.anime_id is None or self.watching_identity is None:
             return
         media_path = Path(root_path) / relative_path
+        title_id, identity = self.anime_id, self.watching_identity
         try:
-            self.player_backend.launch(media_path)
+            stat = media_path.stat()
+            token = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
         except OSError as error:
+            self._set_playback_status(f"Could not open the media file: {error}")
+            return
+        session = object()
+        with self._playback_lock:
+            previous_session = self._playback_sessions.get(identity)
+            self._playback_sessions[identity] = session
+
+        def show_error(message: str) -> None:
+            def apply():
+                with self._playback_lock:
+                    current = self._playback_sessions.get(identity) is session
+                if current and self.watching_identity == identity:
+                    self._set_playback_status(message)
+                return GLib.SOURCE_REMOVE
+            GLib.idle_add(apply)
+
+        def save_progress(position_ms: int, duration_ms: int | None, completed: bool) -> None:
+            try:
+                # Serialize the guard and write with newer launches for this title.
+                with self._playback_lock:
+                    if self._playback_sessions.get(identity) is not session:
+                        return
+                    with open_repository(self.database_path) as repository:
+                        repository.set_title_progress(title_id, media_file_id, position_ms=position_ms,
+                                                      duration_ms=duration_ms, completed=completed,
+                                                      expected_identity=identity,
+                                                      expected_file=(media_location_id, relative_path),
+                                                      expected_token=token)
+                        progress = repository.title_progress(*identity)
+            except Exception as error:
+                logger.warning("Could not save playback progress", exc_info=True)
+                show_error(f"Could not save playback progress: {error}")
+                raise
+
+            def apply():
+                with self._playback_lock:
+                    current = self._playback_sessions.get(identity) is session
+                if current and self.watching_identity == identity:
+                    self._saved_progress = progress
+                    self._resume_episode = {"episode_id": episode_id, "relative_path": relative_path,
+                                            "location_id": media_location_id, "root_path": root_path,
+                                            "media_file_id": media_file_id}
+                    self._show_saved_progress()
+                return GLib.SOURCE_REMOVE
+            GLib.idle_add(apply)
+
+        try:
+            self.player_backend.launch(media_path, resume_ms=resume_ms, on_progress=save_progress,
+                                       on_error=lambda message: show_error(f"Playback progress unavailable: {message}"))
+        except OSError as error:
+            with self._playback_lock:
+                if self._playback_sessions.get(identity) is session:
+                    if previous_session is None:
+                        self._playback_sessions.pop(identity, None)
+                    else:
+                        self._playback_sessions[identity] = previous_session
             self._set_playback_status(f"Could not start Celluloid: {error}")
             return
         try:
             with open_repository(self.database_path) as repository:
-                repository.record_launch(self.anime_id, episode_id, media_location_id)
+                repository.record_launch(title_id, episode_id, media_location_id)
         except Exception as error:
             logger.warning("Could not record the launch", exc_info=True)
             self._set_playback_status(

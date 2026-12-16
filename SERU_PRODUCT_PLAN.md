@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 11, 2026**. Baseline: **Commit-017** (`62b529b`).
+Updated **December 16, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -14,7 +14,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Setup | Local display name, location selection, optional starter folders, saved settings |
 | Browsing | Home, user-managed Watching, shared library/title cards, search, sorting, details, genres, studios, rankings, statistics |
 | Favorites | Starred favorites and a separate ranked Personal Favorites list with comparison/edit history |
-| Playback | Celluloid launch and launch history; no captured resume positions |
+| Playback | Celluloid launch, launch history, observed current-item progress while Seru is open, and resume for an available incomplete item |
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
@@ -22,6 +22,17 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Incomplete | Years page, in-app review correction, file-moving Mark as Watched, further organization hardening |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
+
+## Current decision and milestone status
+
+| Status | Scope |
+| --- | --- |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. |
+| Pending | M5 organization safety, M6 reviewed cartoon/animated-film migration and any agreed Mark as Watched workflow, and M7 browsing and stabilization. Existing organization preview, manifests, and undo do not by themselves complete M5. |
+| Suggested, not yet approved | Corrections, Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. |
+
+The recent poster-first redesign, consolidated navigation, Up Next hero, purple palette, and alternative font families are design recommendations, not implemented or approved decisions. Existing historical validation counts below describe the checks run at the time, not a fresh test result.
 
 ## Decisions for this cycle
 
@@ -40,6 +51,10 @@ Implemented first version in M4:
 - Provide shared cards, search, library filters, and an empty state. Initially sort by date added to Watching.
 - Retain unavailable titles with a clear availability message and a way to remove them.
 - Use recorded launches only for explicitly labeled recently opened items or playback shortcuts. Do not fabricate progress or resume positions.
+
+**Progress, requested December 16:** Seru observes actual playback from the Celluloid window it opens, saves the current episode or movie and its position, and shows that record in Watching and title details. A known duration enables a progress bar; **Resume** opens an available incomplete item at its saved position. Verified end-of-file marks that item finished but does not advance to another item, alter Watching membership, or move media. Launch history alone is not progress. Progress is captured only while Seru is open, and other player sessions are not observed. Failure to connect or save is reported. Missing and ambiguous files are not guessed. Celluloid 0.30 was tested; compatibility of its instance-isolation option with older versions remains unverified.
+
+**Progress verification:** 122 automated tests passed with display-backed GTK tests enabled. An isolated live test with a synthetic 18-second file confirmed resume and position reporting in two simultaneous Celluloid 0.30 windows. Real library playback was not exercised. An abrupt shutdown can lose the latest unsaved interval.
 
 **Mark as Watched contract:** Current watched status is folder placement. The recommended action previews any necessary move to the configured watched root, confirms it, and removes membership only after success. Cancellation/failure leaves membership intact. Titles already on the watched side need no move. Mixed-location series require file-level selection; launching an episode never completes an entire series. `Remove from Watching` always works without file changes.
 
@@ -174,11 +189,11 @@ These are recommendations for review, rather than additional confirmed feature r
 5. **Responsiveness/accessibility:** Move remaining directory walks and expensive queries off the UI thread; verify keyboard focus, labels, narrow windows, and text scaling.
 6. **Organization safety:** Correct non-Anime parser routing, prevent overwrite atomically at execution, and verify interruption/partial-failure/undo behavior before broad migration or Mark as Watched.
 
-Embedded playback, true resume tracking, streaming, torrents, accounts, cloud sync, and a background service running while Seru is closed remain outside this cycle.
+The user requested playback progress on December 16, 2026, replacing the earlier exclusion of true resume tracking. Embedded playback, streaming, torrents, accounts, cloud sync, and a background service running while Seru is closed remain outside this cycle.
 
 ## Milestones
 
-M1 and M2 are **Implemented and verified**; M3–M7 are **Planned**. Follow the milestones in order, with the dependencies below. A milestone may span several reviewable commits. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestones in order, with the dependencies below. A milestone may span several reviewable commits. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -269,7 +284,7 @@ M1 and M2 are **Implemented and verified**; M3–M7 are **Planned**. Follow the 
 
 **Complete when:** The agreed additions pass relevant checks, changed flows have been visually exercised, and both documents accurately describe the delivered state and remaining limits. Dependencies: M1–M6; release-blocking failures discovered earlier should be fixed when found.
 
-Update README and this plan in each implementation change that alters status or behavior. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`.
+Keep README and this plan current whenever a change affects behavior, scope, decisions, status, or verification. Revise the affected sections and periodically consolidate them; a complete rewrite is not needed for every tweak. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`; this is the user's standard across projects.
 
 ## Acceptance criteria
 
@@ -320,4 +335,4 @@ Support existing flat-title and collection/title layouts as well as recommended 
 
 Scanning never changes files. Organization needs preview, confirmation, execution-time conflict protection, durable records, truthful partial-error reporting, reconciliation, and undo where possible. Uncertain files stay in place. Use subprocess argument arrays and treat paths as untrusted input.
 
-Retain `com.iroddyan.Seru`, native GTK/libadwaita controls, keyboard accessibility, system theme support, configurable roots, and modest resource use on the i5-4590 / 8 GB / Intel HD 4600 target. Celluloid is external. Launches do not prove completion or real resume position; do not infer progress from Celluloid/mpv internals.
+Retain `com.iroddyan.Seru`, native GTK/libadwaita controls, keyboard accessibility, system theme support, configurable roots, and modest resource use on the i5-4590 / 8 GB / Intel HD 4600 target. Celluloid is external. Launches do not prove completion or real resume position; use observed player reports, and do not infer progress from launches.

@@ -227,3 +227,61 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertLessEqual(self.window.get_width(), 1120)
         self.assertTrue(self.page.add_button.get_sensitive())
         self.assertIn("Year Unknown", self.labels(self.page.grid))
+
+    def test_progress_is_recorded_from_player_and_resume_uses_saved_position(self):
+        title_id, _path = self.add_fixture()
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        calls = []
+
+        class Player:
+            def launch(self, path, **kwargs):
+                calls.append((path, kwargs))
+
+        detail.player_backend = Player()
+        episode = detail._read_title(title_id, None).episodes[0]
+        args = (None, int(episode["episode_id"]), str(episode["relative_path"]),
+                str(episode["location_id"]), str(episode["root_path"]), int(episode["media_file_id"]))
+        self.assertEqual(detail.progress_label.get_text(), "No saved progress")
+        self.assertFalse(detail.resume_button.get_visible())
+        detail._play_episode(*args)
+        self.assertIsNone(self.fixture.repo.title_progress("tv", "example"))
+        calls[0][1]["on_progress"](83000, 120000, False)
+        self.wait_for(lambda: detail.resume_button.get_visible())
+        self.assertIn("Season 1 · Episode 1 · 1:23 / 2:00", detail.progress_label.get_text())
+        detail.resume_button.emit("clicked")
+        self.assertEqual(calls[-1][1]["resume_ms"], 83000)
+        # Old players cannot overwrite a more recently launched session.
+        calls[-1][1]["on_progress"](90000, 120000, False)
+        calls[0][1]["on_progress"](10000, 120000, False)
+        self.assertEqual(self.fixture.repo.title_progress("tv", "example")["position_ms"], 90000)
+        self.window.show_watching()
+        self.loaded()
+        self.assertIn("Season 1 · Episode 1 · 1:30 / 2:00", self.labels(self.page.grid))
+        self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
+
+    def test_progress_failure_and_unavailable_file_are_visible(self):
+        title_id, path = self.add_fixture()
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        calls = []
+
+        class Player:
+            def launch(self, _path, **kwargs):
+                calls.append(kwargs)
+
+        detail.player_backend = Player()
+        episode = detail._read_title(title_id, None).episodes[0]
+        args = (None, int(episode["episode_id"]), str(episode["relative_path"]),
+                str(episode["location_id"]), str(episode["root_path"]), int(episode["media_file_id"]))
+        detail._play_episode(*args)
+        calls[0]["on_progress"](20000, 120000, False)
+        self.pump()
+        worker = threading.Thread(target=calls[0]["on_error"], args=("monitor unavailable",))
+        worker.start()
+        worker.join()
+        self.wait_for(lambda: "monitor unavailable" in detail.playback_status.get_text())
+        path.unlink()
+        self.window.show_watching()
+        self.loaded()
+        self.assertIn("Season 1 · Episode 1 · 0:20 / 2:00 · File unavailable", self.labels(self.page.grid))

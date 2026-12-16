@@ -6,13 +6,13 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-Baseline: **Commit-017** (`62b529b`). Reviewed **December 11, 2026**.
+Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 16, 2026**.
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
-Seru launches Celluloid and records launches. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, Basic and PIN-gated Advanced Settings, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, Basic and PIN-gated Advanced Settings, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
-Known gaps include the Release Years placeholder, a review queue without in-app correction, no captured resume positions, and further organization-safety and responsiveness work. Features present in the source still require complete interaction validation.
+Known gaps include the Release Years placeholder, a review queue without in-app correction, and further organization-safety and responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
 
 The baseline review passed 18 tests, database integrity checks, and imports of all 30 UI modules. Reconciliation against temporary database copies matched 5,838 real media files without new probes, errors, or stale removals. This is a dated verification snapshot, not a permanent collection size or performance guarantee.
 
@@ -23,6 +23,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Area | Direction | Status |
 | --- | --- | --- |
 | Watching | A persistent list the user manages | Implemented and verified in M4 |
+| Playback progress | Capture an observed item and position, show it in Watching, and resume an available incomplete item | Implemented; see playback progress below |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
 | Release years | Show the release year on every title-card surface | Implemented and verified in M3 |
@@ -90,6 +91,14 @@ M3 verification: **60 tests passed**, including **19 display-backed interface ca
 - Watching page/picker loading, availability checks, and membership writes run outside the interface thread. Search/filter changes use loaded records; stale results are ignored, duplicate actions are guarded, and failed writes preserve membership and restore controls.
 
 M4 verification: **95 tests passed**, including **27 display-backed interface cases** under OpenGL. New coverage includes schema-4 upgrades/backups, explicit/idempotent membership, an actual scanner run, rebuilds with changed index IDs, missing roots, side changes, rename/reclassification, ambiguous hardlinks, explicit relinking/conflicts, stale-ID protection, picker/search/filter/sort behavior, keyboard card actions, failed writes, background availability checks, stale results, and a short window at 150% text size. Populated page/picker/detail/unavailable previews were inspected. A migration check on temporary copies accepted all **259 existing titles**, created the expected upgrade backup, and verified two available test memberships; live database modification times stayed unchanged. No live settings, caches, media, or membership were changed by validation. The file-moving **Mark as Watched…** workflow remains M6 work.
+
+### Playback progress
+
+For playback started in Seru, a private Celluloid/mpv connection observes the actual item and playback position while Seru is open. Watching displays the last recorded item and, when duration is known, a progress bar. The title detail page offers **Resume** for an available incomplete item with a saved position. Completion is recorded only when the player reports the file finished; it does not advance to another episode, change Watching membership, or move files. A launch alone is not progress.
+
+The saved item and position live in the durable user database, separately from the rebuildable index. Unambiguous moves on the same filesystem can reconnect by file identity; missing, replaced, cross-filesystem, or ambiguous files are not guessed. A tracking or save failure is reported in the detail page. Progress stops updating when Seru closes, and playback launched elsewhere is not tracked.
+
+Verification on December 16: **122 automated tests passed**, including display-backed GTK tests. An isolated Celluloid 0.30 test with a synthetic file confirmed real position reporting and resume in two simultaneous windows. It did not exercise the user's media or full library. Celluloid's instance-isolation option was tested on 0.30; compatibility with older versions is unverified. An abrupt shutdown can lose the most recent unsaved interval.
 
 ## Run locally
 
@@ -161,7 +170,7 @@ Seru honors XDG directory variables. Defaults are:
 
 - Settings: `~/.config/seru/settings.json`.
 - Rebuildable index: `~/.local/share/seru/index.db`.
-- Durable user data: `~/.local/share/seru/user.db` (schema 5 includes Watching membership, snapshots, and identity/file associations).
+- Durable user data: `~/.local/share/seru/user.db` (schema 6 includes Watching membership and playback progress, with identity/file associations).
 - Organization manifests: `~/.local/share/seru/operations/`.
 - Artwork: `~/.local/share/seru/artwork/`.
 - Episode thumbnails and titles: `~/.cache/seru/`.

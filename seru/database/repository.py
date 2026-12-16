@@ -12,6 +12,7 @@ import sqlite3
 import uuid
 
 from .watching import WatchingRepositoryMixin
+from .progress import ProgressRepositoryMixin
 from .migrations import (
     backup_database,
     initialize_user_database,
@@ -82,7 +83,7 @@ def _codec_label(raw: str) -> str:
     return _CODEC_NAMES.get(key, key.upper())
 
 
-class LibraryRepository(WatchingRepositoryMixin):
+class LibraryRepository(ProgressRepositoryMixin, WatchingRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
     ``database_path`` is the rebuildable index. The adjacent ``user.db`` owns
