@@ -148,6 +148,37 @@ class M4InterfaceTests(unittest.TestCase):
         labels = self.labels(self.page.grid)
         self.assertLess(labels.index("Alpha"), labels.index("Zebra"))
 
+    def test_detail_chips_are_separate_and_duplicate_original_hidden(self):
+        title_id, _ = self.add_fixture()
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        calls = []
+        detail.on_open_tag = lambda *args: calls.append(args)
+        detail._set_show_metadata({"title": "A Film", "original_title": "a-film",
+                                   "genres": [{"name": "Drama"}, {"name": "Comedy"}],
+                                   "production_companies": [{"name": "Studio"}]}, "A Film")
+        self.assertFalse(detail.original_title.get_visible())
+        chips = [node for node in children(detail.genre_chips) if isinstance(node, Gtk.Button)]
+        self.assertEqual([chip.get_label() for chip in chips], ["Drama", "Comedy"])
+        chips[1].emit("clicked")
+        self.assertEqual(calls, [("genre", "Comedy")])
+        self.assertTrue(detail.watching_button.has_css_class("show-detail-control"))
+
+    def test_available_card_actions_remove_without_persistent_button(self):
+        self.add_fixture()
+        self.window.show_watching()
+        self.loaded()
+        menus = [node for node in children(self.page.grid) if isinstance(node, Gtk.MenuButton)]
+        self.assertEqual(len(menus), 1)
+        self.assertFalse(any(isinstance(node, Gtk.Button) and node.get_label() == "Remove"
+                             for node in children(self.page.grid)))
+        action = menus[0].get_popover().get_child()
+        self.assertEqual(action.get_label(), "Remove from Watching")
+        action.emit("clicked")
+        self.wait_for(lambda: not self.page._busy_ids)
+        self.loaded()
+        self.assertEqual(self.page.empty.get_title(), "Nothing in Watching")
+
     def test_unavailable_entry_can_be_relinked_and_removed(self):
         _title_id, old_path = self.add_fixture()
         original = self.fixture.entry()
@@ -259,6 +290,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.loaded()
         self.assertIn("Season 1 · Episode 1 · 1:30 / 2:00", self.labels(self.page.grid))
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
+        self.assertTrue(detail.resume_button.has_css_class("hero-watch-button"))
 
     def test_progress_failure_and_unavailable_file_are_visible(self):
         title_id, path = self.add_fixture()

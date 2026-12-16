@@ -50,6 +50,13 @@ class M3CardTests(unittest.TestCase):
                 self.assertTrue(any("Movie" in text for text in labels))
                 self.assertFalse(any("1 Movie" in text or "1 movie" in text for text in labels))
 
+    def test_storage_only_appears_when_the_surface_requests_it(self):
+        record = self.record()
+        browsing = poster_card(record, lambda _: None)
+        storage = poster_card(record, lambda _: None, include_size=True)
+        self.assertFalse(any("KiB" in text for text in self.labels(browsing)))
+        self.assertTrue(any("KiB" in text for text in self.labels(storage)))
+
     def test_unknown_year_mixed_counts_and_equal_image_insets(self):
         record = self.record(year=None, episode_count=12, movie_count=2, kind="series")
         widget = personal_favorite_card(record, lambda _: None, inset=8)
@@ -69,7 +76,7 @@ class M3CardTests(unittest.TestCase):
         labels = self.labels(widget)
         self.assertIn("2014 · Movie", labels)
         self.assertIn("1080p", labels)
-        self.assertIn("In library", labels)
+        self.assertIn("Also in Watched", labels)
         self.assertNotIn("1999", " ".join(labels))
 
     def test_comparisons_and_unavailable_faces_have_years(self):

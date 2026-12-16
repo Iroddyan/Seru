@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v2.4** (Commit-024).
+Current version: **v2.5** (Commit-025).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Animated Movies is a separate folder within the Movies library.
 
@@ -50,7 +50,13 @@ Media migration remains planned.
 | M6 — Library Organization | Reviewed Cartoon/animated-film migration and optional Mark as Watched workflow | Planned |
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
 
-M6 depends on M5 for safe file operations and on M4 for any Watching completion workflow. Suggested additions remain recommendations until agreed. Each milestone may span multiple commits; update both documents with implementation and validation progress.
+M6 depends on M5 for safe file operations and on M4 for any Watching completion workflow. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
+
+### D1 — Redesign Foundations
+
+D1 is implemented: shared colors follow the application accent, rankings use theme-aware gold, Watching cards show progress on artwork and use an accessible overflow action, and browse cards omit storage details except where storage is the point. Detail controls, metadata chips, library naming, activity status and sidebar icons have been refined. Watching membership and file placement remain unchanged. Remove is direct: the existing repository cannot restore a removed entry with its original identity and date, so an inaccurate Undo is not offered.
+
+Verification: 131 automated tests passed, including display-backed GTK tests using temporary data. Fixture screenshots cover light and dark, four bundled fonts, 100% and 150% text size, and the requested page and activity states. A token-override test checks two accent colors without modifying desktop settings; switching the real GNOME accent and exercising the changes with the user's live library remain unverified.
 
 ### M1 delivery
 

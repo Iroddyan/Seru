@@ -79,6 +79,7 @@ _PICK_LIBRARY_NAMES = {
     "cartoons": "Cartoon",
 }
 
+# TODO(D3): replace the categorical chart palette during the Statistics redesign.
 _HOME_CSS = b"""
 .home-greeting { font-size: 28px; font-weight: 800; }
 .home-section-title { font-size: 20px; font-weight: 700; }
@@ -500,11 +501,12 @@ class PosterRow(Gtk.Box):
         self.note_label.set_label(text)
 
     def set_cards(self, cards: list[dict[str, object]], on_open: Callable[[int], None],
-                  on_open_personal_favorites: Callable[[], None] | None = None) -> None:
+                  on_open_personal_favorites: Callable[[], None] | None = None, *,
+                  include_size: bool = False) -> None:
         while child := self.strip.get_first_child():
             self.strip.remove(child)
         for card in cards:
-            self.strip.append(poster_card(card, on_open, on_open_personal_favorites))
+            self.strip.append(poster_card(card, on_open, on_open_personal_favorites, include_size=include_size))
         self.scroller.get_hadjustment().set_value(0)
         self._update_arrows()
         self._refresh_arrows_after_layout()
@@ -1097,7 +1099,7 @@ class HomePage(Gtk.ScrolledWindow):
             self.content.append(panels)
         if largest:
             row = PosterRow("Largest Titles", self)
-            row.set_cards(largest, self._opener(largest), self._on_open_personal_favorites)
+            row.set_cards(largest, self._opener(largest), self._on_open_personal_favorites, include_size=True)
             self.content.append(row)
 
         GLib.idle_add(self._restore_scroll, saved_scroll)

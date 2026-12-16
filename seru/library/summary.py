@@ -52,8 +52,8 @@ def _classify(row: Mapping[str, object]) -> tuple[_Group, str | None, tuple[int,
     return ("flat", 0), arc, None
 
 
-def show_line(rows: Iterable[Mapping[str, object]]) -> str:
-    """Describe the unwatched part of a show, e.g. "S2–S3 | 25 Episodes".
+def show_line(rows: Iterable[Mapping[str, object]], *, displayed_count: int | None = None) -> str:
+    """Describe the unwatched part of a show, e.g. "S2–S3 · 25 episodes".
 
     Seasons and cours are named by number, arcs and sagas are counted. A season (or
     cour) that is only partly here also lists its episode numbers, so a gap filler or
@@ -150,11 +150,11 @@ def show_line(rows: Iterable[Mapping[str, object]]) -> str:
         if flat_partial:
             parts.append(f"Episodes {_ranges(mine[flat])}" if present == {flat} and not unnumbered
                          else f"E{_ranges(mine[flat])}")
-        if unwatched and not (flat_partial and present == {flat} and not unnumbered):
-            parts.append(_plural(len(unwatched), "Episode"))
+        if unwatched and len(unwatched) != displayed_count and not (flat_partial and present == {flat} and not unnumbered):
+            parts.append(_plural(len(unwatched), "episode"))
     if movies:
         parts.append(_plural(len(movies), "Movie"))
-    return " | ".join(parts)
+    return " · ".join(parts)
 
 
 def resolution_label(width: int | None, height: int | None) -> str | None:
@@ -173,8 +173,8 @@ def resolution_label(width: int | None, height: int | None) -> str | None:
 
 
 def movie_line(year: int | None, rows: Iterable[Mapping[str, object]]) -> str:
-    """"2026 | 1080p" for an unwatched movie; resolution only if the file has been read."""
+    """"2026 · 1080p" for an unwatched movie; resolution only if the file has been read."""
     sizes = [(row["width"], row["height"]) for row in rows
              if row["unwatched"] and row["width"] and row["height"]]
     best = max(sizes, key=lambda size: size[0] * size[1], default=(None, None))
-    return " | ".join(str(part) for part in (year, resolution_label(*best)) if part)
+    return " · ".join(str(part) for part in (year, resolution_label(*best)) if part)

@@ -28,7 +28,7 @@ class Settings:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or settings_path()
         self.data: dict[str, Any] = {
-            "display_name": "", "last_library": "anime", "libraries": {},
+            "display_name": "", "library_name": "", "last_library": "anime", "libraries": {},
             "theme": "system", "font": DEFAULT_FONT_KEY,
             "watch_changes": True, "advanced_pin_hash": "",
             "scan_on_startup": True,

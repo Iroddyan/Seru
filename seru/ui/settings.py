@@ -57,6 +57,10 @@ class SettingsWindow(Adw.PreferencesWindow):
         self.name.set_text(settings.data.get("display_name", ""))
         self.name.add_suffix(self._reset_button(lambda: self.name.set_text("")))
         profile.add(self.name)
+        self.library_name = Adw.EntryRow(title="Library Name")
+        self.library_name.set_text(settings.data.get("library_name", ""))
+        self.library_name.add_suffix(self._reset_button(lambda: self.library_name.set_text("")))
+        profile.add(self.library_name)
         profile.add(self._action_row("Apply Profile", self._apply_profile))
         profile.add(self._action_row("Reset Profile", self._reset_profile))
         self.basic.add(profile)
@@ -297,12 +301,15 @@ class SettingsWindow(Adw.PreferencesWindow):
 
     def _apply_profile(self, *_args: object) -> None:
         self.settings.data["display_name"] = self.name.get_text().strip()
+        self.settings.data["library_name"] = self.library_name.get_text().strip()
         self.settings.save()
         self.on_saved("profile")
 
     def _reset_profile(self, *_args: object) -> None:
         self.name.set_text("")
+        self.library_name.set_text("")
         self.settings.data["display_name"] = ""
+        self.settings.data["library_name"] = ""
         self.settings.save()
         self.on_saved("profile")
 

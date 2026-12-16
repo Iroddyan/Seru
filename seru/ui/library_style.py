@@ -17,16 +17,16 @@ button.show-more-link,
 button.show-more-link:hover,
 button.show-more-link:active { padding: 0; min-height: 0; background: transparent; box-shadow: none; }
 .detail-page { background-color: @window_bg_color; }
-.hero-left-scrim { background-image: linear-gradient(to right, rgba(16, 19, 24, 0.72) 0%, rgba(16, 19, 24, 0.46) 24%, rgba(16, 19, 24, 0) 45%); }
+.hero-left-scrim { background-image: linear-gradient(to right, @seru_scrim_dark 0%, @seru_scrim_mid 24%, rgba(16, 19, 24, 0) 45%); }
 .hero-bottom-scrim { background-image: linear-gradient(to bottom, alpha(@window_bg_color, 0) 0%, alpha(@window_bg_color, 0) 55%, alpha(@window_bg_color, 0.78) 78%, @window_bg_color 100%); }
 .hero-info { padding: 20px 32px 20px 24px; }
 .hero-poster { border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); background-color: alpha(@headerbar_bg_color, 0.75); }
 .hero-title { font-size: 32px; font-weight: 800; }
 .hero-meta { opacity: 0.92; }
-.hero-on-art .hero-title { color: #ffffff; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); }
-.hero-on-art .hero-meta { color: rgba(255, 255, 255, 0.92); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
-.hero-watch-button { background-color: #f47521; color: #171717; font-weight: 700; }
-.hero-watch-button:hover { background-color: #ff842f; color: #111111; }
+.hero-on-art .hero-title { color: white; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); }
+.hero-on-art label.hero-meta { color: white; background-color: alpha(black, 0.65); border-radius: 5px; padding: 2px 6px; }
+.hero-watch-button { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: 700; }
+.hero-watch-button:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
 .show-detail-control,
 .show-detail-control:hover,
 .show-detail-control:active { background-color: alpha(@window_bg_color, 0.86); color: @window_fg_color; }
@@ -41,19 +41,24 @@ button.metadata-link,
 button.metadata-link:hover,
 button.metadata-link:active { min-height: 0; padding: 0; background: transparent; box-shadow: none; }
 button.metadata-link { color: @accent_color; }
-.poster-card.rating-highlight { border: 3px solid #f47521; box-shadow: 0 0 0 3px alpha(#f47521, 0.45); }
-.rating-selected-label { color: #f47521; font-size: 12px; font-weight: 700; }
+button.metadata-link.rating-link { color: @seru_gold; }
+.hero-on-art button.metadata-link.rating-link { color: @seru_gold_fill; }
+.poster-card.rating-highlight { border: 3px solid @accent_bg_color; box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.45); }
+.rating-selected-label { color: @accent_color; font-size: 12px; font-weight: 700; }
 .tag-results-title { font-size: 24px; font-weight: 700; }
 .tag-logo-well { padding: 10px 18px; border-radius: 10px; background-color: alpha(@window_fg_color, 0.06); }
 .poster-art { border-radius: 12px; }
 .favorite-backdrop, .favorite-backdrop .poster-art { border-radius: 12px; }
 button.personal-favorite-card { min-width: 0; padding: 0; border-radius: 12px; }
 button.poster-card { border-radius: 12px; padding: 0; }
+.watching-card .watching-menu { opacity: 0; }
+.watching-card:hover .watching-menu, .watching-card:focus-within .watching-menu { opacity: 1; }
 .poster-title { font-size: 1em; font-weight: 600; }
 .personal-rank { font-size: 0.85em; font-weight: 700; }
-.ranking-position { color: @accent_color; font-size: 0.92em; font-weight: 800; }
-.personal-rank > link { color: @accent_color; text-decoration: none; }
+.ranking-position { color: @seru_gold; font-size: 0.92em; font-weight: 800; }
+.personal-rank > link { color: @seru_gold; text-decoration: none; }
 .personal-rank > link:hover { text-decoration: underline; }
+.poster-rating { color: @seru_gold; }
 .poster-details { font-size: 0.85em; }
 .show-section-title { font-size: 20px; font-weight: 700; margin-top: 8px; }
 .episode-season-selector { font-size: 20px; font-weight: 700; }
@@ -67,13 +72,15 @@ button.poster-card { border-radius: 12px; padding: 0; }
 .episode-chip { background-color: alpha(@headerbar_bg_color, 0.9); border-radius: 999px; padding: 1px 4px; font-size: 9px; }
 .episode-state { font-size: 11px; color: alpha(@window_fg_color, 0.72); }
 .episode-progress trough { min-height: 3px; border-radius: 99px; }
-.episode-progress progress { min-height: 3px; border-radius: 99px; background-color: #f47521; }
+.episode-progress progress { min-height: 3px; border-radius: 99px; background-color: @accent_bg_color; }
 """
 _css_provider: Gtk.CssProvider | None = None
 
 
 def install_detail_css() -> None:
     """Add the stylesheet to the default display, once."""
+    from .theme import install_theme
+    install_theme()
     global _css_provider
     if _css_provider is not None:
         return

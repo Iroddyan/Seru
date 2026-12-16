@@ -184,6 +184,13 @@ def episode_title(episode: Episode) -> str:
     return title
 
 
+def same_title(first: str, second: str) -> bool:
+    """Compare titles without treating punctuation or spacing as meaningful."""
+    def normalized(value: str) -> str:
+        return "".join(char for char in value.casefold() if char.isalnum())
+    return bool(normalized(first)) and normalized(first) == normalized(second)
+
+
 def codec_badge(codec: str) -> str:
     return _CODEC_NAMES.get(codec.strip().casefold(), codec.upper())
 
@@ -286,7 +293,7 @@ class DetailHeroMixin:
                              if self.on_open_personal_favorites else None), True)[1],
         )
         self.hero_info.append(self.personal_rank_tag)
-        self.original_title = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        self.original_title = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
         self.original_title.add_css_class("show-original-title")
         self.original_title.add_css_class("hero-meta")
         self.original_title.set_visible(False)
@@ -300,16 +307,16 @@ class DetailHeroMixin:
         self.watch_tag = Gtk.Label(halign=Gtk.Align.START)
         self.watch_tag.add_css_class("watch-tag")
         self.hero_info.append(self.watch_tag)
-        self.counts_label = Gtk.Label(xalign=0, wrap=True)
+        self.counts_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
         self.counts_label.add_css_class("hero-meta")
         self.hero_info.append(self.counts_label)
 
-    def _build_tag_bar(self) -> Gtk.Label:
-        label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START, use_markup=True)
-        label.add_css_class("show-tag-bar")
-        label.connect("activate-link", self._on_tag_bar_link)
-        self.hero_info.append(label)
-        return label
+    def _build_tag_bar(self) -> Gtk.FlowBox:
+        chips = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
+                            halign=Gtk.Align.START, min_children_per_line=1,
+                            max_children_per_line=12, column_spacing=6, row_spacing=6)
+        self.hero_info.append(chips)
+        return chips
 
     # Artwork
 
@@ -388,7 +395,7 @@ class DetailHeroMixin:
             self.personal_rank_tag.set_visible(False)
         original_title = collapse_repeated_title(show.original_title or "")
         self.original_title.set_label(original_title)
-        self.original_title.set_visible(bool(original_title))
+        self.original_title.set_visible(bool(original_title) and not same_title(original_title, show.english_title))
         self._set_metadata_links(show.year, show.score)
         self._set_tag_bar(self.genre_chips, "genre", show.genres)
         self._set_tag_bar(self.studio_chips, "studio", show.studios)
@@ -421,6 +428,8 @@ class DetailHeroMixin:
         button = Gtk.Button(label=label, halign=Gtk.Align.START)
         for css_class in ("flat", "metadata-link", "hero-meta"):
             button.add_css_class(css_class)
+        if tag_arguments[0] == "rating":
+            button.add_css_class("rating-link")
         button.set_tooltip_text(tooltip)
         if self.on_open_tag:
             button.connect("clicked", lambda _button: self.on_open_tag(*tag_arguments))
@@ -428,15 +437,20 @@ class DetailHeroMixin:
             button.set_sensitive(False)
         self.metadata_links.append(button)
 
-    def _set_tag_bar(self, label: Gtk.Label, tag_type: str, names: list[str]) -> None:
+    def _set_tag_bar(self, label: Gtk.FlowBox, tag_type: str, names: list[str]) -> None:
         self._tag_bar_values[tag_type] = names
+        while child := label.get_first_child():
+            label.remove(child)
+        for name in names:
+            button = Gtk.Button(label=name)
+            button.add_css_class("show-tag-bar")
+            button.set_tooltip_text(f"Show {tag_type}: {name}")
+            if self.on_open_tag:
+                button.connect("clicked", lambda _button, value=name: self.on_open_tag(tag_type, value))
+            else:
+                button.set_sensitive(False)
+            label.append(button)
         label.set_visible(bool(names))
-        if not self.on_open_tag:
-            label.set_text(" | ".join(names))
-            return
-        links = [f'<a href="seru-tag:{tag_type}:{index}">{GLib.markup_escape_text(name)}</a>'
-                 for index, name in enumerate(names)]
-        label.set_markup(" | ".join(links))
 
     def _on_tag_bar_link(self, _label: Gtk.Label, uri: str) -> bool:
         if not self.on_open_tag:
@@ -653,6 +667,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite_button.connect("clicked", self._toggle_favorite)
         header.pack_end(self.favorite_button)
         self.watching_button = Gtk.Button(label=ACTIONS["add_to_watching"])
+        self.watching_button.add_css_class("show-detail-control")
         self.watching_button.connect("clicked", self._toggle_watching)
         header.pack_end(self.watching_button)
         return header
@@ -689,6 +704,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.progress_label.add_css_class("dim-label")
         progress_row.append(self.progress_label)
         self.resume_button = Gtk.Button(label="Resume")
+        self.resume_button.add_css_class("hero-watch-button")
         self.resume_button.connect("clicked", self._resume_playback)
         progress_row.append(self.resume_button)
         body.append(progress_row)

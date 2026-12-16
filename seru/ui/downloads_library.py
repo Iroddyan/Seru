@@ -8,6 +8,7 @@ from ..library.summary import movie_line, show_line
 from ..config.settings import Settings, UNWATCHED_SUBFOLDERS
 from .library_cards import attach_watching_menu, artwork_inset, personal_rank_link, poster_picture
 from ..presentation.cards import TitleCardData
+from ..presentation.wording import ALSO_IN_WATCHED
 from .library_data import open_repository
 from .library_format import format_size
 from .library_gi import Adw, Gdk, GLib, Gtk, Pango
@@ -49,7 +50,7 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     data = TitleCardData.from_record(anime)
     title = data.title
     unwatched = [row for row in files if row["unwatched"]]
-    line = movie_line(None, files) if data.kind == "movie" else show_line(files)
+    line = movie_line(None, files) if data.kind == "movie" else show_line(files, displayed_count=data.episode_count)
     in_library = len(unwatched) < len(files)
     size = format_size(int(anime["total_size"]))
 
@@ -91,7 +92,7 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     size_label.add_css_class("wide-size")
     footer.append(size_label)
     if in_library:
-        tag = Gtk.Label(label="In library", valign=Gtk.Align.CENTER)
+        tag = Gtk.Label(label=ALSO_IN_WATCHED, valign=Gtk.Align.CENTER)
         tag.add_css_class("in-library")
         footer.append(tag)
     text.append(footer)

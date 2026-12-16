@@ -71,18 +71,18 @@ _CSS = b"""
 .favorites-tile-title { color: white; font-weight: 700; }
 .favorites-tile-details { color: alpha(white, 0.8); font-size: 0.85em; }
 .favorites-tile.first {
-    border: 2px solid #d9ad45; box-shadow: 0 0 10px alpha(#d9ad45, 0.35);
+    border: 2px solid @seru_gold; box-shadow: 0 0 10px alpha(@seru_gold, 0.35);
 }
 .favorites-rank {
     background-color: alpha(black, 0.62); color: white; font-weight: 800; font-size: 18px;
     padding: 0 9px; margin: 8px; border-radius: 8px; min-width: 18px;
 }
-.favorites-rank.elite { background-color: @accent_bg_color; color: @accent_fg_color; }
+.favorites-rank.elite { background-color: @seru_gold_fill; color: @seru_gold_fg; }
 .favorites-rank.first {
-    background-image: linear-gradient(135deg, #f7dc8a, #cf9d2e); color: #2a1e00;
+    background-color: @seru_gold_fill; color: @seru_gold_fg;
 }
 .favorites-tile-rating {
-    background-color: alpha(black, 0.62); color: white; font-weight: 700; font-size: 12px;
+    background-color: alpha(black, 0.62); color: @seru_gold_fill; font-weight: 700; font-size: 12px;
     padding: 1px 7px; margin: 8px; border-radius: 8px;
 }
 .favorites-missing { opacity: 0.55; }
@@ -93,11 +93,11 @@ _CSS = b"""
     background-color: alpha(black, 0.62); font-weight: 800; font-size: 11px;
     padding: 1px 6px; margin-left: -3px; border-radius: 6px;
 }
-.favorites-move.up { color: #7ee08f; }
-.favorites-move.down { color: #ff9d90; }
-.favorites-move.new { color: #8fc7ff; }
+.favorites-move.up { color: @green_3; }
+.favorites-move.down { color: @red_3; }
+.favorites-move.new { color: @blue_3; }
 .favorites-waiting {
-    background-color: #1c71d8; color: white; font-weight: 700; font-size: 11px;
+    background-color: @accent_bg_color; color: white; font-weight: 700; font-size: 11px;
     padding: 1px 7px; margin-right: 8px; border-radius: 8px;
 }
 .favorites-dropped { padding: 8px 10px; }
@@ -329,7 +329,7 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
 
     title = str(card["title"])
     data = TitleCardData.from_record(card)
-    facts = data.details
+    facts = data.facts
     shade = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
                     halign=Gtk.Align.FILL, valign=Gtk.Align.END)
     shade.add_css_class("favorites-tile-shade")
@@ -338,7 +338,7 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
     name.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
     shade.append(name)
     shade.append(_label(data.release_year.label, "favorites-tile-details", wrap=True))
-    counts = data.details.removeprefix(data.release_year.label + " · ")
+    counts = data.facts.removeprefix(data.release_year.label + " · ")
     shade.append(_label(counts, "favorites-tile-details", wrap=True,
                         wrap_mode=Pango.WrapMode.WORD_CHAR))
     overlay.add_overlay(shade)

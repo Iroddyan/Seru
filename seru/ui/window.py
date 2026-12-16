@@ -19,6 +19,7 @@ from ..metadata.detail_backfill import backfill_details
 from ..metadata.sync import BackgroundSync, build_providers, default_artwork_dir, load_tmdb_credential
 from ..presentation.wording import ACTIONS, DESTINATIONS
 from .appearance import apply_appearance
+from .theme import install_theme
 from .home import HomePage
 from .personal_favorites import PersonalFavoritesPage
 from .rankings import RankingsPage
@@ -51,6 +52,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.add_controller(self._key_controller)
         self.database_path = database_path or default_database_path()
         self.settings = settings or Settings()
+        install_theme()
         self._font_errors = apply_appearance(self.settings.data)
         self._settings_window: SettingsWindow | None = None
         self.library_type = "anime"
@@ -80,10 +82,10 @@ class SeruWindow(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         # Browsing stays in the header; all maintenance actions live in Settings.
-        brand = Gtk.Label(label="Iroddyan Cinematic Universe (ICU)", xalign=0,
+        self.brand = Gtk.Label(label=str(self.settings.data.get("library_name") or "").strip() or "Seru", xalign=0,
                           ellipsize=Pango.EllipsizeMode.END, max_width_chars=38)
-        brand.add_css_class("title-4")
-        header.pack_start(brand)
+        self.brand.add_css_class("title-4")
+        header.pack_start(self.brand)
         self.search = Gtk.SearchEntry(placeholder_text="Search", hexpand=True)
         self.search.connect("search-changed", self._on_search_changed)
         search_clamp = Adw.Clamp(maximum_size=460, tightening_threshold=320)
@@ -96,12 +98,17 @@ class SeruWindow(Adw.ApplicationWindow):
             ACTIONS["match_titles"], "Match new titles and download posters and backdrops",
             self._start_metadata_sync, self._cancel_metadata_sync)
         self.activity_spinner = Gtk.Spinner()
+        self.activity_spinner.set_visible(False)
+        self.activity_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic")
         self.activity_label = Gtk.Label(label="Library Activity", max_width_chars=20,
                                          ellipsize=Pango.EllipsizeMode.END)
+        self.activity_label.set_visible(False)
         activity_content = Gtk.Box(spacing=6)
+        activity_content.append(self.activity_icon)
         activity_content.append(self.activity_spinner)
         activity_content.append(self.activity_label)
         self.activity_button = Gtk.Button(child=activity_content, tooltip_text="View library activity in Settings")
+        self.activity_button.update_property([Gtk.AccessibleProperty.LABEL], ["Library Activity"])
         self.activity_button.add_css_class("flat")
         self.activity_button.connect("clicked", lambda _button: self._open_settings(section="maintenance"))
         header.pack_end(self.activity_button)
@@ -303,7 +310,7 @@ class SeruWindow(Adw.ApplicationWindow):
             ("studio", DESTINATIONS["studio"], "applications-graphics-symbolic"),
             ("genres", DESTINATIONS["genres"], "tag-symbolic"),
             ("years", DESTINATIONS["years"], "x-office-calendar-symbolic"),
-            ("rankings", DESTINATIONS["rankings"], "view-list-symbolic"),
+            ("rankings", DESTINATIONS["rankings"], "view-list-ordered-symbolic"),
         ):
             row = self._navigation_row(label, icon)
             row.view_name = view
@@ -328,7 +335,7 @@ class SeruWindow(Adw.ApplicationWindow):
         navigation.append(self.review_row)
         self.navigation_rows["review"] = self.review_row
         for view, label, icon in (
-            ("statistics", DESTINATIONS["statistics"], "view-list-symbolic"),
+            ("statistics", DESTINATIONS["statistics"], "utilities-system-monitor-symbolic"),
             ("settings", DESTINATIONS["settings"], "emblem-system-symbolic"),
         ):
             row = self._navigation_row(label, icon)
@@ -350,7 +357,14 @@ class SeruWindow(Adw.ApplicationWindow):
     def _navigation_row(title: str, icon: str | None = None) -> Gtk.ListBoxRow:
         row = Gtk.ListBoxRow(activatable=True)
         content = Gtk.Box(spacing=12, height_request=40, margin_start=12, margin_end=12)
-        image = Gtk.Image(icon_name=icon) if icon else Gtk.Image()
+        display = Gdk.Display.get_default()
+        theme = Gtk.IconTheme.get_for_display(display) if display is not None else None
+        if icon == "utilities-system-monitor-symbolic" and theme is not None and not theme.has_icon(icon):
+            image = Gtk.Image.new_from_file(str(APP_ICON_PATH.parent / "assets/icons/seru-statistics-symbolic.svg"))
+        elif icon == "view-list-ordered-symbolic" and theme is not None and not theme.has_icon(icon):
+            image = Gtk.Image(icon_name="starred-symbolic")
+        else:
+            image = Gtk.Image(icon_name=icon) if icon else Gtk.Image()
         image.set_size_request(16, -1)
         content.append(image)
         label = Gtk.Label(label=title, xalign=0, hexpand=True)
@@ -1088,6 +1102,8 @@ class SeruWindow(Adw.ApplicationWindow):
         busy = (self._rescan_running or self._metadata_sync_running or self._backdrop_sync_running
                 or self._details_sync_running or self._organization_preview_running)
         self.activity_spinner.set_spinning(busy)
+        self.activity_spinner.set_visible(busy)
+        self.activity_icon.set_visible(not busy)
         sources = ((ACTIONS["scan_library"], self.status),
                    ("Organization", self.organization_status),
                    (ACTIONS["match_titles"], self.metadata_control.status),
@@ -1103,6 +1119,7 @@ class SeruWindow(Adw.ApplicationWindow):
             has_error |= any(word in text.lower() for word in ("failed", "failure", "errors", "partially", "could not"))
         self.activity_label.set_label("Needs Attention" if has_error else
                                        "Updating Library…" if busy else "Library Activity")
+        self.activity_label.set_visible(busy or has_error)
         if has_error:
             self.activity_button.add_css_class("error")
         else:
@@ -1133,6 +1150,7 @@ class SeruWindow(Adw.ApplicationWindow):
         elif group == "behavior":
             self._reset_watchers(reconcile_locations=False)
         elif group == "profile":
+            self.brand.set_label(str(self.settings.data.get("library_name") or "").strip() or "Seru")
             self.home_page.display_name = self.settings.data.get("display_name", "")
             if self.active_view == "home":
                 self.home_page.reload()

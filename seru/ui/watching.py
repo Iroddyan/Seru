@@ -235,12 +235,39 @@ class WatchingPage(Gtk.Box):
         self.content.set_visible_child_name("results")
         for entry in records:
             card = entry["card"]
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.START, valign=Gtk.Align.START)
+            progress = entry.get("progress")
+            fraction = None
+            if progress and progress.get("position_ms") is not None and progress.get("duration_ms"):
+                fraction = int(progress["position_ms"]) / int(progress["duration_ms"])
+            captions = (LIBRARY_LABELS[entry["snapshot"]["library_type"]], progress_description(progress))
             if card:
-                box.append(poster_card(card, lambda title_id, side=card.get("collection"): self.on_open(title_id, side),
-                                       self.on_open_personal_favorites))
+                poster = poster_card(card, lambda title_id, side=card.get("collection"): self.on_open(title_id, side),
+                                     self.on_open_personal_favorites, progress=fraction, captions=captions)
+                container = Gtk.Overlay(child=poster, halign=Gtk.Align.START, valign=Gtk.Align.FILL)
+                container.add_css_class("watching-card")
+                menu = Gtk.MenuButton(icon_name="view-more-symbolic", halign=Gtk.Align.END,
+                                      valign=Gtk.Align.START, margin_top=6, margin_end=6,
+                                      tooltip_text="Watching actions")
+                menu.add_css_class("watching-menu")
+                menu.update_property([Gtk.AccessibleProperty.LABEL], ["Watching actions"])
+                popover = Gtk.Popover()
+                remove = Gtk.Button(label="Remove from Watching")
+                remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
+                remove.connect("clicked", lambda _button, item=entry, pop=popover: (pop.popdown(), self.remove(item)))
+                popover.set_child(remove)
+                menu.set_popover(popover)
+                container.add_overlay(menu)
+                self.grid.append(container)
             else:
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                              halign=Gtk.Align.START, valign=Gtk.Align.START)
+                box.add_css_class("card")
                 box.append(unavailable_title_card(entry["snapshot"], entry["reason"]))
+                for text in captions:
+                    label = Gtk.Label(label=text, xalign=0, wrap=True, margin_start=6, margin_end=6)
+                    label.add_css_class("dim-label")
+                    label.add_css_class("caption")
+                    box.append(label)
                 relink = Gtk.Button(label="Relink Title…", tooltip_text="Choose the library title that belongs to this Watching entry")
                 relink.get_child().set_wrap(True)
                 relink.get_child().set_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -248,27 +275,11 @@ class WatchingPage(Gtk.Box):
                 relink.get_child().set_max_width_chars(1)
                 relink.connect("clicked", lambda *_args, item=entry: self.open_picker(item["watching_id"]))
                 box.append(relink)
-            library = Gtk.Label(label=LIBRARY_LABELS[entry["snapshot"]["library_type"]],
-                                xalign=0, margin_start=6)
-            library.add_css_class("dim-label")
-            library.add_css_class("caption")
-            box.append(library)
-            progress = entry.get("progress")
-            progress_label = Gtk.Label(label=progress_description(progress), xalign=0, wrap=True,
-                                       margin_start=6, max_width_chars=22)
-            progress_label.add_css_class("dim-label")
-            progress_label.add_css_class("caption")
-            box.append(progress_label)
-            if progress and progress.get("position_ms") is not None and progress.get("duration_ms"):
-                bar = Gtk.ProgressBar(margin_start=6, margin_end=6)
-                bar.set_fraction(max(0.0, min(1.0, int(progress["position_ms"]) / int(progress["duration_ms"]))))
-                bar.update_property([Gtk.AccessibleProperty.LABEL], [progress_description(progress)])
-                box.append(bar)
-            remove = Gtk.Button(label="Remove", tooltip_text=ACTIONS["remove_from_watching"])
-            remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
-            remove.connect("clicked", lambda _button, item=entry: self.remove(item))
-            box.append(remove)
-            self.grid.append(box)
+                remove = Gtk.Button(label="Remove", tooltip_text=ACTIONS["remove_from_watching"])
+                remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
+                remove.connect("clicked", lambda _button, item=entry: self.remove(item))
+                box.append(remove)
+                self.grid.append(box)
 
     def remove(self, entry):
         watching_id = entry["watching_id"]

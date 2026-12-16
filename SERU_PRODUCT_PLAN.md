@@ -193,7 +193,7 @@ The user requested playback progress on December 16, 2026, replacing the earlier
 
 ## Milestones
 
-M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestones in order, with the dependencies below. A milestone may span several reviewable commits. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestones in order, with the dependencies below. Deliver each future D or M phase in its own commit and push. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -285,6 +285,14 @@ M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separa
 **Complete when:** The agreed additions pass relevant checks, changed flows have been visually exercised, and both documents accurately describe the delivered state and remaining limits. Dependencies: M1–M6; release-blocking failures discovered earlier should be fixed when found.
 
 Keep README and this plan current whenever a change affects behavior, scope, decisions, status, or verification. Revise the affected sections and periodically consolidate them; a complete rewrite is not needed for every tweak. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`; this is the user's standard across projects. Match the app version to the commit number, using its final digit as the minor version: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the README version in each numbered commit.
+
+## Design track
+
+**D1 — Foundations: Implemented.** Shared theme tokens follow the system accent; merit colors use contrast-aware gold, while the existing Home chart palette is retained as a documented D3 exception. Watching uses progress on artwork and keyboard-accessible actions, while unavailable entries retain explicit relink/remove controls. The repository cannot currently restore the exact removed Watching identity and date, so removal remains direct without a misleading Undo. Browse cards omit storage except on storage-focused surfaces. Detail controls, individual metadata chips, duplicate-title handling, wording, header activity and sidebar icons are updated. A profile library name replaces the hardcoded header label; empty names fall back to Seru.
+
+**D1 verification:** 131 automated tests passed with GTK display access and temporary data. Fixture screenshots cover the requested page/activity states in both themes, four fonts and 100%/150% text. Accent token behavior was tested with isolated color overrides; a real GNOME accent switch and the user's live library remain to be checked. Historical Git commits and the user's local, untracked scope documents are not rewritten.
+
+**D2 and D3: Planned.** They remain separate phases and are not implied by D1. M5 remains the safety prerequisite for M6 file moves; M7 stabilization checks apply throughout the design work.
 
 ## Acceptance criteria
 

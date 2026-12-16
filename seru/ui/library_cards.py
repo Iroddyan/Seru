@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from ..presentation.cards import ARTWORK_VARIANTS, TitleCardData
+from ..presentation.cards import ARTWORK_VARIANTS, TitleCardData, content_label
 from .library_format import count_line, format_size
 from .library_gi import Gdk, GLib, Gtk, Pango
 from .library_images import posters
@@ -141,7 +141,7 @@ def _card_text(title: str, details_line: str, rating: object, rank: object,
     text_box.append(details)
     if isinstance(rating, (int, float)):
         rating_label = Gtk.Label(label=f"★ {float(rating):.1f}", xalign=0)
-        rating_label.add_css_class("accent")
+        rating_label.add_css_class("poster-rating")
         rating_label.add_css_class("poster-details")
         text_box.append(rating_label)
     text_bin = FixedWidthBin(GRID_POSTER_W)
@@ -151,12 +151,14 @@ def _card_text(title: str, details_line: str, rating: object, rank: object,
 
 def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
                 on_open_personal_favorites: Callable[[], None] | None = None, *,
-                ranking_position: int | None = None, fill: bool = False) -> Gtk.Button:
+                ranking_position: int | None = None, fill: bool = False,
+                progress: float | None = None, captions: tuple[str, ...] = (),
+                include_size: bool = False) -> Gtk.Button:
     """One rounded poster card; on_open(title_id) runs when it is clicked."""
     install_detail_css()
     data = TitleCardData.from_record(anime)
     title = data.title
-    details_line = count_line(data.episode_count, data.movie_count, format_size(data.total_size))
+    details_line = count_line(data.episode_count, data.movie_count, format_size(data.total_size) if include_size else "")
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     if fill:
         art = Gtk.AspectFrame(ratio=2 / 3, obey_child=False, overflow=Gtk.Overflow.HIDDEN)
@@ -166,14 +168,32 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
         poster.set_child(art)
     else:
         poster = _poster_frame(data.artwork_path)
+    if progress is not None:
+        overlay = Gtk.Overlay(child=poster)
+        bar = Gtk.ProgressBar(halign=Gtk.Align.FILL, valign=Gtk.Align.END)
+        bar.add_css_class("episode-progress")
+        bar.set_fraction(max(0.0, min(1.0, progress)))
+        if captions:
+            bar.update_property([Gtk.AccessibleProperty.LABEL], [captions[-1]])
+        overlay.add_overlay(bar)
+        poster = overlay
     artwork_inset(poster, "poster")
     content.append(poster)
     content.append(_card_text(title, details_line, anime.get("rating"),
                               anime.get("personal_rank"), on_open_personal_favorites,
                               ranking_position, year_label=data.release_year.label))
+    for caption in captions:
+        label = Gtk.Label(label=caption, xalign=0, wrap=True, margin_start=6, margin_end=6)
+        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_max_width_chars(22)
+        label.add_css_class("dim-label")
+        label.add_css_class("caption")
+        caption_bin = FixedWidthBin(GRID_POSTER_W)
+        caption_bin.set_child(label)
+        content.append(caption_bin)
     button = Gtk.Button(child=content, halign=Gtk.Align.FILL if fill else Gtk.Align.START, hexpand=False)
     button.add_css_class("poster-card")
-    button.set_tooltip_text(f"{title}\n{data.details}")
+    button.set_tooltip_text(f"{title}\n{data.details if include_size else data.facts}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))
@@ -262,7 +282,7 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     name.add_css_class("studio-name")
     rank = personal_rank_link(anime.get("personal_rank"), on_open_personal_favorites)
     data = TitleCardData.from_record(anime)
-    details = count_line(data.episode_count, data.movie_count, format_size(data.total_size))
+    details = content_label(data.episode_count, data.movie_count)
     shown = details
     detail_label = Gtk.Label(
         label=shown, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
@@ -291,7 +311,7 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     if compact:
         _install_compact_card_css()
         button.add_css_class("favorite-compact")
-    button.set_tooltip_text(f"{title}\n{data.details}")
+    button.set_tooltip_text(f"{title}\n{data.facts}")
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))
@@ -319,7 +339,7 @@ def unavailable_title_card(snapshot: Mapping[str, object], reason: str) -> Gtk.W
     install_detail_css()
     title = str(snapshot["title"])
     year = str(snapshot["year"]) if snapshot.get("year") else UNKNOWN_YEAR
-    details = str(snapshot.get("details") or year).removeprefix(year).removeprefix(" · ")
+    details = str(snapshot.get("facts") or year).removeprefix(year).removeprefix(" · ")
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     body.append(_poster_frame(snapshot.get("artwork_path")))
     body.append(_card_text(title, details, None, None, None, year_label=year))
@@ -329,7 +349,7 @@ def unavailable_title_card(snapshot: Mapping[str, object], reason: str) -> Gtk.W
     card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START)
     card.add_css_class("card")
     card.append(body)
-    card.set_tooltip_text(f"{title}\n{snapshot.get('details', year)}\n{reason}\nLast known title information")
+    card.set_tooltip_text(f"{title}\n{snapshot.get('facts', year)}\n{reason}\nLast known title information")
     return card
 
 

@@ -96,13 +96,13 @@ class M2InterfaceTests(unittest.TestCase):
             self.assertEqual(self.settings.data["font"], "cantarell")
             self.assertIn("unapplied", self.dialog.appearance_note.get_label())
             self.dialog._apply_appearance()
-            self.wait_for(lambda: "Ubuntu" in self.window.activity_label.get_pango_context()
+            self.wait_for(lambda: "Ubuntu" in self.window.brand.get_pango_context()
                           .get_font_description().get_family())
             self.assertEqual(self.settings.data["font"], "ubuntu")
             self.assertEqual(Settings(self.settings.path).data["font"], "ubuntu")
             self.assertEqual(self.settings.data["display_name"], "Tester")
             self.assertEqual(self.dialog.name.get_text(), "Unapplied profile")
-            self.assertIn("Ubuntu", self.window.activity_label.get_pango_context()
+            self.assertIn("Ubuntu", self.window.brand.get_pango_context()
                           .get_font_description().get_family())
             scan.assert_not_called()
             watch.assert_not_called()
@@ -131,6 +131,51 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(self.settings.data["font"], "cantarell")
         self.assertEqual(self.settings.data["display_name"], "Updated profile")
 
+    def test_library_name_profile_persists_and_reset_restores_seru(self) -> None:
+        self.assertEqual(self.window.brand.get_label(), "Seru")
+        self.dialog.library_name.set_text("  My Library  ")
+        self.dialog._apply_profile()
+        self.assertEqual(self.window.brand.get_label(), "My Library")
+        from seru.config.settings import Settings
+        self.assertEqual(Settings(self.settings.path).data["library_name"], "My Library")
+        self.dialog.library_name.set_text("A" * 200)
+        self.dialog._apply_profile()
+        self.assertEqual(self.window.brand.get_max_width_chars(), 38)
+        self.assertEqual(self.window.get_title(), "Seru")
+        self.dialog._reset_profile()
+        self.assertEqual(self.window.brand.get_label(), "Seru")
+        self.assertEqual(Settings(self.settings.path).data["library_name"], "")
+
+    def test_accent_tokens_change_without_recoloring_gold(self) -> None:
+        display = Gdk.Display.get_default()
+        provider = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(display, provider,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 100)
+        self.addCleanup(Gtk.StyleContext.remove_provider_for_display, display, provider)
+        context = self.window.brand.get_style_context()
+        gold_before = context.lookup_color("seru_gold")[1].to_string()
+        seen = []
+        for color in ("#8000ff", "#e5c800"):
+            provider.load_from_string(f"@define-color accent_bg_color {color};")
+            self.pump()
+            seen.append(context.lookup_color("accent_bg_color")[1].to_string())
+            self.assertEqual(context.lookup_color("seru_gold")[1].to_string(), gold_before)
+        self.assertNotEqual(*seen)
+
+    def test_activity_idle_busy_and_error(self) -> None:
+        self.window._refresh_activity()
+        self.assertFalse(self.window.activity_label.get_visible())
+        self.assertTrue(self.window.activity_icon.get_visible())
+        self.window._rescan_running = True
+        self.window._refresh_activity()
+        self.assertEqual(self.window.activity_label.get_label(), "Updating Library…")
+        self.assertTrue(self.window.activity_spinner.get_visible())
+        self.window._rescan_running = False
+        self.window.status.set_label("Scan failed")
+        self.window._refresh_activity()
+        self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
+        self.assertTrue(self.window.activity_button.has_css_class("error"))
+
     def test_failed_appearance_save_keeps_current_font_and_preferences(self) -> None:
         self.dialog.font.set_selected(3)
         with patch.object(self.settings, "save", side_effect=OSError("Read-only settings")):
@@ -147,7 +192,7 @@ class M2InterfaceTests(unittest.TestCase):
             with self.subTest(family=family.label):
                 self.dialog.font.set_selected(i)
                 self.dialog._apply_appearance()
-                self.wait_for(lambda: family.family in self.window.activity_label.get_pango_context()
+                self.wait_for(lambda: family.family in self.window.brand.get_pango_context()
                               .get_font_description().get_family())
                 for weight in (Pango.Weight.NORMAL, Pango.Weight.BOLD):
                     description = Pango.FontDescription.from_string(family.family + " 12")
