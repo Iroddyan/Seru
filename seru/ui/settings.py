@@ -35,11 +35,12 @@ def _pin_matches(pin: str, stored: str) -> bool:
 class SettingsWindow(Adw.PreferencesWindow):
     def __init__(self, parent: Gtk.Window, settings: Settings, on_saved: object,
                  maintenance_widgets: dict[str, Gtk.Widget] | None = None,
-                 operations_path: Path | None = None) -> None:
+                 operations_path: Path | None = None, on_recover_operation: object = None) -> None:
         super().__init__(transient_for=parent, modal=True, title=DESTINATIONS["settings"],
                          default_width=650, default_height=680, hide_on_close=True)
         self.settings, self.on_saved = settings, on_saved
         self.operations_path = operations_path
+        self.on_recover_operation = on_recover_operation
         self._history_loading = False
         self.rows: dict[str, Adw.EntryRow] = {}
         self.basic = Adw.PreferencesPage()
@@ -185,7 +186,7 @@ class SettingsWindow(Adw.PreferencesWindow):
                 organization.add(widgets[key])
         self.maintenance.add(organization)
         history = Adw.PreferencesGroup(title="Operation History",
-                                       description="Recent operation records. Undo applies to the latest operation.")
+                                       description="Review or undo a recorded operation, including one interrupted when Seru closed.")
         self.history_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.history_list.add_css_class("boxed-list")
         history.add(self.history_list)
@@ -231,6 +232,10 @@ class SettingsWindow(Adw.PreferencesWindow):
                                self.settings.data.get("last_organization_manifest") else "Operation record",
                                use_markup=False)
             row.set_tooltip_text(str(path))
+            if self.on_recover_operation is not None:
+                recover = Gtk.Button(label="Review Undo…", valign=Gtk.Align.CENTER)
+                recover.connect("clicked", lambda _button, record=path: self.on_recover_operation(record))
+                row.add_suffix(recover)
             self.history_list.append(row)
         return GLib.SOURCE_REMOVE
 

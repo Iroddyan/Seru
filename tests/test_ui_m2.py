@@ -313,6 +313,54 @@ class M2InterfaceTests(unittest.TestCase):
         self.window.status.set_label("Scanned 1 file")
         self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
 
+    def test_interrupted_operation_is_available_from_history(self) -> None:
+        operations = self.root / "operations"
+        operations.mkdir()
+        manifest = operations / "organization-20261211-010203-interrupted.jsonl"
+        manifest.write_text('{"type":"organization"}\n')
+        self.wait_for(lambda: not self.dialog._history_loading)
+        self.dialog.refresh_history()
+        self.wait_for(lambda: not self.dialog._history_loading)
+        row = self.dialog.history_list.get_first_child()
+        buttons = []
+        def visit(widget):
+            if isinstance(widget, Gtk.Button) and widget.get_label() == "Review Undo…":
+                buttons.append(widget)
+            child = widget.get_first_child()
+            while child:
+                visit(child)
+                child = child.get_next_sibling()
+        visit(row)
+        self.assertEqual(len(buttons), 1)
+        callback = Mock()
+        self.dialog.on_recover_operation = callback
+        buttons[0].emit("clicked")
+        callback.assert_called_once_with(manifest)
+
+    def test_undoing_an_older_record_preserves_the_latest_record(self) -> None:
+        self.settings.data["last_organization_manifest"] = str(self.root / "newer.jsonl")
+        with patch.object(self.window, "_start_rescan"):
+            self.window._undo_finished([], None, self.root / "older.jsonl")
+        self.assertEqual(self.settings.data["last_organization_manifest"], str(self.root / "newer.jsonl"))
+        self.assertTrue(self.window.undo_button.get_sensitive())
+
+    def test_saved_corrections_keep_review_navigation_visible(self) -> None:
+        from seru.database.repository import LibraryRepository
+        from seru.database.corrections import _TABLE
+        repository = LibraryRepository(self.root / "index.db")
+        try:
+            repository.user_connection.execute(_TABLE)
+            repository.user_connection.execute(
+                "INSERT INTO file_corrections(location_id,root_path,relative_path,device_id,inode,"
+                "file_size,modified_ns,title,item_kind) VALUES(?,?,?,?,?,?,?,?,?)",
+                ("tv", str(self.root), "one.mkv", 1, 2, 3, 4, "Title", "movie"))
+            repository.user_connection.commit()
+        finally:
+            repository.close()
+        self.window._update_review_badge()
+        self.assertTrue(self.window.review_row.get_visible())
+        self.assertFalse(self.window.review_badge.get_visible())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
 | Settings | Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls; independent Apply/reset behavior |
-| Incomplete | Years page, in-app review correction, file-moving Mark as Watched, further organization hardening |
+| Incomplete | Years page, file-moving Mark as Watched, end-to-end cross-library migration and further stabilization |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
 
@@ -27,10 +27,10 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. |
-| Pending | M5 organization safety, M6 reviewed cartoon/animated-film migration and any agreed Mark as Watched workflow, and M7 browsing and stabilization. Existing organization preview, manifests, and undo do not by themselves complete M5. |
-| Suggested, not yet approved | Corrections, Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. |
+| Pending | M6 reviewed cartoon/animated-film migration, cross-library association integration, and any agreed Mark as Watched workflow; M7 browsing and stabilization. |
+| Suggested, not yet approved | Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The recent poster-first redesign, consolidated navigation, Up Next hero, purple palette, and alternative font families are design recommendations, not implemented or approved decisions. Existing historical validation counts below describe the checks run at the time, not a fresh test result.
 
@@ -193,7 +193,7 @@ The user requested playback progress on December 16, 2026, replacing the earlier
 
 ## Milestones
 
-M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestones in order, with the dependencies below. Deliver each future D or M phase in its own commit and push. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M5 are implemented; M6–M7 remain planned. M5's cross-library integration and remaining safety gates are recorded below. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestones in order, with the dependencies below. Deliver each future D or M phase in its own commit and push. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -251,7 +251,7 @@ M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separa
 - Rescans, index rebuilds, root/side changes, and unavailable files preserve membership. Available cards open the side with accessible files. Unavailable titles retain snapshots without fabricated index IDs and can still be removed.
 - Unavailable entries reconnect automatically only when unchanged device/inode/size/nanosecond-modification identity identifies one indexed title and there is no conflicting membership. Available originals are not reassigned from copies/hardlinks. Ambiguous cases and copies across filesystems use explicit Relink Title; this retains membership ID/date and aliases and rejects conflicting memberships. Names alone never establish associations.
 - Watching page/picker queries, filesystem checks, and membership writes run off the GTK thread. Search/filter/sort reuse loaded records, load generations reject stale results, pending mutations are guarded, and stable identity checks prevent stale index IDs from changing an unrelated title. Closing the window invalidates pending page updates.
-- Watching starts empty and changes only through explicit membership actions; launches and scans do not infer progress or completion. No media files are moved. The file-moving Mark as Watched action remains deferred to M6; broader association transfer for organization remains M5 work.
+- Watching starts empty and changes only through explicit membership actions; launches and scans do not infer progress or completion. No media files were moved in M4. The file-moving Mark as Watched action remains deferred to M6; M5 supplies an association-transfer building block whose M6 integration remains pending.
 
 **Validation:** All 95 tests passed, including 27 display-backed interface cases under OpenGL. Fourteen new repository/lifecycle cases and eight interface cases cover migration/backups, idempotence, non-inference from favorites/launches, a real scanner run, changed index IDs, missing roots, side selection, rename/reclassification, ambiguous/copy identities, explicit relinking/conflicts, stale-ID protection, navigation, detail/picker/card actions, search/filter/sort, error recovery, off-thread checks, stale results, and 150% text scaling in a short window. Rendered populated/filtered/unavailable/picker/detail layouts were inspected. A temporary-copy compatibility check migrated all 259 existing titles, produced the expected backup, and exercised two available Watching memberships. Live database modification times remained unchanged; no live settings, caches, media, or membership were changed by validation.
 
@@ -259,12 +259,14 @@ M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separa
 
 ### M5 — Safe Organization
 
-- Correct non-Anime parser routing and prevent destination overwrites at execution time.
-- Strengthen manifests, interruption recovery, partial-outcome reporting, and undo.
-- Add agreed correction tools for ambiguous files and classifications.
-- Verify that cross-library moves can preserve user-owned title associations.
+- Organization uses library-specific parsing and explicit file corrections, binds file identities during preview, and uses atomic no-replace rename at execution. Cross-filesystem moves and files with changed identities are refused.
+- Durable per-action journals record planned changes, move intent and outcomes. Settings history exposes interrupted records for reviewed undo. Undo checks identity and collisions, reports partial results and can be retried; legacy records without adequate identity need manual review. The library is rescanned after partial changes.
+- Scan Review can save and edit explicit per-file title, episode and movie corrections in durable user data. User schema 7 uses the established pre-upgrade backup. Correction does not move media or change library membership.
+- Fixture-tested whole-title transfer captures proof before a move and preserves database-backed favorites, Watching, current and legacy progress, launch history, and metadata after a matching same-filesystem rescan. Conflicts, changed files, hardlinks and splits are refused. Transfer can be reversed but is not wired into the existing organizer.
 
-**Complete when:** Conflict, interruption, partial-failure, undo, and identity-preservation checks demonstrate that M6 can use the operation workflow safely. Dependencies: existing organization baseline; incorporate M4 membership in preservation checks.
+**M6 gate:** Integrate the association-transfer and recovery workflow before any cross-library move. Ranked Personal Favorites and its history remain separate name/alias-based JSON and may lose their association if a title is renamed. Existing index added-date matching uses size and modification time and is not collision-proof. Resolve or explicitly review those gaps before migration. Fingerprints are not content hashes, and concurrent path manipulation during execution is not protected. Older manifests without file identities cannot be automatically undone. No real media was moved during M5 validation.
+
+**Validation:** 162 tests passed with display-backed GTK checks and temporary data, including conflicts, interruption, partial undo, replacement, cross-device refusal, parser routing, correction/edit/rebuild, schema-6 backup and upgrade, and association transfer/reversal. One prior run had an intermittent short-window Watching test failure; later full runs passed. The new interfaces have automated interaction coverage but no manual review against the user's live library.
 
 ### M6 — Library Organization
 
@@ -292,7 +294,7 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **D1 verification:** 131 automated tests passed with GTK display access and temporary data. Fixture screenshots cover the requested page/activity states in both themes, four fonts and 100%/150% text. Accent token behavior was tested with isolated color overrides; a real GNOME accent switch and the user's live library remain to be checked. Historical Git commits and the user's local, untracked scope documents are not rewritten.
 
-**D2 and D3: Planned.** They remain separate phases and are not implied by D1. M5 remains the safety prerequisite for M6 file moves; M7 stabilization checks apply throughout the design work.
+**D2 and D3: Planned.** They remain separate phases and are not implied by D1. M6 must integrate and validate the M5 safeguards before file moves; M7 stabilization checks apply throughout the design work.
 
 ## Acceptance criteria
 

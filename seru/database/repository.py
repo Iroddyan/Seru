@@ -13,6 +13,7 @@ import uuid
 
 from .watching import WatchingRepositoryMixin
 from .progress import ProgressRepositoryMixin
+from .title_transfer import TitleTransferRepositoryMixin
 from .migrations import (
     backup_database,
     initialize_user_database,
@@ -83,7 +84,7 @@ def _codec_label(raw: str) -> str:
     return _CODEC_NAMES.get(key, key.upper())
 
 
-class LibraryRepository(ProgressRepositoryMixin, WatchingRepositoryMixin):
+class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, WatchingRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
     ``database_path`` is the rebuildable index. The adjacent ``user.db`` owns

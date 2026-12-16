@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import os
 from ..database.repository import LibraryRepository
+from ..database.corrections import correction_for_file
 from ..media.ffprobe import MediaMetadata, probe_media
 from .parser import (
     ParsedMedia,
@@ -169,6 +170,10 @@ class LibraryScanner:
                 parsed = parse_loose_media_file_for_library(file_path, anime_dir, self.library_type)
             else:
                 parsed = parse_media_file(file_path, anime_dir, self.library_type)
+            corrected = correction_for_file(self.repository.user_connection, self.location_id,
+                                            self.library_root, relative_path, file_stat, self.library_type)
+            if corrected is not None:
+                parsed = corrected
             existing = self.repository.existing_file(self.location_id, relative_path)
             unchanged = existing is not None and existing["file_size"] == file_stat.st_size and existing["modified_ns"] == file_stat.st_mtime_ns
             metadata, probe_error = None, None

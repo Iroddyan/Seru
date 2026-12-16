@@ -33,7 +33,7 @@ from .watched_library import WatchedLibraryPage
 from .watching import WatchingPage, watching_task
 from .sync_controls import SyncControl
 from .review import ScanReviewPage
-from ..library.organizer import OrganizationPlan, apply_plan, build_plan, undo_manifest
+from ..library.organizer import OrganizationPlan, apply_plan, build_plan, manifest_outcomes, undo_manifest
 from .setup import SetupPage
 from .statistics import StatisticsPage
 from .settings import SettingsWindow
@@ -171,7 +171,7 @@ class SeruWindow(Adw.ApplicationWindow):
             on_match_metadata=lambda: self._open_settings(section="maintenance"),
             on_fetch_details=lambda: self._open_settings(section="maintenance"),
             on_open_personal_favorites=self.show_personal_favorites)
-        self.review_page = ScanReviewPage(self.database_path)
+        self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
         self.genres_page = GenresPage(self.show_tag_page)
         self.personal_favorites_page = PersonalFavoritesPage(
             self.database_path, self.show_title, self.show_personal_favorites,
@@ -793,11 +793,16 @@ class SeruWindow(Adw.ApplicationWindow):
         repository = LibraryRepository(self.database_path)
         try:
             count = repository.scan_issue_count()
+            has_corrections = bool(repository.user_connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_corrections'"
+            ).fetchone()) and bool(repository.user_connection.execute(
+                "SELECT 1 FROM file_corrections LIMIT 1"
+            ).fetchone())
         finally:
             repository.close()
         self.review_badge.set_label(str(count) if count < 100 else "99+")
         self.review_badge.set_visible(count > 0)
-        self.review_row.set_visible(count > 0)
+        self.review_row.set_visible(count > 0 or has_corrections)
         if count:
             self.review_badge.add_css_class("error")
         else:
@@ -1116,7 +1121,7 @@ class SeruWindow(Adw.ApplicationWindow):
                 continue
             detail = label.get_tooltip_text()
             lines.append(f"{name}: {text}" + (f"\n{detail}" if detail else ""))
-            has_error |= any(word in text.lower() for word in ("failed", "failure", "errors", "partially", "could not"))
+            has_error |= any(word in text.lower() for word in ("failed", "failure", "errors", "partially", "could not", "needs attention"))
         self.activity_label.set_label("Needs Attention" if has_error else
                                        "Updating Library…" if busy else "Library Activity")
         self.activity_label.set_visible(busy or has_error)
@@ -1134,7 +1139,8 @@ class SeruWindow(Adw.ApplicationWindow):
                                      "metadata": self.metadata_control, "details": self.details_control,
                                      "organize": self.organize_button, "undo": self.undo_button,
                                      "organization_status": self.organization_status},
-                operations_path=self.database_path.parent / "operations")
+                operations_path=self.database_path.parent / "operations",
+                on_recover_operation=self._review_organization_undo)
         dialog = self._settings_window
         dialog.set_library_context(LIBRARY_LABELS[self.library_type])
         dialog.set_visible_page(dialog.maintenance if section == "maintenance" else dialog.basic)
@@ -1185,7 +1191,7 @@ class SeruWindow(Adw.ApplicationWindow):
             self.status.set_label("Could not prepare organization preview")
             self.status.set_tooltip_text(error or "Unknown error")
             return GLib.SOURCE_REMOVE
-        if not plan.actions:
+        if not plan.actions and not plan.skipped:
             self.status.set_label("No confident organization changes found")
             self.status.set_tooltip_text("Uncertain files remain unchanged.")
             return GLib.SOURCE_REMOVE
@@ -1210,11 +1216,12 @@ class SeruWindow(Adw.ApplicationWindow):
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
         cancel = Gtk.Button(label="Cancel")
         cancel.connect("clicked", lambda _button: dialog.close())
-        apply_button = Gtk.Button(label=f"Apply {len(plan.actions)} Changes")
-        apply_button.add_css_class("destructive-action")
-        apply_button.connect("clicked", self._apply_organization, dialog, plan, root)
         actions.append(cancel)
-        actions.append(apply_button)
+        if plan.actions:
+            apply_button = Gtk.Button(label=f"Apply {len(plan.actions)} Changes")
+            apply_button.add_css_class("destructive-action")
+            apply_button.connect("clicked", self._apply_organization, dialog, plan, root)
+            actions.append(apply_button)
         content.append(actions)
         dialog.set_content(content)
         dialog.present()
@@ -1252,7 +1259,14 @@ class SeruWindow(Adw.ApplicationWindow):
                 self.undo_button.set_sensitive(True)
             label = f"Organization complete · {manifest.name if manifest else ''}"
             if errors:
-                label = f"Partially complete · {len(errors)} change{'s' if len(errors) != 1 else ''} failed"
+                try:
+                    outcome = manifest_outcomes(manifest) if manifest else {}
+                    label = (f"Organization needs attention · {outcome.get('moved', 0)} moved, "
+                             f"{outcome.get('failed', 0)} failed, "
+                             f"{outcome.get('uncertain', 0)} need recovery, "
+                             f"{outcome.get('pending', 0)} not attempted")
+                except (OSError, ValueError):
+                    label = "Organization needs attention · see operation history"
                 self.status.set_tooltip_text("\n".join(errors[:20]))
             self.status.set_label(label)
             self.organization_status.set_label(label)
@@ -1263,17 +1277,24 @@ class SeruWindow(Adw.ApplicationWindow):
         if error:
             self.organization_status.set_label("Organization failed")
             self.organization_status.set_tooltip_text(error)
+            # A journal or settings failure can occur after a successful move.
+            self._start_rescan(None)
         return GLib.SOURCE_REMOVE
 
     def _undo_organization(self, _button: Gtk.Button) -> None:
         value = self.settings.data.get("last_organization_manifest")
         manifest = Path(value) if value else None
+        self._review_organization_undo(manifest)
+
+    def _review_organization_undo(self, manifest: Path | None) -> None:
         if not manifest or not manifest.is_file() or self._rescan_running:
             self.status.set_label("No available organization operation to undo.")
             return
         parent = self._settings_window if self._settings_window and self._settings_window.get_visible() else self
         dialog = Adw.MessageDialog(transient_for=parent, heading="Undo Organization?",
-                                   body="Seru will move the files back to their recorded locations if those locations are still available.")
+                                   body=(f"Record: {manifest.name}\n\nSeru will move recorded files back only "
+                                         "when their identities and original locations can be verified. "
+                                         "Conflicts remain unchanged and can be reviewed in the result."))
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("undo", "Undo")
         dialog.set_response_appearance("undo", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1294,11 +1315,11 @@ class SeruWindow(Adw.ApplicationWindow):
     def _undo_worker(self, manifest: Path) -> None:
         try:
             errors = undo_manifest(manifest)
-            GLib.idle_add(self._undo_finished, errors, None)
+            GLib.idle_add(self._undo_finished, errors, None, manifest)
         except Exception as error:
-            GLib.idle_add(self._undo_finished, [], str(error))
+            GLib.idle_add(self._undo_finished, [], str(error), manifest)
 
-    def _undo_finished(self, errors: list[str], error: str | None) -> bool:
+    def _undo_finished(self, errors: list[str], error: str | None, manifest: Path | None = None) -> bool:
         self._rescan_running = False
         self.undo_button.set_sensitive(True)
         if error or errors:
@@ -1306,10 +1327,13 @@ class SeruWindow(Adw.ApplicationWindow):
             self.status.set_tooltip_text(error or "\n".join(errors[:20]))
             self.organization_status.set_label(self.status.get_label())
             self.organization_status.set_tooltip_text(self.status.get_tooltip_text())
+            # Other moves may already have been restored before a conflict occurred.
+            self._start_rescan(None)
         else:
-            self.settings.data.pop("last_organization_manifest", None)
-            self.settings.save()
-            self.undo_button.set_sensitive(False)
+            if manifest is None or self.settings.data.get("last_organization_manifest") == str(manifest):
+                self.settings.data.pop("last_organization_manifest", None)
+                self.settings.save()
+            self.undo_button.set_sensitive(bool(self.settings.data.get("last_organization_manifest")))
             self.status.set_label("Organization undone")
             self.organization_status.set_label("Organization undone")
             if self._settings_window:

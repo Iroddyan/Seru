@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v2.5** (Commit-025).
+Current version: **v2.6** (Commit-026).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Animated Movies is a separate folder within the Movies library.
 
@@ -14,7 +14,7 @@ Implemented areas include first-run setup, configurable library roots, Watched L
 
 Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, Basic and PIN-gated Advanced Settings, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
-Known gaps include the Release Years placeholder, a review queue without in-app correction, and further organization-safety and responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
+Known gaps include the Release Years placeholder, cross-library migration integration, and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
 
 The baseline review passed 18 tests, database integrity checks, and imports of all 30 UI modules. Reconciliation against temporary database copies matched 5,838 real media files without new probes, errors, or stale removals. This is a dated verification snapshot, not a permanent collection size or performance guarantee.
 
@@ -34,7 +34,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | Top- and left-aligned sidebar, even spacing, maintenance actions moved to Settings | Implemented and verified in M2 |
 
-M1 through M4 are implemented. Fonts, navigation, Settings maintenance controls,
+M1 through M5 are implemented. Fonts, navigation, Settings maintenance controls,
 shared title-card rules, and the user-managed Watching list are active.
 Media migration remains planned.
 
@@ -46,7 +46,7 @@ Media migration remains planned.
 | M2 — Appearance and Navigation | Font selection, sidebar alignment, maintenance controls in Settings | Implemented and verified |
 | M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Implemented and verified |
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Implemented and verified |
-| M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and agreed correction tools | Planned |
+| M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and file corrections | Implemented; cross-library integration remains M6 |
 | M6 — Library Organization | Reviewed Cartoon/animated-film migration and optional Mark as Watched workflow | Planned |
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
 
@@ -99,6 +99,17 @@ M3 verification: **60 tests passed**, including **19 display-backed interface ca
 - Watching page/picker loading, availability checks, and membership writes run outside the interface thread. Search/filter changes use loaded records; stale results are ignored, duplicate actions are guarded, and failed writes preserve membership and restore controls.
 
 M4 verification: **95 tests passed**, including **27 display-backed interface cases** under OpenGL. New coverage includes schema-4 upgrades/backups, explicit/idempotent membership, an actual scanner run, rebuilds with changed index IDs, missing roots, side changes, rename/reclassification, ambiguous hardlinks, explicit relinking/conflicts, stale-ID protection, picker/search/filter/sort behavior, keyboard card actions, failed writes, background availability checks, stale results, and a short window at 150% text size. Populated page/picker/detail/unavailable previews were inspected. A migration check on temporary copies accepted all **259 existing titles**, created the expected upgrade backup, and verified two available test memberships; live database modification times stayed unchanged. No live settings, caches, media, or membership were changed by validation. The file-moving **Mark as Watched…** workflow remains M6 work.
+
+### M5 delivery
+
+- Organization uses the selected library's parser, shows uncertain files even when no changes are proposed, and binds each previewed source to its device, inode, size and modification time. Execution uses Linux's atomic no-replace rename; an occupied destination, changed source, unsupported filesystem or cross-filesystem move is left unchanged and reported.
+- A durable per-file operation journal records intent and outcomes. Settings → Library → Operation History exposes records for reviewed undo, including interrupted operations. Undo checks identities and original locations, handles partial success and can be retried; old manifests without sufficient identity evidence require manual review. Failed or partial operations trigger a library rescan.
+- Review offers editable per-file title and episode/movie corrections stored in the durable user database. They do not move or reclassify a file into a different library, and only apply to the reviewed file identity. User schema 7 adds the corrections table using the existing pre-upgrade backup path.
+- A separately tested whole-title transfer building block can preserve database-backed favorites, Watching, playback progress, launch history and metadata after a verified same-filesystem move and rescan; it rejects conflicts, hardlinks, changed or incomplete title sets, and supports reversal. It is not connected to organization or a migration interface yet.
+
+M6 must wire and validate association transfer and recovery end to end before moving titles across libraries. Ranked Personal Favorites and its history remain separate name/alias-based JSON; a renamed title may lose its link. The index's existing added-date matching uses size and modification time and is not collision-proof. Those gaps must be resolved or explicitly reviewed before migration. File fingerprints are not content hashes and cannot detect content changes that preserve all recorded attributes; safeguards do not make concurrent manipulation of paths during a move safe. No real library migration was performed.
+
+M5 verification: **162 tests passed** with display-backed GTK checks and temporary settings, databases and media. Coverage includes occupied destinations, changed sources, interrupted journal writes and undo, partial outcomes, cross-device refusal, parser routing, corrections and edits, the schema-6 upgrade and backup, and transactional association transfer and reversal. One earlier full run had an intermittent existing short-window Watching test fail; the following full runs passed. No live library, settings, databases or media were modified during validation; the recovery and correction interfaces have automated interaction coverage but were not manually reviewed against the user's library.
 
 ### Playback progress
 

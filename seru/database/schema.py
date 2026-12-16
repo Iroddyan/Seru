@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 6
+USER_SCHEMA_VERSION = 7
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -112,6 +112,17 @@ BEGIN
     ON CONFLICT(file_size, modified_ns)
     DO UPDATE SET discovered_at=MIN(discovered_at, excluded.discovered_at);
 END;
+"""
+
+USER_FILE_CORRECTIONS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS file_corrections (
+    location_id TEXT NOT NULL, root_path TEXT NOT NULL, relative_path TEXT NOT NULL,
+    device_id INTEGER NOT NULL, inode INTEGER NOT NULL, file_size INTEGER NOT NULL,
+    modified_ns INTEGER NOT NULL, title TEXT NOT NULL, item_kind TEXT NOT NULL,
+    season_number INTEGER, episode_number INTEGER, episode_end_number INTEGER,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(location_id, relative_path)
+);
 """
 
 USER_SCHEMA_SQL = """
@@ -247,4 +258,4 @@ CREATE TABLE IF NOT EXISTS metadata_backdrops (
     checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(library_type, title_key)
 );
-"""
+""" + USER_FILE_CORRECTIONS_SCHEMA_SQL
