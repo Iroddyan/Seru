@@ -16,6 +16,7 @@ from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
 from ..presentation.fonts import DEFAULT_FONT_KEY, bundled_fonts
 from ..presentation.wording import ACTIONS, DESTINATIONS, SETTINGS_GROUPS
 from .appearance import apply_appearance
+from .page_header import PageHeader
 
 
 def _pin_hash(pin: str, salt: bytes | None = None) -> str:
@@ -32,6 +33,51 @@ def _pin_matches(pin: str, stored: str) -> bool:
         return False
 
 
+class LocationRow(Adw.ActionRow):
+    """A pending library path, with an explicit editable overflow control."""
+    def __init__(self, title: str, value: str, choose: object) -> None:
+        super().__init__(title=title, use_markup=False)
+        self.entry = Gtk.Entry(hexpand=True, placeholder_text="Folder path")
+        self.entry.connect("changed", self._changed)
+        choose_button = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        choose_button.connect("clicked", lambda button: choose(button))
+        self.add_suffix(choose_button)
+        menu = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text=f"More options for {title}")
+        menu.update_property([Gtk.AccessibleProperty.LABEL], [f"More options for {title}"])
+        popover = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
+        edit = Gtk.Button(label="Edit Path")
+        edit.connect("clicked", lambda *_: self._edit_path())
+        box.append(edit)
+        self.entry.set_visible(False)
+        box.append(self.entry)
+        self.reset_button = Gtk.Button(label="Reset")
+        self.reset_button.connect("clicked", lambda *_: self.set_text(""))
+        box.append(self.reset_button)
+        popover.set_child(box)
+        menu.set_popover(popover)
+        self.add_suffix(menu)
+        self.set_text(value)
+
+    def _edit_path(self) -> None:
+        self.entry.set_visible(True)
+        self.entry.grab_focus()
+
+    def _changed(self, _entry: Gtk.Entry) -> None:
+        value = self.entry.get_text()
+        self.set_subtitle(value or "Not set")
+        self.reset_button.set_sensitive(bool(value))
+
+    def get_text(self) -> str:
+        return self.entry.get_text()
+
+    def set_text(self, value: str) -> None:
+        self.entry.set_text(value)
+        self._changed(self.entry)
+
+
 class SettingsPage(Gtk.Box):
     def __init__(self, parent: Gtk.Window, settings: Settings, on_saved: object,
                  maintenance_widgets: dict[str, Gtk.Widget] | None = None,
@@ -42,11 +88,9 @@ class SettingsPage(Gtk.Box):
         self.operations_path = operations_path
         self.on_recover_operation = on_recover_operation
         self._history_loading = False
-        self.rows: dict[str, Adw.EntryRow] = {}
-        heading = Gtk.Label(label=DESTINATIONS["settings"], xalign=0,
-                            margin_start=24, margin_end=24, margin_top=20, margin_bottom=12)
-        heading.add_css_class("title-1")
-        self.append(heading)
+        self.rows: dict[str, LocationRow] = {}
+        self.header = PageHeader(DESTINATIONS["settings"])
+        self.append(self.header)
         self.sections = Adw.ViewStack(vexpand=True)
         switcher = Adw.ViewSwitcher(stack=self.sections, halign=Gtk.Align.CENTER,
                                     margin_bottom=12)
@@ -79,34 +123,20 @@ class SettingsPage(Gtk.Box):
             "Anime, TV Shows, Movies, Animated Movies or Cartoons subfolders. Seru lists them "
             "under Unwatched. Scanning never moves files. Location changes take effect after scanning."))
         for kind in LIBRARY_TYPES:
-            row = Adw.EntryRow(title=LIBRARY_LABELS[kind])
             selected = settings.library_paths(kind)
-            if selected:
-                row.set_text(str(selected[0]))
-            row.add_suffix(self._reset_button(lambda row=row: row.set_text("")))
-            choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
-            choose.connect("clicked", self._choose_folder, kind)
-            row.add_suffix(choose)
+            row = LocationRow(LIBRARY_LABELS[kind], str(selected[0]) if selected else "",
+                              lambda button, kind=kind: self._choose_folder(button, kind))
             self.rows[kind] = row
             locations.add(row)
-        animated_movies = Adw.EntryRow(title=DESTINATIONS["animated_movies"])
         movie_roots = settings.library_paths("movies")
-        if len(movie_roots) > 1:
-            animated_movies.set_text(str(movie_roots[1]))
-        animated_movies.add_suffix(self._reset_button(lambda: animated_movies.set_text("")))
-        choose_animated = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
-        choose_animated.connect("clicked", self._choose_folder, "movies_animated")
-        animated_movies.add_suffix(choose_animated)
+        animated_movies = LocationRow(DESTINATIONS["animated_movies"],
+                                      str(movie_roots[1]) if len(movie_roots) > 1 else "",
+                                      lambda button: self._choose_folder(button, "movies_animated"))
         self.rows["movies_animated"] = animated_movies
         locations.add(animated_movies)
-        unwatched = Adw.EntryRow(title="Unwatched Folder")
         folder = settings.unwatched_folder()
-        if folder is not None:
-            unwatched.set_text(str(folder))
-        unwatched.add_suffix(self._reset_button(lambda: unwatched.set_text("")))
-        choose_unwatched = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
-        choose_unwatched.connect("clicked", self._choose_folder, "unwatched")
-        unwatched.add_suffix(choose_unwatched)
+        unwatched = LocationRow("Unwatched Folder", str(folder) if folder else "",
+                                lambda button: self._choose_folder(button, "unwatched"))
         self.rows["unwatched"] = unwatched
         locations.add(unwatched)
         locations.add(self._action_row("Apply Libraries", self._apply_locations))

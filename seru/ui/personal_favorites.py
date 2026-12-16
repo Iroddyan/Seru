@@ -46,6 +46,7 @@ from .library_data import open_repository
 from .library_format import format_size
 from .library_gi import Adw, Gdk, Gtk, Pango
 from .library_style import install_detail_css
+from .page_header import PageHeader
 
 TILE_H = 180              # tile height; five rows come out level with the side panels
 TILE_MIN_W = 200          # natural width the tile grid plans its columns around
@@ -548,20 +549,16 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=12, margin_bottom=24, margin_start=18, margin_end=18)
-        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-        heading.append(_label(DESTINATIONS["personal-favorites"], "tag-results-title"))
-        self.summary_label = _label("", "dim-label")
-        heading.append(self.summary_label)
+        self.header = PageHeader(DESTINATIONS["personal-favorites"], inset=False)
+        self.summary_label = self.header.subtitle
 
         self.add_menu = Gtk.MenuButton(label="Add Title…", valign=Gtk.Align.CENTER,
                                        visible=False, popover=self._build_add_popover())
         self.edit_button = Gtk.ToggleButton(label=ACTIONS["edit_ranking"].rstrip("…"), valign=Gtk.Align.CENTER)
         self.edit_button.connect("toggled", self._on_edit_toggled)
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        top.append(heading)
-        top.append(self.add_menu)
-        top.append(self.edit_button)
-        column.append(top)
+        self.header.actions.append(self.add_menu)
+        self.header.actions.append(self.edit_button)
+        column.append(self.header)
         self.rank_hint = _label(
             "Nothing is ranked yet. Use Add title\u2026 above, or Add to ranking on a starred "
             "title below.", "dim-label", wrap=True, visible=False)

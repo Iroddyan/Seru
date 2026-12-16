@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .library_data import open_repository
 from .library_gi import Adw, GLib, Gtk
+from .page_header import PageHeader
 
 _SORT_OPTIONS = (("Title", "title"), ("Recently Added", "recent"),
                  ("Most Episodes", "episodes"), ("Largest", "size"))
@@ -34,16 +35,15 @@ class LibraryPageBase(Gtk.Box):
         self._build_results()
 
     def _build_controls(self) -> None:
-        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
-                           margin_top=12, margin_bottom=8, margin_start=18, margin_end=18)
+        self.header = PageHeader("Library")
+        controls = self.header.actions
         self.controls = controls
-        self.count_label = Gtk.Label(xalign=0, hexpand=True)
-        self.count_label.add_css_class("dim-label")
-        controls.append(self.count_label)
+        self.count_label = self.header.subtitle
         self.sort_label = Gtk.Label(label="Sort")
         controls.append(self.sort_label)
         self.sort_model = Gtk.StringList.new([label for label, _key in _SORT_OPTIONS])
         self.sort_dropdown = Gtk.DropDown(model=self.sort_model)
+        self.sort_dropdown.update_property([Gtk.AccessibleProperty.LABEL], ["Sort titles"])
         self.sort_dropdown.set_selected(0)
         self.sort_dropdown.connect("notify::selected", self._on_sort_changed)
         controls.append(self.sort_dropdown)
@@ -51,7 +51,7 @@ class LibraryPageBase(Gtk.Box):
         self.favorites_toggle.set_tooltip_text("Show favorites only")
         self.favorites_toggle.connect("toggled", self._on_favorites_toggled)
         controls.append(self.favorites_toggle)
-        self.append(controls)
+        self.append(self.header)
 
     def _build_results(self) -> None:
         self.poster_grid = self._create_poster_grid()
@@ -70,7 +70,7 @@ class LibraryPageBase(Gtk.Box):
     def _create_poster_grid(self) -> Gtk.FlowBox:
         return Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,
-            min_children_per_line=6,
+            min_children_per_line=1,
             max_children_per_line=30,
             row_spacing=12,
             column_spacing=12,

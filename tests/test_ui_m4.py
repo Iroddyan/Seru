@@ -274,11 +274,12 @@ class M4InterfaceTests(unittest.TestCase):
         args = (None, int(episode["episode_id"]), str(episode["relative_path"]),
                 str(episode["location_id"]), str(episode["root_path"]), int(episode["media_file_id"]))
         self.assertEqual(detail.progress_label.get_text(), "No saved progress")
-        self.assertFalse(detail.resume_button.get_visible())
+        self.assertEqual(detail.resume_button.get_label(), "Play")
+        self.assertTrue(detail.resume_button.get_sensitive())
         detail._play_episode(*args)
         self.assertIsNone(self.fixture.repo.title_progress("tv", "example"))
         calls[0][1]["on_progress"](83000, 120000, False)
-        self.wait_for(lambda: detail.resume_button.get_visible())
+        self.wait_for(lambda: detail.resume_button.get_label() == "Resume S1 E1")
         self.assertIn("Season 1 · Episode 1 · 1:23 / 2:00", detail.progress_label.get_text())
         detail.resume_button.emit("clicked")
         self.assertEqual(calls[-1][1]["resume_ms"], 83000)
@@ -291,6 +292,65 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertIn("Season 1 · Episode 1 · 1:30 / 2:00", self.labels(self.page.grid))
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
         self.assertTrue(detail.resume_button.has_css_class("hero-watch-button"))
+
+    def test_primary_play_and_whole_episode_tile_activate_the_file(self):
+        title_id, path = self.add_fixture()
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        calls = []
+
+        class Player:
+            def launch(self, filename, **kwargs):
+                calls.append((filename, kwargs))
+
+        detail.player_backend = Player()
+        self.assertTrue(detail.resume_button.get_sensitive())
+        detail.resume_button.emit("clicked")
+        self.assertEqual(calls[-1][0], path)
+        self.assertEqual(calls[-1][1]["resume_ms"], 0)
+        tile = detail._episode_tiles[0]
+        self.assertTrue(tile.flow_child.activate())
+        self.assertEqual(len(calls), 2)
+
+    def test_special_resume_label_and_completed_progress_returns_to_play(self):
+        title_id, path = self.add_fixture()
+        self.fixture.repo.connection.execute(
+            "UPDATE episodes SET season_number=0 WHERE title_id=?", (title_id,))
+        self.fixture.repo.commit()
+        self.window.show_title(title_id)
+        episode = self.window.detail_page._read_title(title_id, None).episodes[0]
+        self.fixture.repo.set_title_progress(title_id, int(episode["media_file_id"]),
+                                              position_ms=30000, duration_ms=120000)
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        self.assertEqual(detail.resume_button.get_label(), "Resume S0 E1")
+        self.fixture.repo.set_title_progress(title_id, int(episode["media_file_id"]),
+                                              position_ms=120000, duration_ms=120000,
+                                              completed=True)
+        self.window.show_title(title_id)
+        self.assertEqual(detail.resume_button.get_label(), "Play")
+        self.assertTrue(detail.resume_button.get_sensitive())
+        path.unlink()
+        self.window.show_title(title_id)
+        self.assertEqual(detail.resume_button.get_label(), "Play")
+        self.assertFalse(detail.resume_button.get_sensitive())
+
+    def test_single_movie_uses_hero_play_without_a_tile(self):
+        title_id, path = self.add_fixture("Movie", library="movies", relative="Movie/Movie.mkv")
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        self.assertEqual(detail._episode_tiles, [])
+        self.assertEqual(detail.resume_button.get_label(), "Play")
+        self.assertTrue(detail.resume_button.get_sensitive())
+        path.unlink()
+        self.window.show_title(title_id)
+        self.assertFalse(detail.resume_button.get_sensitive())
+
+    def test_movie_with_multiple_files_keeps_selectable_tiles(self):
+        title_id, _ = self.add_fixture("Movie", library="movies", relative="Movie/First.mkv")
+        self.fixture.index("Movie", library="movies", relative="Movie/Second.mkv")
+        self.window.show_title(title_id)
+        self.assertEqual(len(self.window.detail_page._episode_tiles), 2)
 
     def test_progress_failure_and_unavailable_file_are_visible(self):
         title_id, path = self.add_fixture()

@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import threading
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -214,21 +215,71 @@ def collapse_repeated_title(text: str) -> str:
     return text
 
 
+def technical_specs(episode: Episode) -> dict[str, str]:
+    """Normalize known media facts before comparing files with one another."""
+    specs = {}
+    if episode.get("height"):
+        specs["height"] = resolution_badge(int(episode["height"]))
+    for field in ("video_codec", "audio_codec"):
+        if episode.get(field):
+            specs[field] = codec_badge(str(episode[field]))
+    return specs
+
+
+def dominant_specs(episodes: Sequence[Episode]) -> dict[str, str]:
+    """Return the most common known value per field; ties have no dominant value."""
+    values = [technical_specs(episode) for episode in episodes]
+    result = {}
+    for field in ("height", "video_codec", "audio_codec"):
+        counts = Counter(spec[field] for spec in values if field in spec)
+        ranked = counts.most_common()
+        if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
+            result[field] = ranked[0][0]
+    return result
+
+
+def duration_fact(seconds: object) -> str | None:
+    if not seconds:
+        return None
+    minutes = round(float(seconds) / 60)
+    hours, remaining = divmod(minutes, 60)
+    return f"{hours}h {remaining}m" if hours else f"{minutes}m"
+
+
+def default_playback_episode(episodes: Sequence[Episode]) -> Episode | None:
+    """Select the first existing file, preferring the Unwatched folder side.
+
+    Folder placement is the only watched/unwatched distinction here: there is no
+    per-episode completion state to infer from a title's single progress record.
+    """
+    candidates = sorted(episodes, key=lambda episode: (
+        not is_unwatched_location(str(episode["location_id"])),
+        season_number(episode), int(episode["episode_number"] or 0),
+        str(episode["relative_path"]).casefold()))
+    for episode in candidates:
+        try:
+            if (Path(str(episode["root_path"])) / str(episode["relative_path"])).is_file():
+                return episode
+        except OSError:
+            # An offline or inaccessible location must not hide other playable files.
+            continue
+    return None
+
+
 def episode_chips(episode: Episode, kinds: Mapping[int, str], multiple_seasons: bool,
-                  folder_filter: str | None, named_by_selector: bool = False) -> list[str]:
+                  folder_filter: str | None, named_by_selector: bool = False,
+                  dominant: Mapping[str, str] | None = None) -> list[str]:
     chips: list[str] = []
     season = season_number(episode)
     # The unwatched side often holds only a later season, so name it there too.
     show_season = multiple_seasons or (folder_filter == "downloads" and season > 1)
     if season and show_season and not named_by_selector:
         chips.append(f"{kinds.get(season, 'Season')} {season}")
-    if episode["height"]:
-        chips.append(resolution_badge(int(episode["height"])))
-    for field in ("video_codec", "audio_codec"):
-        if episode.get(field):
-            chips.append(codec_badge(str(episode[field])))
-    if episode["duration_seconds"]:
-        chips.append(f"{round(episode['duration_seconds'] / 60)}m")
+    for field, value in technical_specs(episode).items():
+        if not dominant or dominant.get(field) != value:
+            chips.append(value)
+    if duration := duration_fact(episode.get("duration_seconds")):
+        chips.append(duration)
     return chips
 
 
@@ -310,6 +361,13 @@ class DetailHeroMixin:
         self.counts_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
         self.counts_label.add_css_class("hero-meta")
         self.hero_info.append(self.counts_label)
+        self.specs_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
+        self.specs_label.add_css_class("hero-meta")
+        self.hero_info.append(self.specs_label)
+        self.resume_button = Gtk.Button(label="Play", halign=Gtk.Align.START)
+        self.resume_button.add_css_class("hero-watch-button")
+        self.resume_button.connect("clicked", self._primary_playback)
+        self.hero_info.append(self.resume_button)
 
     def _build_tag_bar(self) -> Gtk.FlowBox:
         chips = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
@@ -491,6 +549,7 @@ class EpisodeTile:
         self._duration_seconds = float(duration) if duration else None
         self._thumbnail_requested = False
         self._thumbnail_shown = False
+        self.on_play = on_play
 
         self.widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
                               hexpand=True, valign=Gtk.Align.START)
@@ -633,6 +692,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._playback_sessions: dict[tuple[str, str], object] = {}
         self._saved_progress = None
         self._resume_episode = None
+        self._default_episode = None
         self._episode_metadata_generation = 0
         self._metadata_detail_generation = 0
         self._episode_title_labels: dict[tuple[int, int], list[Gtk.Label]] = {}
@@ -703,10 +763,6 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.progress_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
         self.progress_label.add_css_class("dim-label")
         progress_row.append(self.progress_label)
-        self.resume_button = Gtk.Button(label="Resume")
-        self.resume_button.add_css_class("hero-watch-button")
-        self.resume_button.connect("clicked", self._resume_playback)
-        progress_row.append(self.resume_button)
         body.append(progress_row)
         self.episodes_heading = Gtk.DropDown(model=Gtk.StringList.new([]))
         self.episodes_heading.add_css_class("episode-season-selector")
@@ -728,6 +784,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             valign=Gtk.Align.START,
         )
         self.episodes.add_css_class("episode-grid")
+        self.episodes.set_activate_on_single_click(True)
+        self.episodes.connect("child-activated", self._on_episode_activated)
         body.append(self.episodes)
         return body
 
@@ -757,6 +815,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite = bool(data.anime["favorite"])
         self._update_favorite_button()
         self._populate_episodes(data.episodes, folder_filter)
+        self._default_episode = default_playback_episode(data.episodes)
         self._saved_progress, self._resume_episode = data.progress, data.resume_episode
         self._show_saved_progress()
         self._request_episode_titles(data, anime_id)
@@ -773,6 +832,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._reset_hero()
         self._set_playback_status("")
         self._saved_progress = self._resume_episode = None
+        self._default_episode = None
+        self.specs_label.set_visible(False)
         self._show_saved_progress()
         while child := self.episodes.get_first_child():
             self.episodes.remove(child)
@@ -822,6 +883,18 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
     def _populate_episodes(self, episodes: Sequence[Mapping[str, object]],
                            folder_filter: str | None) -> None:
+        dominant = dominant_specs(episodes)
+        facts = [dominant[field] for field in ("height", "video_codec", "audio_codec")
+                 if field in dominant]
+        single_movie = len(episodes) == 1 and bool(episodes[0]["is_movie"])
+        if single_movie and (duration := duration_fact(episodes[0].get("duration_seconds"))):
+            facts.append(duration)
+        self.specs_label.set_label(" · ".join(facts))
+        self.specs_label.set_visible(bool(facts))
+        if single_movie:
+            self._configure_episode_selector([], 0)
+            self.episodes_heading.set_visible(False)
+            return
         layout = build_episode_layout(episodes)
         self._configure_episode_selector(layout.choices, layout.default_index(
             self._episode_selection_by_title.get(self.anime_id)))
@@ -835,7 +908,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             # When the drop-down already says "Season 1", the tiles need not repeat it.
             named = layout.needs_selector and group == season_number(episode)
             self._add_episode_tile(episode, group, episode_chips(
-                episode, kinds, multiple_seasons, folder_filter, named))
+                episode, kinds, multiple_seasons, folder_filter, named, dominant))
         self.episodes_heading.set_visible(layout.needs_selector)
         self._apply_episode_selection()
 
@@ -857,6 +930,12 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             flow_child.set_hexpand(True)
             tile.flow_child = flow_child
             self._episode_tiles.append(tile)
+
+    def _on_episode_activated(self, _box: Gtk.FlowBox, child: Gtk.FlowBoxChild) -> None:
+        for tile in self._episode_tiles:
+            if tile.flow_child is child:
+                tile.on_play()
+                break
 
     def _configure_episode_selector(self, choices: list[tuple[GroupKey, str]],
                                     selected: int) -> None:
@@ -965,10 +1044,34 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def _show_saved_progress(self) -> None:
         self.progress_label.set_label(progress_description(self._saved_progress))
         progress = self._saved_progress
-        can_resume = bool(progress and progress.get("available") and self._resume_episode
-                          and progress.get("position_ms") is not None
-                          and int(progress["position_ms"]) > 0 and not progress.get("completed"))
-        self.resume_button.set_visible(can_resume)
+        can_resume = self._can_resume_playback()
+        if can_resume:
+            item = ""
+            if progress.get("item_kind") == "episode":
+                season = progress.get("season_number")
+                number = progress.get("episode_number")
+                if number is not None:
+                    item = f" S{season if season is not None else 1} E{number}"
+            self.resume_button.set_label(f"Resume{item}")
+        else:
+            self.resume_button.set_label("Play")
+        self.resume_button.set_sensitive(bool(can_resume or self._default_episode))
+
+    def _can_resume_playback(self) -> bool:
+        progress = self._saved_progress
+        return bool(progress and progress.get("available") and self._resume_episode
+                    and progress.get("position_ms") is not None
+                    and int(progress["position_ms"]) > 0 and not progress.get("completed"))
+
+    def _primary_playback(self, button: Gtk.Button) -> None:
+        if self._can_resume_playback():
+            self._resume_playback(button)
+            return
+        episode = self._default_episode
+        if episode:
+            self._play_episode(None, int(episode["episode_id"]), str(episode["relative_path"]),
+                               str(episode["location_id"]), str(episode["root_path"]),
+                               int(episode["media_file_id"]))
 
     def _resume_playback(self, _button: Gtk.Button) -> None:
         episode, progress = self._resume_episode, self._saved_progress

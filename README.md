@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v2.7** (Commit-027).
+Current version: **v2.8** (Commit-028).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Animated Movies is a separate folder within the Movies library.
 
@@ -32,7 +32,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Artwork | Equal padding on all four sides, or edge-to-edge artwork | Implemented and verified in M3 |
 | Animation folders | Cartoon series → Cartoons; non-Anime animated films → Animated Movies; preserve Watched/Unwatched placement; Anime stays in Anime | Confirmed; reviewed migration pending |
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
-| Navigation | Top- and left-aligned sidebar, even spacing, maintenance actions moved to Settings | Implemented and verified in M2 |
+| Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
 M1 through M5 are implemented. Fonts, navigation, Settings maintenance controls,
 shared title-card rules, and the user-managed Watching list are active.
@@ -63,6 +63,18 @@ Verification: **165 tests passed** with display-backed GTK checks and temporary 
 D1 is implemented: shared colors follow the application accent, rankings use theme-aware gold, Watching cards show progress on artwork and use an accessible overflow action, and browse cards omit storage details except where storage is the point. Detail controls, metadata chips, library naming, activity status and sidebar icons have been refined. Watching membership and file placement remain unchanged. Remove is direct: the existing repository cannot restore a removed entry with its original identity and date, so an inaccurate Undo is not offered.
 
 Verification: 131 automated tests passed, including display-backed GTK tests using temporary data. Fixture screenshots cover light and dark, four bundled fonts, 100% and 150% text size, and the requested page and activity states. A token-override test checks two accent colors without modifying desktop settings; switching the real GNOME accent and exercising the changes with the user's live library remain unverified.
+
+### D2 — Structure
+
+- The sidebar has one entry per library. Its page header provides Watched/Unwatched controls, Sort and a pressed-state Favorites toggle. Each library remembers its last side, older selections migrate, and opening a title selects its actual library and available side. Both sides retain their separate card layouts and scroll state.
+- Shared page headers identify destinations, including Settings and the Years placeholder. Search remains available throughout the app: library, Watching, Studios and Genres filter locally; other pages open title results across all libraries. Ctrl+F and `/` focus search, while `/` remains editable text inside fields. Search queries use a separate worker from optional artwork work, and stale results are ignored.
+- Title details offer Play or an item-labelled Resume action. Single-file movies use the hero action and a technical facts line; other files retain fully activatable tiles. Common specs appear once, outliers stay on tiles, and completion is not inferred for individual episodes.
+- Studios and Genres default to title-count order with a Name option. Hide Single-Title Studios starts on and can be switched off. Studios use cached luminance to choose logo plates or compact text-only cards; genre icons follow the theme without merging genre names.
+- Settings library rows show the path or Not set, Choose…, and an overflow menu for Edit Path and Reset. Edits retain the existing independent Apply behavior. Settings remains an in-window page.
+
+Home's existing fixed layout still requires a wider window at 150% text and belongs to D3. The Years destination still has placeholder content; D2 supplies its shared header. The new structure has not been exercised against the user's live library.
+
+D2 verification: **198 tests passed**, including display-backed GTK checks using temporary data. Coverage includes remembered/migrated library sides, deep links, keyboard and search routing, stale queries, Favorites parity, dominant media specifications, hero playback actions, movie layouts, directory counts and artwork tokens. Fixture screenshots were inspected in both themes and all four fonts; changed destination layouts were checked at 1120×520 with 150% text, and detail/directory content also at 100%. No live media, settings or databases were modified.
 
 ### M1 delivery
 

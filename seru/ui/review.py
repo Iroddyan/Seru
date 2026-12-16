@@ -12,6 +12,7 @@ from ..database.corrections import save_file_correction, saved_file_corrections
 from ..config.settings import LIBRARY_LABELS
 from ..library.scanner import LibraryScanner
 from .library_background import run_in_pool
+from .page_header import PageHeader
 
 
 class ScanReviewPage(Gtk.Box):
@@ -19,10 +20,9 @@ class ScanReviewPage(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.database_path = database_path
         self.on_changed = on_changed
-        self.count_label = Gtk.Label(xalign=0, margin_top=18, margin_bottom=8,
-                                     margin_start=18, margin_end=18)
-        self.count_label.add_css_class("dim-label")
-        self.append(self.count_label)
+        self.header = PageHeader("Review")
+        self.count_label = self.header.subtitle
+        self.append(self.header)
         self.stack = Gtk.Stack(vexpand=True)
         self.list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.list_box.add_css_class("boxed-list")

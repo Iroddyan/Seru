@@ -13,6 +13,7 @@ from .library_data import open_repository
 from .library_format import format_size
 from .library_gi import Adw, Gdk, GLib, Gtk, Pango
 from .library_style import WIDE_CARD_WIDTH, WIDE_POSTER_H, WIDE_POSTER_W
+from .page_header import PageHeader
 
 _SORT_OPTIONS = (("Title", "title"), ("Recently Added", "recent"),
                  ("Most Episodes", "episodes"), ("Largest", "size"))
@@ -139,22 +140,21 @@ class DownloadsLibraryPage(Gtk.Box):
         self._scroll_positions: dict[str, float] = {}
         self._last_location_id = self.location_id
 
-        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
-                           margin_top=12, margin_bottom=8, margin_start=18, margin_end=18)
-        self.count_label = Gtk.Label(xalign=0, hexpand=True)
-        self.count_label.add_css_class("dim-label")
-        controls.append(self.count_label)
+        self.header = PageHeader("Library")
+        controls = self.header.actions
+        self.count_label = self.header.subtitle
         controls.append(Gtk.Label(label="Sort"))
         self.sort_dropdown = Gtk.DropDown(model=Gtk.StringList.new(
             [label for label, _key in _SORT_OPTIONS]
         ))
+        self.sort_dropdown.update_property([Gtk.AccessibleProperty.LABEL], ["Sort titles"])
         self.sort_dropdown.connect("notify::selected", self._on_sort_changed)
         controls.append(self.sort_dropdown)
         self.favorites_toggle = Gtk.ToggleButton(label="Favorites")
         self.favorites_toggle.set_tooltip_text("Show favorites only")
         self.favorites_toggle.connect("toggled", self._on_favorites_toggled)
         controls.append(self.favorites_toggle)
-        self.append(controls)
+        self.append(self.header)
 
         self.poster_grid = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,

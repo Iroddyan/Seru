@@ -27,6 +27,7 @@ from .library import format_size, poster_card
 from ..presentation.wording import DESTINATIONS
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
+from .page_header import PageHeader
 
 # Home fills the window like the library pages (same 18px inset) and only clamps on
 # very wide displays. The threshold sits just under the maximum because Adw.Clamp eases
@@ -1044,6 +1045,7 @@ class HomePage(Gtk.ScrolledWindow):
         finally:
             repository.close()
 
+        self.content.append(PageHeader("Home", inset=False))
         name = (self.display_name or "").strip()
         if overview["titles"] == 0:
             self.content.append(Adw.StatusPage(

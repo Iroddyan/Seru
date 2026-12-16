@@ -10,6 +10,7 @@ from gi.repository import Adw, Gtk
 
 from ..database.repository import LibraryRepository
 from .library import format_size
+from .page_header import PageHeader
 
 
 EPISODE_MINUTES = 24
@@ -55,11 +56,16 @@ class StatisticsPage(Gtk.ScrolledWindow):
 
     def reload(self) -> None:
         self._clear(self.content)
+        self.header = PageHeader("Statistics", inset=False)
+        self.content.append(self.header)
         repository = LibraryRepository(self.database_path)
         try:
             summary, codecs, resolutions = repository.library_statistics(self.location_id, "watched")
         finally:
             repository.close()
+
+        count = summary["titles"]
+        self.header.subtitle.set_label(f"{count} title{'s' if count != 1 else ''}")
 
         if summary["titles"] == 0:
             self.content.append(Adw.StatusPage(

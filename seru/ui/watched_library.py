@@ -45,7 +45,7 @@ class WatchedLibraryPage(LibraryPageBase):
         _install_grid_css()
         grid = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,
-            min_children_per_line=6,
+            min_children_per_line=1,
             max_children_per_line=30,
             row_spacing=12,
             column_spacing=12,

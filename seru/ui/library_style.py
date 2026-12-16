@@ -41,6 +41,9 @@ button.metadata-link,
 button.metadata-link:hover,
 button.metadata-link:active { min-height: 0; padding: 0; background: transparent; box-shadow: none; }
 button.metadata-link { color: @accent_color; }
+.hero-on-art button.metadata-link,
+.hero-on-art button.metadata-link:hover,
+.hero-on-art button.metadata-link:active { color: white; background-color: alpha(black, 0.65); border-radius: 5px; padding: 2px 6px; }
 button.metadata-link.rating-link { color: @seru_gold; }
 .hero-on-art button.metadata-link.rating-link { color: @seru_gold_fill; }
 .poster-card.rating-highlight { border: 3px solid @accent_bg_color; box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.45); }
@@ -69,7 +72,7 @@ button.poster-card { border-radius: 12px; padding: 0; }
 .episode-title { font-size: 14px; font-weight: 600; min-height: 36px; }
 .episode-play { min-width: 26px; min-height: 26px; padding: 0; }
 .episode-thumbnail-placeholder { background-color: alpha(@headerbar_bg_color, 0.75); color: alpha(@window_fg_color, 0.55); }
-.episode-chip { background-color: alpha(@headerbar_bg_color, 0.9); border-radius: 999px; padding: 1px 4px; font-size: 9px; }
+.episode-chip { background-color: alpha(@headerbar_bg_color, 0.9); border-radius: 999px; padding: 1px 4px; font-size: 11px; }
 .episode-state { font-size: 11px; color: alpha(@window_fg_color, 0.72); }
 .episode-progress trough { min-height: 3px; border-radius: 99px; }
 .episode-progress progress { min-height: 3px; border-radius: 99px; background-color: @accent_bg_color; }

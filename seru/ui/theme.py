@@ -6,6 +6,19 @@ from .library_gi import Adw, Gdk, Gtk
 _provider = None
 _style_manager = None
 
+_SYMBOLIC_INK_DARK = "#f2f2f2"
+_SYMBOLIC_INK_LIGHT = "#202024"
+
+
+def recolor_symbolic_svg(markup: str, *, dark: bool) -> str:
+    """Apply the theme's foreground token to bundled monochrome SVG artwork.
+
+    The genre set contains both explicit black strokes and currentColor fills.
+    Recolor both through the same token so their contrast stays consistent.
+    """
+    ink = _SYMBOLIC_INK_DARK if dark else _SYMBOLIC_INK_LIGHT
+    return markup.replace("#000000", ink).replace("currentColor", ink)
+
 
 def install_theme() -> None:
     global _provider, _style_manager
@@ -26,6 +39,8 @@ def install_theme() -> None:
             @define-color seru_gold_fg #241900;
             @define-color seru_scrim_dark rgba(16, 19, 24, 0.72);
             @define-color seru_scrim_mid rgba(16, 19, 24, 0.46);
+            @define-color seru_logo_plate_light #f4f4f4;
+            @define-color seru_logo_plate_dark #202024;
         ''')
 
     _style_manager.connect('notify::dark', update)

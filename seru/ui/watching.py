@@ -12,6 +12,7 @@ from .library_cards import poster_card, unavailable_title_card
 from .library_data import open_repository
 from .library_gi import Adw, Gtk, Pango
 from .playback_progress import progress_description
+from .page_header import PageHeader
 
 
 def watching_task(database_path: Path, work: Callable, done: Callable) -> None:
@@ -131,22 +132,15 @@ class WatchingPage(Gtk.Box):
         self._generation = 0
         self._closed = False
         self._busy_ids = set()
-        header = Gtk.Box(spacing=12, margin_start=18, margin_end=18, margin_top=18)
-        title = Gtk.Label(label="Watching", xalign=0, hexpand=True)
-        title.add_css_class("title-1")
-        header.append(title)
+        self.header = PageHeader("Watching", "Titles you’re watching.")
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Watching")
         refresh.connect("clicked", lambda *_: self.reload())
-        header.append(refresh)
+        self.header.actions.append(refresh)
         self.add_button = Gtk.Button(label="Add Titles…")
         self.add_button.add_css_class("suggested-action")
         self.add_button.connect("clicked", lambda *_: self.open_picker())
-        header.append(self.add_button)
-        self.append(header)
-        description = Gtk.Label(label="Titles you’re watching. You manage this list.", xalign=0, wrap=True,
-                                margin_start=18, margin_end=18)
-        description.add_css_class("dim-label")
-        self.append(description)
+        self.header.actions.append(self.add_button)
+        self.append(self.header)
         controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
                                min_children_per_line=1, max_children_per_line=4,
                                column_spacing=12, row_spacing=8, margin_start=14, margin_end=14)

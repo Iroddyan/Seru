@@ -27,12 +27,12 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; D1 visual foundations and D2 navigation, headers, search and detail structure. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. |
 | Pending | M6 reviewed cartoon/animated-film migration, cross-library association integration, and any agreed Mark as Watched workflow; M7 browsing and stabilization. |
 | Suggested, not yet approved | Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
-The recent poster-first redesign, consolidated navigation, Up Next hero, purple palette, and alternative font families are design recommendations, not implemented or approved decisions. Existing historical validation counts below describe the checks run at the time, not a fresh test result.
+The implemented redesign follows the D1 and D2 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home/Watching hero work remains D3; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
 
 ## Decisions for this cycle
 
@@ -298,7 +298,13 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **Settings verification:** 165 tests passed with display-backed GTK checks and temporary data. Checks cover selection and keyboard activation, section deep links, applying library locations, background refresh, and Basic/Library scrolling in a short window at 150% text size. No live settings, databases or media were changed during validation.
 
-**D2 and D3: Planned.** Apart from the early Settings page change above, they remain separate phases and are not implied by D1. M6 must integrate and validate the M5 safeguards before file moves; M7 stabilization checks apply throughout the design work.
+**D2 — Structure: Implemented.** One sidebar row per library, remembered Watched/Unwatched switches, migrated selections, consistent shared page headers, pressed Favorites controls and cross-library deep links are active. Search is visible throughout the app, using scoped filters on list pages and all-library title results elsewhere, with Ctrl+F and `/` shortcuts, an independent query worker and stale-result protection. Detail pages have Play/Resume, single-file movie facts and activatable episode tiles with common specs consolidated. Studios and Genres sort by count by default, retain Name sorting, show counts and use legible artwork; Studios starts with single-title studios hidden, with a visible toggle. This default is the implementation decision for the requested phase. Library-path settings use Choose and Edit/Reset overflow controls. The [D2 scope](seru-redesign-phase-2-structure.md) and detail-page contract are current.
+
+**D2 limits:** Home's existing fixed layout still requires 1457–1590 px at 150% text, depending on font; its layout belongs to D3. Years remains a placeholder with a shared header. No real media was moved and no live settings or databases were modified for validation. No per-episode watched state or next-episode inference was introduced.
+
+**D2 verification:** 198 tests passed with display access and temporary data. Existing M2 selection, keyboard and short-sidebar tests were updated for the single library list; new checks cover side persistence/migration, cross-library deep links, scoped/global search and stale responses, search independence from artwork workers, Favorites parity, common/outlier specs, hero/file activation, studio/genre counts and logo/icon handling. Fixture screenshots cover both themes and all four fonts, with changed destination layouts at 1120×520 and 150% text, plus detail/directory content at 100%. Home's remaining wide layout is recorded separately above. The user's live library was not exercised.
+
+**D3: Planned.** M6 must integrate and validate the M5 safeguards before file moves; M7 stabilization checks apply throughout the design work.
 
 ## Acceptance criteria
 

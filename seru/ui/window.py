@@ -24,6 +24,8 @@ from .home import HomePage
 from .personal_favorites import PersonalFavoritesPage
 from .rankings import RankingsPage
 from .genres import GenresPage
+from .global_search import GlobalSearchPage
+from .page_header import PageHeader
 from .library import AnimeDetailPage
 from .library_data import open_repository
 from .downloads_library import (DownloadsLibraryPage,
@@ -78,6 +80,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self._deferred_paths: dict[tuple[str, str, str], set[Path]] = {}
         self._watchers: dict[str, LibraryWatcher] = {}
         self._building_setup = not bool(self.settings.data.get("display_name"))
+        self._global_search_origin: str | None = None
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -156,6 +159,10 @@ class SeruWindow(Adw.ApplicationWindow):
             self.database_path, self.show_title, self._library_favorites_changed,
             self.show_personal_favorites,
         )
+        self._syncing_side_switch = True
+        for page in (self.watched_library_page, self.downloads_library_page):
+            self._create_side_switch(page)
+        self._syncing_side_switch = False
         self.detail_page = AnimeDetailPage(
             self.database_path, Path("/"), self.show_active_view, self.show_tag_page,
             on_open_personal_favorites=self.show_personal_favorites,
@@ -164,6 +171,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.database_path, self.show_title, self._tag_page_back,
             self.show_personal_favorites,
         )
+        self.global_search_page = GlobalSearchPage(
+            self.database_path, self.show_title, self.show_personal_favorites)
         self.statistics_page = StatisticsPage(self.database_path)
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
@@ -172,7 +181,7 @@ class SeruWindow(Adw.ApplicationWindow):
             on_fetch_details=lambda: self._open_settings(section="maintenance"),
             on_open_personal_favorites=self.show_personal_favorites)
         self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
-        self.genres_page = GenresPage(self.show_tag_page)
+        self.genres_page = GenresPage(self.show_tag_page, self.database_path)
         self.personal_favorites_page = PersonalFavoritesPage(
             self.database_path, self.show_title, self.show_personal_favorites,
         )
@@ -183,6 +192,10 @@ class SeruWindow(Adw.ApplicationWindow):
             title="Coming soon", description="This section is a placeholder for now.",
             icon_name="view-list-symbolic",
         )
+        self.placeholder_header = PageHeader("Years")
+        placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        placeholder.append(self.placeholder_header)
+        placeholder.append(self.placeholder_page)
         self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
         self._watching_busy = set()
         self._closing = False
@@ -192,6 +205,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.downloads_library_page, "downloads-library")
         self.stack.add_named(self.detail_page, "detail")
         self.stack.add_named(self.tag_results_page, "tag-results")
+        self.stack.add_named(self.global_search_page, "global-search")
         self.stack.add_named(self.statistics_page, "statistics")
         self.stack.add_named(self.studios_page, "studios")
         self.stack.add_named(self.home_page, "home")
@@ -200,7 +214,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.genres_page, "genres")
         self.stack.add_named(self.personal_favorites_page, "personal-favorites")
         self.stack.add_named(self.rankings_page, "rankings")
-        self.stack.add_named(self.placeholder_page, "placeholder")
+        self.stack.add_named(placeholder, "placeholder")
         self.toasts = Adw.ToastOverlay(child=toolbar)
         self.set_content(self.toasts)
 
@@ -211,7 +225,7 @@ class SeruWindow(Adw.ApplicationWindow):
             self.activity_button.set_visible(False)
         else:
             self._build_navigation(toolbar)
-            self._select_library(str(self.settings.data.get("last_library", "anime")), scan=False)
+            self._select_library(self._restored_library(), scan=False)
             self._reset_watchers()
             if self.settings.data.get("scan_on_startup", True):
                 self._start_startup_scans()
@@ -220,6 +234,16 @@ class SeruWindow(Adw.ApplicationWindow):
 
     def _on_key_pressed(self, _controller: Gtk.EventControllerKey, keyval: int,
                         _keycode: int, _state: Gdk.ModifierType) -> bool:
+        ctrl = bool(_state & Gdk.ModifierType.CONTROL_MASK)
+        other_modifiers = _state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)
+        focus = self.get_focus()
+        slash = keyval == Gdk.KEY_slash and not ctrl and not other_modifiers
+        if (ctrl and not other_modifiers and keyval in (Gdk.KEY_f, Gdk.KEY_F)) or (
+                slash and not isinstance(focus, (Gtk.Editable, Gtk.TextView))):
+            if self.search.get_visible():
+                self.search.grab_focus()
+                return True
+            return False
         if keyval != Gdk.KEY_F11:
             return False
         if self.is_fullscreen():
@@ -271,7 +295,9 @@ class SeruWindow(Adw.ApplicationWindow):
         personal_row = self._navigation_row(DESTINATIONS["personal-favorites"], "starred-symbolic")
         personal_row.view_name = "personal-favorites"
         self.home_navigation.append(personal_row)
+        self.home_navigation.connect("row-activated", self._activate_selected_navigation)
         sidebar_content.append(self.home_navigation)
+        sidebar_content.append(Gtk.Separator())
 
         self.library_navigation = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.library_navigation.add_css_class("navigation-sidebar")
@@ -283,23 +309,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.library_navigation.append(row)
             self.library_rows[kind] = row
         self.library_navigation.connect("row-selected", self._on_library_row_selected)
-        self.watched_expander = self._sidebar_expander(DESTINATIONS["watched"], self.library_navigation,
-                                                       expanded=True)
-        sidebar_content.append(self.watched_expander)
-
-        self.download_navigation = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
-        self.download_navigation.add_css_class("navigation-sidebar")
-        self._syncing_download_navigation = False
-        self.download_rows = {}
-        for kind in LIBRARY_TYPES:
-            row = self._navigation_row(DESTINATIONS[kind])
-            row.library_kind = kind
-            self.download_navigation.append(row)
-            self.download_rows[kind] = row
-        self.download_navigation.connect("row-selected", self._on_download_row_selected)
-        self.downloads_expander = self._sidebar_expander(DESTINATIONS["downloads"],
-                                                         self.download_navigation, expanded=False)
-        sidebar_content.append(self.downloads_expander)
+        self.library_navigation.connect("row-activated", self._activate_selected_library)
+        sidebar_content.append(self.library_navigation)
         sidebar_content.append(Gtk.Separator())
 
         navigation = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -317,12 +328,15 @@ class SeruWindow(Adw.ApplicationWindow):
             navigation.append(row)
             self.navigation_rows[view] = row
         navigation.connect("row-selected", self._on_navigation_selected)
+        navigation.connect("row-activated", self._activate_selected_navigation)
         self.navigation_rows["home"] = home_row
         self.navigation_rows["watching"] = watching_row
         self.navigation_rows["personal-favorites"] = personal_row
         sidebar_content.append(navigation)
-        sidebar_content.append(Gtk.Separator())
-
+        statistics = self._navigation_row(DESTINATIONS["statistics"], "utilities-system-monitor-symbolic")
+        statistics.view_name = "statistics"
+        navigation.append(statistics)
+        self.navigation_rows["statistics"] = statistics
         self.review_row = self._navigation_row(DESTINATIONS["review"], "dialog-warning-symbolic")
         self.review_row.view_name = "review"
         self.review_badge = Gtk.Label()
@@ -332,12 +346,10 @@ class SeruWindow(Adw.ApplicationWindow):
         self.review_row.set_visible(False)
         navigation.append(self.review_row)
         self.navigation_rows["review"] = self.review_row
-        for view, label, icon in (
-            ("statistics", DESTINATIONS["statistics"], "utilities-system-monitor-symbolic"),
-            ("settings", DESTINATIONS["settings"], "emblem-system-symbolic"),
-        ):
+        for view, label, icon in (("settings", DESTINATIONS["settings"], "emblem-system-symbolic"),):
             row = self._navigation_row(label, icon)
             row.view_name = view
+            row.set_header(Gtk.Separator(margin_top=8, margin_bottom=8))
             navigation.append(row)
             self.navigation_rows[view] = row
         root.append(sidebar)
@@ -369,15 +381,6 @@ class SeruWindow(Adw.ApplicationWindow):
         row.update_property([Gtk.AccessibleProperty.LABEL], [title])
         return row
 
-    @staticmethod
-    def _sidebar_expander(title: str, rows: Gtk.ListBox, *, expanded: bool) -> Gtk.Expander:
-        expander = Gtk.Expander(expanded=expanded)
-        label = Gtk.Label(label=title, xalign=0, margin_start=8)
-        label.add_css_class("heading")
-        expander.set_label_widget(label)
-        expander.set_child(rows)
-        return expander
-
     def _setup_completed(self) -> None:
         self._building_setup = False
         self._build_navigation(self.get_content())
@@ -385,49 +388,98 @@ class SeruWindow(Adw.ApplicationWindow):
         self._reset_watchers()
         self._start_startup_scans()
 
+    @staticmethod
+    def _normalize_side(side: object) -> str:
+        return "downloads" if side in ("downloads", "unwatched") else "watched"
+
+    def _restored_library(self) -> str:
+        """Restore old kind-only settings and tolerate older kind/side selections."""
+        selection = self.settings.data.get("last_selection", self.settings.data.get("last_library", "anime"))
+        side = None
+        if isinstance(selection, (list, tuple)) and len(selection) == 2:
+            kind, side = selection
+        elif isinstance(selection, dict):
+            kind = selection.get("library", selection.get("kind", "anime"))
+            side = selection.get("side")
+        else:
+            kind = selection
+        kind = kind if isinstance(kind, str) and kind in LIBRARY_TYPES else "anime"
+        sides = self.settings.data.get("library_sides")
+        if not isinstance(sides, dict):
+            sides = {}
+        self.settings.data["library_sides"] = {
+            key: self._normalize_side(value) for key, value in sides.items() if key in LIBRARY_TYPES
+        }
+        if side is not None and kind not in self.settings.data["library_sides"]:
+            self.settings.data["library_sides"][kind] = self._normalize_side(side)
+        self.settings.data.pop("last_selection", None)
+        return kind
+
+    def _remember_side(self, kind: str, side: str) -> None:
+        sides = self.settings.data.get("library_sides")
+        if not isinstance(sides, dict):
+            sides = {}
+            self.settings.data["library_sides"] = sides
+        if sides.get(kind) != side:
+            sides[kind] = side
+            self.settings.save()
+
+    def _create_side_switch(self, page: Gtk.Widget) -> None:
+        page.side_switch = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        page.side_switch.add_css_class("linked")
+        page.watched_toggle = Gtk.ToggleButton(label="Watched")
+        page.unwatched_toggle = Gtk.ToggleButton(label="Unwatched")
+        page.unwatched_toggle.set_group(page.watched_toggle)
+        for button, side in ((page.watched_toggle, "watched"), (page.unwatched_toggle, "downloads")):
+            button.connect("toggled", self._on_side_toggled, side)
+            page.side_switch.append(button)
+        page.watched_toggle.set_active(True)
+        page.header.actions.prepend(page.side_switch)
+
+    def _on_side_toggled(self, button: Gtk.ToggleButton, side: str) -> None:
+        if not self._syncing_side_switch and button.get_active():
+            self.show_collection(side, self.favorites_only)
+
+    def _sync_side_switches(self, side: str) -> None:
+        self._syncing_side_switch = True
+        try:
+            for page in (self.watched_library_page, self.downloads_library_page):
+                button = page.unwatched_toggle if side == "downloads" else page.watched_toggle
+                button.set_active(True)
+        finally:
+            self._syncing_side_switch = False
+
     def _select_library_row(self, kind: str, group: str = "watched") -> None:
         if not hasattr(self, "library_navigation"):
             return
-        is_downloads = group == "downloads"
         self._syncing_navigation = True
         self.home_navigation.select_row(None)
         self.navigation.select_row(None)
         self._syncing_navigation = False
-        rows = self.download_rows if is_downloads else self.library_rows
-        row = rows.get(kind)
+        row = self.library_rows.get(kind)
         if row is None:
             return
-        if is_downloads:
-            self._syncing_library_navigation = True
-            self.library_navigation.select_row(None)
-            self._syncing_library_navigation = False
-            self._syncing_download_navigation = True
-            self.download_navigation.select_row(row)
-            self._syncing_download_navigation = False
-            self.downloads_expander.set_expanded(True)
-        else:
-            self._syncing_download_navigation = True
-            self.download_navigation.select_row(None)
-            self._syncing_download_navigation = False
-            self._syncing_library_navigation = True
-            self.library_navigation.select_row(row)
-            self._syncing_library_navigation = False
-            self.watched_expander.set_expanded(True)
+        self._syncing_library_navigation = True
+        self.library_navigation.select_row(row)
+        self._syncing_library_navigation = False
 
     def _on_library_row_selected(self, _box: Gtk.ListBox, row: Adw.ActionRow | None) -> None:
         if self._syncing_library_navigation or row is None:
             return
+        self._end_global_search(clear_query=True)
         self._select_library(str(row.library_kind), scan=True)
 
-    def _on_download_row_selected(self, _box: Gtk.ListBox, row: Adw.ActionRow | None) -> None:
-        if self._syncing_download_navigation or row is None:
-            return
-        self._select_library(str(row.library_kind), scan=True, navigation_group="downloads")
+    def _activate_selected_library(self, box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        if self.stack.get_visible_child_name() in {"detail", "tag-results", "global-search"}:
+            self._on_library_row_selected(box, row)
 
     def _select_library(self, kind: str, scan: bool = False,
-                        navigation_group: str = "watched") -> None:
+                        navigation_group: str | None = None) -> None:
         if kind not in LIBRARY_TYPES:
             kind = "anime"
+        sides = self.settings.data.get("library_sides", {})
+        saved_side = sides.get(kind) if isinstance(sides, dict) else None
+        navigation_group = self._normalize_side(navigation_group if navigation_group is not None else saved_side)
         self.library_type = kind
         # Query by library type so every configured root of that library is included.
         self.location_id = kind
@@ -437,6 +489,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self.settings.save()
         self._select_library_row(kind, navigation_group)
         title = LIBRARY_LABELS[kind]
+        self.watched_library_page.header.set_title(title)
+        self.downloads_library_page.header.set_title(title)
         name = self.settings.data.get("display_name", "")
         self.window_title.set_title("Seru")
         self.window_title.set_subtitle(str(name) if name else "")
@@ -535,6 +589,8 @@ class SeruWindow(Adw.ApplicationWindow):
     def show_collection(self, folder_filter: str | None, favorites_only: bool) -> None:
         side = "downloads" if folder_filter == "downloads" else "watched"
         self.active_view, self.folder_filter, self.favorites_only = "library", side, favorites_only
+        self._remember_side(self.library_type, side)
+        self._sync_side_switches(side)
         if not favorites_only:
             self._select_library_row(self.library_type, side)
         self.search.set_visible(True)
@@ -564,9 +620,6 @@ class SeruWindow(Adw.ApplicationWindow):
         self._syncing_library_navigation = True
         self.library_navigation.select_row(None)
         self._syncing_library_navigation = False
-        self._syncing_download_navigation = True
-        self.download_navigation.select_row(None)
-        self._syncing_download_navigation = False
         self._syncing_navigation = True
         self.home_navigation.select_row(None)
         self.navigation.select_row(None)
@@ -593,12 +646,24 @@ class SeruWindow(Adw.ApplicationWindow):
             side = repository.title_side(title_id, collection)
         finally:
             repository.close()
-        self.search.set_visible(False)
+        self.library_type = title_library
+        self.location_id = title_library
+        self.library_roots = self.settings.library_paths(title_library)
+        self.library_root = self.library_roots[0] if self.library_roots else None
+        self.folder_filter = side
+        self.settings.data["last_library"] = title_library
+        self._remember_side(title_library, side)
+        self.settings.save()
+        self.watched_library_page.location_id = title_library
+        self.downloads_library_page.location_id = title_library
+        self.watched_library_page.header.set_title(LIBRARY_LABELS[title_library])
+        self.downloads_library_page.header.set_title(LIBRARY_LABELS[title_library])
+        self._sync_side_switches(side)
+        self.search.set_visible(True)
         self.detail_page.location_id = title_library
         roots = self.settings.library_paths(title_library)
         self.detail_page.library_root = roots[0] if roots else Path("/")
-        if self.active_view != "tag":
-            self._select_library_row(title_library, side)
+        self._select_library_row(title_library, side)
         self.detail_page.show_anime(title_id, side)
         self.stack.set_visible_child_name("detail")
 
@@ -612,7 +677,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.active_view = "tag"
         self._select_library_row(self.library_type,
                                  "downloads" if self.folder_filter == "downloads" else "watched")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.tag_results_page.show_tag(tag_type, tag_value.strip(), highlight_title_id)
         self.stack.set_visible_child_name("tag-results")
 
@@ -632,8 +697,12 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_library()
 
     def show_active_view(self) -> None:
+        if self._global_search_origin and self.search.get_text().strip():
+            self.global_search_page.reload(self.search.get_text())
+            self.stack.set_visible_child_name("global-search")
+            return
         if self.active_view == "tag":
-            self.search.set_visible(False)
+            self.search.set_visible(True)
             self.tag_results_page.reload_tag()
             self.stack.set_visible_child_name("tag-results")
         elif self.active_view == "home":
@@ -649,14 +718,14 @@ class SeruWindow(Adw.ApplicationWindow):
         elif self.active_view == "genres":
             self.show_genres()
         elif self.active_view == "placeholder":
-            self.show_placeholder(self.placeholder_page.get_title())
+            self.show_placeholder(self.placeholder_header.title.get_label())
         elif self.active_view == "personal-favorites":
             self.show_personal_favorites()
         elif self.active_view == "rankings":
             self.show_rankings()
         elif self.active_view == "settings":
             self._select_navigation("settings")
-            self.search.set_visible(False)
+            self.search.set_visible(True)
             self.stack.set_visible_child_name("settings")
         else:
             self.show_collection(self.folder_filter, self.favorites_only)
@@ -664,7 +733,7 @@ class SeruWindow(Adw.ApplicationWindow):
     def show_statistics(self) -> None:
         self.active_view = "statistics"
         self._select_navigation("statistics")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.statistics_page.reload()
         self.stack.set_visible_child_name("statistics")
 
@@ -678,7 +747,7 @@ class SeruWindow(Adw.ApplicationWindow):
     def show_home(self) -> None:
         self.active_view = "home"
         self._select_navigation("home")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.home_page.reload()
         self.stack.set_visible_child_name("home")
 
@@ -727,21 +796,21 @@ class SeruWindow(Adw.ApplicationWindow):
     def show_personal_favorites(self) -> None:
         self.active_view = "personal-favorites"
         self._select_navigation("personal-favorites")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.personal_favorites_page.reload()
         self.stack.set_visible_child_name("personal-favorites")
 
     def show_rankings(self) -> None:
         self.active_view = "rankings"
         self._select_navigation("rankings")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.rankings_page.reload()
         self.stack.set_visible_child_name("rankings")
 
     def show_review(self) -> None:
         self.active_view = "review"
         self._select_navigation("review")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.review_page.reload()
         self._update_review_badge()
         self.stack.set_visible_child_name("review")
@@ -755,9 +824,11 @@ class SeruWindow(Adw.ApplicationWindow):
 
     def show_placeholder(self, title: str) -> None:
         self.active_view = "placeholder"
-        self.placeholder_page.set_title(title)
+        if title == DESTINATIONS["years"]:
+            self._select_navigation("years")
+        self.placeholder_header.set_title(title)
         self.placeholder_page.set_description("This section is a placeholder for now.")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.stack.set_visible_child_name("placeholder")
 
     def _on_navigation_selected(self, _box: Gtk.ListBox, row: Adw.ActionRow | None) -> None:
@@ -765,6 +836,7 @@ class SeruWindow(Adw.ApplicationWindow):
             return
         if row is None:
             return
+        self._end_global_search(clear_query=True)
         view = row.view_name
         if view == "home":
             self.show_home()
@@ -786,6 +858,10 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_rankings()
         elif view == "years":
             self.show_placeholder(DESTINATIONS["years"])
+
+    def _activate_selected_navigation(self, box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        if self.stack.get_visible_child_name() in {"detail", "tag-results", "global-search"}:
+            self._on_navigation_selected(box, row)
 
     def _update_review_badge(self) -> None:
         if not hasattr(self, "review_badge"):
@@ -809,17 +885,41 @@ class SeruWindow(Adw.ApplicationWindow):
             self.review_badge.remove_css_class("error")
 
     def _on_search_changed(self, _entry: Gtk.SearchEntry) -> None:
-        if self.stack.get_visible_child_name() == "watched-library":
+        visible = self.stack.get_visible_child_name()
+        query = self.search.get_text()
+        if visible == "watched-library":
             self.watched_library_page.reload(self.search.get_text(), "watched", self.favorites_only)
-        elif self.stack.get_visible_child_name() == "downloads-library":
+        elif visible == "downloads-library":
             self.downloads_library_page.reload(self.search.get_text(),
                                                 favorites_only=self.favorites_only)
-        elif self.stack.get_visible_child_name() == "studios":
+        elif visible == "studios":
             self.studios_page.reload(self.search.get_text())
-        elif self.stack.get_visible_child_name() == "watching":
+        elif visible == "watching":
             self.watching_page.set_search(self.search.get_text())
-        elif self.stack.get_visible_child_name() == "genres":
+        elif visible == "genres":
             self.genres_page.reload(self.search.get_text())
+        elif visible != "setup":
+            if query.strip():
+                if self._global_search_origin is None:
+                    self._global_search_origin = visible
+                self.global_search_page.reload(query)
+                self.stack.set_visible_child_name("global-search")
+            elif self._global_search_origin:
+                origin = self._global_search_origin
+                self._end_global_search()
+                if visible == "global-search":
+                    self.stack.set_visible_child_name(origin)
+                    destination = {"home": "home", "statistics": "statistics",
+                                   "personal-favorites": "personal-favorites", "rankings": "rankings",
+                                   "review": "review", "placeholder": "years", "settings": "settings"}.get(origin)
+                    if destination:
+                        self._select_navigation(destination)
+
+    def _end_global_search(self, *, clear_query: bool = False) -> None:
+        self._global_search_origin = None
+        self.global_search_page.cancel()
+        if clear_query:
+            self.search.set_text("")
 
     def _start_rescan(self, _button: Gtk.Button | None) -> None:
         if self._rescan_running:
@@ -1132,6 +1232,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.activity_button.set_tooltip_text("\n\n".join(lines) if lines else "View library activity in Settings")
 
     def _open_settings(self, _button: Gtk.Button | None = None, *, section: str = "basic") -> None:
+        self._end_global_search(clear_query=True)
         if self.settings_page is None:
             self.settings_page = SettingsPage(
                 self, self.settings, self._settings_saved,
@@ -1148,7 +1249,7 @@ class SeruWindow(Adw.ApplicationWindow):
         page.refresh_history()
         self.active_view = "settings"
         self._select_navigation("settings")
-        self.search.set_visible(False)
+        self.search.set_visible(True)
         self.stack.set_visible_child_name("settings")
 
     def _settings_saved(self, group: str) -> None:
@@ -1351,6 +1452,7 @@ class SeruWindow(Adw.ApplicationWindow):
 
     def do_close_request(self) -> bool:
         self._closing = True
+        self.global_search_page.cancel()
         self.watching_page.stop()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
             if worker is not None:

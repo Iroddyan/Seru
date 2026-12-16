@@ -2,6 +2,10 @@
 
 Design track **D2**. Written December 16, 2026. **Requires Phase 1 (D1) to be merged first**, because it relies on the color tokens, the shared card changes and the library-name setting.
 
+**Status:** Implemented for Commit-028 / v2.8. Settings was delivered early in Commit-027; D2 includes the remaining structure changes below. Home's existing fixed layout at 150% text remains D3 work, and Years retains placeholder content.
+
+**Verification:** 198 tests passed with display-backed checks and temporary data. Screenshot matrices cover both themes, four bundled fonts, short windows at 150%, and detail/directory content at 100%. The updated M2 tests retain restored-selection, keyboard and short-sidebar coverage for the new navigation. No live data was changed; live-library validation remains pending.
+
 ## Goal
 
 Fix the information architecture: one navigation model, a real header on every page, a Watched/Unwatched switch instead of duplicated sidebar groups, search that works everywhere, and detail pages with a clear primary action. This phase **changes navigation you finished in M2**. Several M2 tests will need deliberate updates (task 2.2).
@@ -71,7 +75,7 @@ Create a `PageHeader` widget (title, optional subtitle or count line, optional t
 
 ### 2.3 Settings page
 
-**Updated request:** Settings is an in-window page and participates in navigation selection. This supersedes the earlier proposal for a non-selectable footer button that opened a dialog. Preserve the existing Settings sections, keyboard access and the "open Settings to section" calls used by the header activity button. This page conversion is delivered ahead of D2; the rest of D2 remains planned.
+**Updated request, delivered in Commit-027:** Settings is an in-window page and participates in navigation selection. This supersedes the earlier proposal for a non-selectable footer button that opened a dialog. Preserve the existing Settings sections, keyboard access and the "open Settings to section" calls used by the header activity button.
 
 ### 2.4 Search on every page
 
@@ -100,7 +104,7 @@ With page headers and the switch in place, check that the Unwatched grid uses th
 ### 2.7 Studios page
 
 - Default sort becomes **Title Count** (descending). Keep Name as an option.
-- Add a **Hide Single-Title Studios** toggle, **on by default**, with a visible line such as "Showing 41 of 370". The user can turn it off. (This default is the designer's recommendation; flag it for the user to confirm.)
+- Add a **Hide Single-Title Studios** toggle, **on by default**, with a visible line such as "Showing 41 of 370". The user can turn it off. The default-on recommendation was adopted for D2 under the user's instruction to make review decisions and report them.
 - **Logo plate:** TMDB logos are a mix of black, white and colored PNGs, so one fixed plate color cannot work. When `_cached_logo` caches a logo, compute its alpha-weighted mean luminance once (GdkPixbuf is acceptable) and store it beside the file. Choose a **light plate** for dark logos and a **dark plate** for light logos; use the light plate when unsure. Compute it off the main thread. Plate colors come from tokens in `theme.py`.
 - Studios with no logo: a compact text-only tile (name and count), without the empty logo well or initials block. This also makes the grid denser.
 

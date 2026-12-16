@@ -34,23 +34,18 @@ class TagResultsPage(LibraryPageBase):
         self._build_heading(on_back)
 
     def _build_heading(self, on_back: Callable[[], None]) -> None:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
-                      margin_top=16, margin_start=18, margin_end=18)
         back_button = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="Back to show")
         back_button.add_css_class("circular")
         back_button.connect("clicked", lambda _button: on_back())
-        row.append(back_button)
-        self.tag_heading = Gtk.Label(xalign=0, hexpand=True)
-        self.tag_heading.add_css_class("tag-results-title")
-        row.append(self.tag_heading)
+        self.header.actions.append(back_button)
+        self.tag_heading = self.header.title
         self.tag_logo = Gtk.Picture(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER,
                                     content_fit=Gtk.ContentFit.CONTAIN, can_shrink=False)
         self.tag_logo_well = Gtk.Box(valign=Gtk.Align.CENTER, margin_end=2)
         self.tag_logo_well.add_css_class("tag-logo-well")
         self.tag_logo_well.append(self.tag_logo)
         self.tag_logo_well.set_visible(False)
-        row.append(self.tag_logo_well)
-        self.prepend(row)
+        self.header.actions.append(self.tag_logo_well)
 
     def _load_studio_logo(self, name: str, generation: int) -> None:
         database_path = self.database_path

@@ -9,6 +9,7 @@ from ..presentation.wording import DESTINATIONS
 from .library_cards import poster_card
 from .library_data import open_repository
 from .library_gi import Adw, Gdk, Gtk
+from .page_header import PageHeader
 
 
 _RANKINGS_CSS = b"""
@@ -43,16 +44,9 @@ class RankingsPage(Gtk.Box):
         self.on_open_title = on_open_title
         self.on_open_personal_favorites = on_open_personal_favorites
 
-        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
-                           margin_top=12, margin_bottom=8, margin_start=18, margin_end=18)
-        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-        title = Gtk.Label(label=DESTINATIONS["rankings"], xalign=0)
-        title.add_css_class("tag-results-title")
-        heading.append(title)
-        self.count_label = Gtk.Label(xalign=0)
-        self.count_label.add_css_class("dim-label")
-        heading.append(self.count_label)
-        controls.append(heading)
+        self.header = PageHeader(DESTINATIONS["rankings"])
+        controls = self.header.actions
+        self.count_label = self.header.subtitle
         controls.append(Gtk.Label(label="Library"))
         self.library_filter = Gtk.DropDown(
             model=Gtk.StringList.new(["All Libraries", *(LIBRARY_LABELS[kind]
@@ -60,7 +54,7 @@ class RankingsPage(Gtk.Box):
         )
         self.library_filter.connect("notify::selected", self._on_filter_changed)
         controls.append(self.library_filter)
-        self.append(controls)
+        self.append(self.header)
 
         self.grid = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,

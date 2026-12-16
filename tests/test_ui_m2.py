@@ -263,7 +263,6 @@ class M2InterfaceTests(unittest.TestCase):
             row = self.window.navigation_rows[key]
             self.assertEqual(row.get_child().get_first_child().get_next_sibling().get_label(), label)
             self.assertEqual(row.get_child().get_size_request().height, 40)
-        self.window.downloads_expander.set_expanded(True)
         self.window.set_default_size(1120, 520)
         self.wait_for(lambda: self.window.get_height() <= 560)
         adjustment = self.window.sidebar_scroll.get_vadjustment()
@@ -279,6 +278,66 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(page, "watched-library")
         self.assertIs(library, self.window.library_rows["anime"])
         self.assertIsNone(home)
+        self.assertEqual(self.window.folder_filter, "watched")
+
+    def test_library_rows_and_side_switch_remember_each_library(self) -> None:
+        from seru.config.settings import LIBRARY_TYPES, Settings
+        labels = []
+        row = self.window.library_navigation.get_first_child()
+        while row is not None:
+            labels.append(row.library_kind)
+            row = row.get_next_sibling()
+        self.assertEqual(labels, list(LIBRARY_TYPES))
+        self.window._select_library("anime")
+        self.window.watched_library_page.unwatched_toggle.set_active(True)
+        self.assertEqual(self.window.stack.get_visible_child_name(), "downloads-library")
+        self.assertIs(self.window.library_navigation.get_selected_row(), self.window.library_rows["anime"])
+        self.window._select_library("movies")
+        self.assertEqual(self.window.folder_filter, "watched")
+        self.window._select_library("anime")
+        self.assertEqual(self.window.folder_filter, "downloads")
+        self.assertTrue(self.window.downloads_library_page.unwatched_toggle.get_active())
+        self.assertEqual(Settings(self.settings.path).data["library_sides"]["anime"], "downloads")
+        self.assertTrue(self.window.downloads_library_page.watched_toggle.grab_focus())
+        self.window.downloads_library_page.watched_toggle.set_active(True)
+        self.assertEqual(self.window.folder_filter, "watched")
+
+    def test_legacy_last_selection_migrates_without_losing_side(self) -> None:
+        self.settings.data["last_selection"] = ["movies", "unwatched"]
+        self.settings.data.pop("library_sides", None)
+        self.assertEqual(self.window._restored_library(), "movies")
+        self.window._select_library("movies")
+        self.assertEqual(self.window.folder_filter, "downloads")
+        self.assertNotIn("last_selection", self.settings.data)
+
+    def test_deep_link_selects_title_library_and_actual_side(self) -> None:
+        from seru.database.repository import LibraryRepository, unwatched_location_id
+        root = self.root / "unwatched"
+        path = root / "Example.mkv"
+        root.mkdir()
+        path.write_bytes(b"fixture")
+        location = unwatched_location_id("movies", "Movies")
+        repo = LibraryRepository(self.root / "index.db")
+        try:
+            repo.begin_scan(location, root, "movies")
+            repo.save_file(location, path.name, title="Example", title_key="example",
+                           season_number=None, episode_number=None, episode_end_number=None,
+                           is_movie=True, needs_review=False, review_reason=None,
+                           file_size=path.stat().st_size, modified_ns=path.stat().st_mtime_ns,
+                           device_id=path.stat().st_dev, inode=path.stat().st_ino,
+                           metadata=None, probe_status="pending", probe_error=None,
+                           library_type="movies")
+            repo.commit()
+            title_id = repo.connection.execute("SELECT title_id FROM titles WHERE title_key='example'").fetchone()[0]
+        finally:
+            repo.close()
+        self.window.show_home()
+        with patch.object(self.window.detail_page, "show_anime"):
+            self.window.show_title(title_id)
+        self.assertIs(self.window.library_navigation.get_selected_row(), self.window.library_rows["movies"])
+        self.assertEqual(self.window.folder_filter, "downloads")
+        self.assertTrue(self.window.downloads_library_page.unwatched_toggle.get_active())
+        self.assertEqual(self.settings.data["last_library"], "movies")
 
     def test_text_scaling_and_keyboard_navigation_remain_usable(self) -> None:
         gtk_settings = Gtk.Settings.get_default()

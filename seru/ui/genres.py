@@ -1,13 +1,19 @@
 """Searchable directory of genres with their matching titles."""
 from __future__ import annotations
 
+from collections import Counter
+import json
 from pathlib import Path
 from typing import Callable
 
 import gi
 gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GdkPixbuf, GLib, Gtk
+
+from ..database.repository import LIBRARY_TYPES, LibraryRepository
+from .page_header import PageHeader
+from .theme import recolor_symbolic_svg
 
 
 _GENRES = (
@@ -24,21 +30,63 @@ def _icon_filename(genre: str) -> Path:
     return Path(__file__).resolve().parents[2] / "assets" / "genres" / f"{slug}.svg"
 
 
+def _genre_counts(repository: LibraryRepository) -> Counter[str]:
+    """Count titles with each cached genre, matching the tag-results semantics."""
+    counts: Counter[str] = Counter()
+    for library_type in LIBRARY_TYPES:
+        for item in repository.list_anime(library_type, folder_filter="preferred", sort_by="title"):
+            identity = (library_type, str(item["title_key"]))
+            source = repository.metadata_override(*identity) or repository.metadata_match(*identity)
+            if source is None:
+                continue
+            cached = repository.cached_metadata(str(source["provider"]), str(source["provider_id"]))
+            if cached is None or not cached["payload_json"]:
+                continue
+            try:
+                payload = json.loads(cached["payload_json"])
+            except (TypeError, ValueError):
+                continue
+            raw = payload.get("genres") if isinstance(payload, dict) else None
+            if not isinstance(raw, list):
+                continue
+            names = {str(value.get("name", "") if isinstance(value, dict) else value)
+                     .strip().casefold() for value in raw}
+            counts.update(name for name in names if name)
+    return counts
+
+
+def _icon_for_theme(path: Path, dark: bool) -> GdkPixbuf.Pixbuf | None:
+    """Tint the bundled stroke SVGs for the active theme."""
+    try:
+        data = recolor_symbolic_svg(path.read_text(encoding="utf-8"), dark=dark)
+        loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+        loader.set_size(56, 56)
+        loader.write(data.encode("utf-8"))
+        loader.close()
+        return loader.get_pixbuf()
+    except (OSError, GLib.Error, ValueError):
+        return None
+
+
 class GenresPage(Gtk.Box):
     """Show the genre icon set as clickable tiles."""
 
-    def __init__(self, on_open_genre: Callable[[str, str], None]) -> None:
+    def __init__(self, on_open_genre: Callable[[str, str], None],
+                 database_path: Path | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.on_open_genre = on_open_genre
+        self.database_path = database_path
         self._search = ""
+        self.sort_key = "count"
         self._css_provider: Gtk.CssProvider | None = None
         self._install_css()
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
-                         margin_top=18, margin_start=20, margin_end=20)
-        self.count_label = Gtk.Label(xalign=0)
-        self.count_label.add_css_class("dim-label")
-        header.append(self.count_label)
+        header = PageHeader("Genres")
+        self.count_label = header.subtitle
+        header.actions.append(Gtk.Label(label="Sort"))
+        self.sort_dropdown = Gtk.DropDown(model=Gtk.StringList.new(["Title Count", "Name"]))
+        self.sort_dropdown.connect("notify::selected", self._on_sort_changed)
+        header.actions.append(self.sort_dropdown)
         self.append(header)
 
         self.grid = Gtk.FlowBox(
@@ -66,7 +114,16 @@ class GenresPage(Gtk.Box):
         self.content.add_named(scroll, "results")
         self.content.add_named(self.empty, "empty")
         self.append(self.content)
+        self._style_manager = Adw.StyleManager.get_default()
+        self._style_manager.connect("notify::dark", self._on_theme_changed)
         self.reload()
+
+    def _on_sort_changed(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
+        self.sort_key = "name" if dropdown.get_selected() == 1 else "count"
+        self.reload(self._search)
+
+    def _on_theme_changed(self, _manager: Adw.StyleManager, _pspec: object) -> None:
+        self.reload(self._search)
 
     def _install_css(self) -> None:
         display = Gtk.Widget.get_display(self)
@@ -90,6 +147,17 @@ class GenresPage(Gtk.Box):
 
         needle = search.strip().casefold()
         genres = [genre for genre in _GENRES if needle in genre.casefold()]
+        counts: Counter[str] = Counter()
+        if self.database_path is not None:
+            repository = LibraryRepository(self.database_path)
+            try:
+                counts = _genre_counts(repository)
+            finally:
+                repository.close()
+        if self.sort_key == "count":
+            genres.sort(key=lambda name: (-counts[name.casefold()], name.casefold()))
+        else:
+            genres.sort(key=str.casefold)
         self.count_label.set_label(f"{len(genres)} genres")
         if not genres:
             self.content.set_visible_child_name("empty")
@@ -101,8 +169,9 @@ class GenresPage(Gtk.Box):
                              valign=Gtk.Align.CENTER)
             icon.add_css_class("genre-icon")
             icon_path = _icon_filename(genre)
-            if icon_path.is_file():
-                icon.set_from_file(str(icon_path))
+            pixbuf = _icon_for_theme(icon_path, self._style_manager.get_dark())
+            if pixbuf is not None:
+                icon.set_from_pixbuf(pixbuf)
 
             label = Gtk.Label(label=genre, justify=Gtk.Justification.CENTER,
                               wrap=True, xalign=0.5)
@@ -111,6 +180,10 @@ class GenresPage(Gtk.Box):
                            halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
             body.append(icon)
             body.append(label)
+            count = counts[genre.casefold()]
+            count_label = Gtk.Label(label=f"{count} title{'s' if count != 1 else ''}")
+            count_label.add_css_class("dim-label")
+            body.append(count_label)
 
             button = Gtk.Button(child=body, halign=Gtk.Align.FILL, hexpand=True)
             button.add_css_class("card")
