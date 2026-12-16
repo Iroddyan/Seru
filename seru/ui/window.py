@@ -36,7 +36,7 @@ from .review import ScanReviewPage
 from ..library.organizer import OrganizationPlan, apply_plan, build_plan, manifest_outcomes, undo_manifest
 from .setup import SetupPage
 from .statistics import StatisticsPage
-from .settings import SettingsWindow
+from .settings import SettingsPage
 from .studios import ProductionStudiosPage
 
 APP_ICON_PATH = Path(__file__).resolve().parents[2] / "seru-icon.svg"
@@ -54,7 +54,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.settings = settings or Settings()
         install_theme()
         self._font_errors = apply_appearance(self.settings.data)
-        self._settings_window: SettingsWindow | None = None
+        self.settings_page: SettingsPage | None = None
         self.library_type = "anime"
         self.library_root: Path | None = None
         self.library_roots: list[Path] = []
@@ -317,8 +317,6 @@ class SeruWindow(Adw.ApplicationWindow):
             navigation.append(row)
             self.navigation_rows[view] = row
         navigation.connect("row-selected", self._on_navigation_selected)
-        navigation.connect("row-activated", lambda _list, row:
-                           self._open_settings() if row.view_name == "settings" else None)
         self.navigation_rows["home"] = home_row
         self.navigation_rows["watching"] = watching_row
         self.navigation_rows["personal-favorites"] = personal_row
@@ -340,8 +338,6 @@ class SeruWindow(Adw.ApplicationWindow):
         ):
             row = self._navigation_row(label, icon)
             row.view_name = view
-            if view == "settings":
-                row.set_selectable(False)
             navigation.append(row)
             self.navigation_rows[view] = row
         root.append(sidebar)
@@ -658,6 +654,10 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_personal_favorites()
         elif self.active_view == "rankings":
             self.show_rankings()
+        elif self.active_view == "settings":
+            self._select_navigation("settings")
+            self.search.set_visible(False)
+            self.stack.set_visible_child_name("settings")
         else:
             self.show_collection(self.folder_filter, self.favorites_only)
 
@@ -1132,8 +1132,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self.activity_button.set_tooltip_text("\n\n".join(lines) if lines else "View library activity in Settings")
 
     def _open_settings(self, _button: Gtk.Button | None = None, *, section: str = "basic") -> None:
-        if self._settings_window is None:
-            self._settings_window = SettingsWindow(
+        if self.settings_page is None:
+            self.settings_page = SettingsPage(
                 self, self.settings, self._settings_saved,
                 maintenance_widgets={"scan": self.rescan_button, "status": self.status,
                                      "metadata": self.metadata_control, "details": self.details_control,
@@ -1141,17 +1141,27 @@ class SeruWindow(Adw.ApplicationWindow):
                                      "organization_status": self.organization_status},
                 operations_path=self.database_path.parent / "operations",
                 on_recover_operation=self._review_organization_undo)
-        dialog = self._settings_window
-        dialog.set_library_context(LIBRARY_LABELS[self.library_type])
-        dialog.set_visible_page(dialog.maintenance if section == "maintenance" else dialog.basic)
-        dialog.refresh_history()
-        dialog.present()
+            self.stack.add_named(self.settings_page, "settings")
+        page = self.settings_page
+        page.set_library_context(LIBRARY_LABELS[self.library_type])
+        page.set_visible_page(page.maintenance if section == "maintenance" else page.basic)
+        page.refresh_history()
+        self.active_view = "settings"
+        self._select_navigation("settings")
+        self.search.set_visible(False)
+        self.stack.set_visible_child_name("settings")
 
     def _settings_saved(self, group: str) -> None:
         if group == "libraries":
+            in_settings = self.active_view == "settings"
+            visible_section = self.settings_page.get_visible_page() if in_settings and self.settings_page else None
             self._reset_watchers()
             self._select_library(self.library_type, scan=False,
                                  navigation_group="downloads" if self.folder_filter == "downloads" else "watched")
+            if in_settings:
+                self._open_settings()
+                if visible_section is not None:
+                    self.settings_page.set_visible_page(visible_section)
             self._start_startup_scans()
         elif group == "behavior":
             self._reset_watchers(reconcile_locations=False)
@@ -1196,8 +1206,7 @@ class SeruWindow(Adw.ApplicationWindow):
             self.status.set_tooltip_text("Uncertain files remain unchanged.")
             return GLib.SOURCE_REMOVE
         self.status.set_label("Organization preview ready")
-        parent = self._settings_window if self._settings_window and self._settings_window.get_visible() else self
-        dialog = Adw.Window(transient_for=parent, modal=True, title="Organize Files",
+        dialog = Adw.Window(transient_for=self, modal=True, title="Organize Files",
                             default_width=820, default_height=680)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                           margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
@@ -1271,8 +1280,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.status.set_label(label)
             self.organization_status.set_label(label)
             self.organization_status.set_tooltip_text("\n".join(errors[:20]) if errors else str(manifest or ""))
-            if self._settings_window:
-                self._settings_window.refresh_history()
+            if self.settings_page:
+                self.settings_page.refresh_history()
             self._start_rescan(None)
         if error:
             self.organization_status.set_label("Organization failed")
@@ -1290,8 +1299,7 @@ class SeruWindow(Adw.ApplicationWindow):
         if not manifest or not manifest.is_file() or self._rescan_running:
             self.status.set_label("No available organization operation to undo.")
             return
-        parent = self._settings_window if self._settings_window and self._settings_window.get_visible() else self
-        dialog = Adw.MessageDialog(transient_for=parent, heading="Undo Organization?",
+        dialog = Adw.MessageDialog(transient_for=self, heading="Undo Organization?",
                                    body=(f"Record: {manifest.name}\n\nSeru will move recorded files back only "
                                          "when their identities and original locations can be verified. "
                                          "Conflicts remain unchanged and can be reviewed in the result."))
@@ -1336,16 +1344,14 @@ class SeruWindow(Adw.ApplicationWindow):
             self.undo_button.set_sensitive(bool(self.settings.data.get("last_organization_manifest")))
             self.status.set_label("Organization undone")
             self.organization_status.set_label("Organization undone")
-            if self._settings_window:
-                self._settings_window.refresh_history()
+            if self.settings_page:
+                self.settings_page.refresh_history()
             self._start_rescan(None)
         return GLib.SOURCE_REMOVE
 
     def do_close_request(self) -> bool:
         self._closing = True
         self.watching_page.stop()
-        if self._settings_window is not None:
-            self._settings_window.destroy()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
             if worker is not None:
                 worker.cancel()

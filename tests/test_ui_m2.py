@@ -36,14 +36,16 @@ class M2InterfaceTests(unittest.TestCase):
                                   scan_on_startup=False, probe_metadata=False)
         self.window = SeruWindow(settings=self.settings, database_path=self.root / "index.db")
         self.window.present()
+        self.initial_state = (self.window.active_view, self.window.stack.get_visible_child_name(),
+                              self.window.library_navigation.get_selected_row(),
+                              self.window.home_navigation.get_selected_row())
         self.window._open_settings()
-        self.dialog = self.window._settings_window
+        self.dialog = self.window.settings_page
         self.wait_for(lambda: self.window.get_width() > 0 and
                       self.window.sidebar_scroll.get_vadjustment().get_page_size() > 0)
 
     def tearDown(self) -> None:
         self.wait_for(lambda: not self.dialog._history_loading)
-        self.dialog.destroy()
         self.window.destroy()
         self.pump()
         self.temp.cleanup()
@@ -75,16 +77,68 @@ class M2InterfaceTests(unittest.TestCase):
                        self.window.details_control):
             self.assertTrue(self.is_inside(widget, self.dialog.maintenance))
             self.assertFalse(self.is_inside(widget, self.window.sidebar))
-        self.dialog.close()
+        self.window.show_library()
         self.pump()
-        self.assertFalse(self.dialog.get_visible())
-        self.window.navigation.emit("row-activated", self.window.navigation_rows["settings"])
-        self.assertTrue(self.dialog.get_visible())
-        self.assertIs(self.window.library_navigation.get_selected_row(), self.window.library_rows["anime"])
-        self.dialog.close()
+        self.assertEqual(self.window.stack.get_visible_child_name(), "watched-library")
+        self.window.navigation.select_row(self.window.navigation_rows["settings"])
+        self.assertEqual(self.window.stack.get_visible_child_name(), "settings")
+        self.assertIs(self.window.navigation.get_selected_row(), self.window.navigation_rows["settings"])
+        self.assertIsNone(self.window.library_navigation.get_selected_row())
+        self.assertEqual(self.window.library_type, "anime")
+        self.window.show_library()
         self.window.activity_button.emit("clicked")
-        self.assertIs(self.window._settings_window, self.dialog)
+        self.assertIs(self.window.settings_page, self.dialog)
         self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
+        self.window.show_active_view()
+        self.assertEqual(self.window.stack.get_visible_child_name(), "settings")
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
+
+    def test_applying_libraries_stays_on_settings(self) -> None:
+        self.dialog.rows["anime"].set_text(str(self.root / "anime"))
+        self.dialog.set_visible_page(self.dialog.maintenance)
+        with patch.object(self.window, "_start_startup_scans"):
+            self.dialog._apply_locations()
+        self.assertEqual(self.window.stack.get_visible_child_name(), "settings")
+        self.assertEqual(self.window.active_view, "settings")
+        self.assertIs(self.window.navigation.get_selected_row(), self.window.navigation_rows["settings"])
+        self.assertEqual(self.settings.library_paths("anime"), [self.root / "anime"])
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
+
+    def test_settings_row_can_be_focused_and_activated(self) -> None:
+        self.window.show_library()
+        row = self.window.navigation_rows["settings"]
+        self.assertTrue(row.grab_focus())
+        self.assertTrue(row.activate())
+        self.assertEqual(self.window.stack.get_visible_child_name(), "settings")
+        self.assertIs(self.window.navigation.get_selected_row(), row)
+
+    def test_settings_sections_scroll_in_a_short_window_with_large_text(self) -> None:
+        gtk_settings = Gtk.Settings.get_default()
+        original = gtk_settings.get_property("gtk-xft-dpi")
+        self.window.set_default_size(1120, 520)
+        try:
+            gtk_settings.set_property("gtk-xft-dpi", round(96 * 1024 * 1.5))
+            self.wait_for(lambda: self.window.get_height() <= 560)
+            for section in (self.dialog.basic, self.dialog.maintenance):
+                self.dialog.set_visible_page(section)
+                self.pump()
+                pending = [section]
+                scrollers = []
+                while pending:
+                    widget = pending.pop()
+                    if isinstance(widget, Gtk.ScrolledWindow):
+                        scrollers.append(widget)
+                    child = widget.get_first_child()
+                    while child is not None:
+                        pending.append(child)
+                        child = child.get_next_sibling()
+                self.assertTrue(scrollers)
+                adjustment = scrollers[0].get_vadjustment()
+                self.wait_for(lambda: adjustment.get_upper() > adjustment.get_page_size() > 0)
+                adjustment.set_value(adjustment.get_upper() - adjustment.get_page_size())
+                self.assertGreater(adjustment.get_value(), 0)
+        finally:
+            gtk_settings.set_property("gtk-xft-dpi", original)
 
     def test_font_preview_is_pending_until_apply_and_does_not_scan(self) -> None:
         from seru.config.settings import Settings
@@ -220,10 +274,11 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertGreater(adjustment.get_value(), 0)
 
     def test_initial_focus_preserves_the_restored_library_selection(self) -> None:
-        self.assertEqual(self.window.active_view, "library")
-        self.assertEqual(self.window.stack.get_visible_child_name(), "watched-library")
-        self.assertIs(self.window.library_navigation.get_selected_row(), self.window.library_rows["anime"])
-        self.assertIsNone(self.window.home_navigation.get_selected_row())
+        view, page, library, home = self.initial_state
+        self.assertEqual(view, "library")
+        self.assertEqual(page, "watched-library")
+        self.assertIs(library, self.window.library_rows["anime"])
+        self.assertIsNone(home)
 
     def test_text_scaling_and_keyboard_navigation_remain_usable(self) -> None:
         gtk_settings = Gtk.Settings.get_default()
@@ -270,7 +325,7 @@ class M2InterfaceTests(unittest.TestCase):
         with patch("seru.ui.window.BackgroundSync", return_value=fake):
             self.window.metadata_control.button.emit("clicked")
         self.assertTrue(self.window.activity_spinner.get_spinning())
-        self.dialog.close()
+        self.window.show_library()
         self.window.metadata_control.cancel_button.emit("clicked")
         fake.cancel.assert_called_once()
         report = SimpleNamespace(matched=0, deferred=0, summary=lambda: "Stopped after current title")

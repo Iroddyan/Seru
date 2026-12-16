@@ -18,7 +18,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
-| Settings | Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls; independent Apply/reset behavior |
+| Settings | In-window page with Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls, and independent Apply/reset behavior |
 | Incomplete | Years page, file-moving Mark as Watched, end-to-end cross-library migration and further stabilization |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
@@ -292,9 +292,13 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **D1 — Foundations: Implemented.** Shared theme tokens follow the system accent; merit colors use contrast-aware gold, while the existing Home chart palette is retained as a documented D3 exception. Watching uses progress on artwork and keyboard-accessible actions, while unavailable entries retain explicit relink/remove controls. The repository cannot currently restore the exact removed Watching identity and date, so removal remains direct without a misleading Undo. Browse cards omit storage except on storage-focused surfaces. Detail controls, individual metadata chips, duplicate-title handling, wording, header activity and sidebar icons are updated. A profile library name replaces the hardcoded header label; empty names fall back to Seru.
 
-**D1 verification:** 131 automated tests passed with GTK display access and temporary data. Fixture screenshots cover the requested page/activity states in both themes, four fonts and 100%/150% text. Accent token behavior was tested with isolated color overrides; a real GNOME accent switch and the user's live library remain to be checked. Historical Git commits and the user's local, untracked scope documents are not rewritten.
+**D1 verification:** 131 automated tests passed with GTK display access and temporary data. Fixture screenshots cover the requested page/activity states in both themes, four fonts and 100%/150% text. Accent token behavior was tested with isolated color overrides; a real GNOME accent switch and the user's live library remain to be checked. At D1 delivery, historical Git commits and local scope documents were not rewritten.
 
-**D2 and D3: Planned.** They remain separate phases and are not implied by D1. M6 must integrate and validate the M5 safeguards before file moves; M7 stabilization checks apply throughout the design work.
+**Settings page update:** Settings is an in-window, selectable destination, delivered separately ahead of D2. It retains Basic, Library and Advanced sections and supports opening Library directly from the activity indicator. This supersedes D2's earlier proposal for a non-selectable footer button opening a dialog; the revised [D2 scope](seru-redesign-phase-2-structure.md) records the decision.
+
+**Settings verification:** 165 tests passed with display-backed GTK checks and temporary data. Checks cover selection and keyboard activation, section deep links, applying library locations, background refresh, and Basic/Library scrolling in a short window at 150% text size. No live settings, databases or media were changed during validation.
+
+**D2 and D3: Planned.** Apart from the early Settings page change above, they remain separate phases and are not implied by D1. M6 must integrate and validate the M5 safeguards before file moves; M7 stabilization checks apply throughout the design work.
 
 ## Acceptance criteria
 

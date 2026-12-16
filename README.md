@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v2.6** (Commit-026).
+Current version: **v2.7** (Commit-027).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Animated Movies is a separate folder within the Movies library.
 
@@ -12,7 +12,7 @@ Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequentl
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
-Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, Basic and PIN-gated Advanced Settings, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
 Known gaps include the Release Years placeholder, cross-library migration integration, and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
 
@@ -51,6 +51,12 @@ Media migration remains planned.
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
 
 M6 depends on M5 for safe file operations and on M4 for any Watching completion workflow. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
+
+### Settings page
+
+Settings now opens inside the main Seru window as a selectable destination. Basic, Library and Advanced remain separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
+
+Verification: **165 tests passed** with display-backed GTK checks and temporary data. The Settings checks include navigation and focused activation, activity shortcuts, applying library locations, background refresh, and scrolling the Basic and Library sections in a short window at 150% text size. No live settings, media or databases were changed during validation.
 
 ### D1 — Redesign Foundations
 

@@ -32,27 +32,36 @@ def _pin_matches(pin: str, stored: str) -> bool:
         return False
 
 
-class SettingsWindow(Adw.PreferencesWindow):
+class SettingsPage(Gtk.Box):
     def __init__(self, parent: Gtk.Window, settings: Settings, on_saved: object,
                  maintenance_widgets: dict[str, Gtk.Widget] | None = None,
                  operations_path: Path | None = None, on_recover_operation: object = None) -> None:
-        super().__init__(transient_for=parent, modal=True, title=DESTINATIONS["settings"],
-                         default_width=650, default_height=680, hide_on_close=True)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.parent_window = parent
         self.settings, self.on_saved = settings, on_saved
         self.operations_path = operations_path
         self.on_recover_operation = on_recover_operation
         self._history_loading = False
         self.rows: dict[str, Adw.EntryRow] = {}
+        heading = Gtk.Label(label=DESTINATIONS["settings"], xalign=0,
+                            margin_start=24, margin_end=24, margin_top=20, margin_bottom=12)
+        heading.add_css_class("title-1")
+        self.append(heading)
+        self.sections = Adw.ViewStack(vexpand=True)
+        switcher = Adw.ViewSwitcher(stack=self.sections, halign=Gtk.Align.CENTER,
+                                    margin_bottom=12)
+        self.append(switcher)
+        self.append(self.sections)
         self.basic = Adw.PreferencesPage()
         self.basic.set_title("Basic")
         self.basic.set_icon_name("preferences-system-symbolic")
         self.advanced = Adw.PreferencesPage()
         self.advanced.set_title("Advanced")
         self.advanced.set_icon_name("applications-engineering-symbolic")
-        self.add(self.basic)
+        self.sections.add_titled_with_icon(self.basic, "basic", "Basic", "preferences-system-symbolic")
         self.maintenance = Adw.PreferencesPage(title="Library", icon_name="folder-symbolic")
-        self.add(self.maintenance)
-        self.add(self.advanced)
+        self.sections.add_titled_with_icon(self.maintenance, "maintenance", "Library", "folder-symbolic")
+        self.sections.add_titled_with_icon(self.advanced, "advanced", "Advanced", "applications-engineering-symbolic")
         profile = Adw.PreferencesGroup(title=SETTINGS_GROUPS["profile"])
         self.name = Adw.EntryRow(title="Display Name")
         self.name.set_text(settings.data.get("display_name", ""))
@@ -172,6 +181,12 @@ class SettingsWindow(Adw.PreferencesWindow):
         self.advanced_group.add(self._action_row("Apply Advanced Settings", self._apply_advanced))
         self.advanced_group.add(self._action_row("Reset Advanced Settings", self._reset_advanced))
         self.advanced.add(self.advanced_group)
+
+    def set_visible_page(self, page: Adw.PreferencesPage) -> None:
+        self.sections.set_visible_child(page)
+
+    def get_visible_page(self) -> Gtk.Widget | None:
+        return self.sections.get_visible_child()
 
     def _build_maintenance(self, widgets: dict[str, Gtk.Widget]) -> None:
         self.maintenance_group = Adw.PreferencesGroup(title=SETTINGS_GROUPS["maintenance"])
@@ -294,7 +309,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             kind) or LIBRARY_LABELS[kind]
         chooser = Gtk.FileChooserNative(title=f"Choose {label} folder",
                                         action=Gtk.FileChooserAction.SELECT_FOLDER)
-        chooser.set_transient_for(self)
+        chooser.set_transient_for(self.parent_window)
         def response(dialog: Gtk.FileChooserNative, response_id: int) -> None:
             if response_id == Gtk.ResponseType.ACCEPT:
                 selected = dialog.get_file()
