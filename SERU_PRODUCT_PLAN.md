@@ -284,7 +284,7 @@ M1–M4 are **Implemented and verified**; M5–M7 remain **Planned**. The separa
 
 **Complete when:** The agreed additions pass relevant checks, changed flows have been visually exercised, and both documents accurately describe the delivered state and remaining limits. Dependencies: M1–M6; release-blocking failures discovered earlier should be fixed when found.
 
-Keep README and this plan current whenever a change affects behavior, scope, decisions, status, or verification. Revise the affected sections and periodically consolidate them; a complete rewrite is not needed for every tweak. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`; this is the user's standard across projects.
+Keep README and this plan current whenever a change affects behavior, scope, decisions, status, or verification. Revise the affected sections and periodically consolidate them; a complete rewrite is not needed for every tweak. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`; this is the user's standard across projects. Match the app version to the commit number, using its final digit as the minor version: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the README version in each numbered commit.
 
 ## Acceptance criteria
 

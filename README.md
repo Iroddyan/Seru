@@ -1,5 +1,7 @@
 # セル / Seru
 
+Current version: **v2.4** (Commit-024).
+
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Animated Movies is a separate folder within the Movies library.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
@@ -198,6 +200,6 @@ App ID: `com.iroddyan.Seru`. Target hardware: i5-4590, 8 GB RAM, Intel HD Graphi
 
 Repository: [Iroddyan/Seru](https://github.com/Iroddyan/Seru).
 
-Follow the established commit style, continuing the sequence from the latest repository commit: `Commit-NNN: <clear description>`. Keep changes reviewable and update the README and product plan whenever implementation status or behavior changes.
+Follow the established commit style, continuing the sequence from the latest repository commit: `Commit-NNN: <clear description>`. The version corresponds to the commit number divided into a major number and its final digit: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the current version above in each numbered commit. Keep changes reviewable and update the README and product plan whenever implementation status or behavior changes.
 
 Obsolete patches, snapshots, duplicate assets, and one-off scripts are archived outside the project at `/home/iroddyan/Projects/Trash/Seru`. Its `_cleanup-manifest.json` records original paths and verification hashes. Earlier build milestones remain available in Git history.
