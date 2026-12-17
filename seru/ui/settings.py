@@ -226,7 +226,7 @@ class SettingsPage(Gtk.Box):
                 self.maintenance_group.add(widgets[key])
         organization = Adw.PreferencesGroup(title=SETTINGS_GROUPS["organization"], description=(
             "Review proposed file changes before applying them. Undo uses the recorded operation history."))
-        for key in ("organize", "undo", "organization_status"):
+        for key in ("organize", "migrate_cartoons", "undo", "organization_status"):
             if key in widgets:
                 organization.add(widgets[key])
         self.maintenance.add(organization)
@@ -250,7 +250,8 @@ class SettingsPage(Gtk.Box):
         self._history_loading = True
         def work() -> None:
             try:
-                paths = sorted((path for path in self.operations_path.glob("organization-*") if path.is_file()),
+                paths = sorted((path for pattern in ("organization-*", "migration-*", "mark-watched-*")
+                                for path in self.operations_path.glob(pattern) if path.is_file()),
                                key=lambda path: path.name, reverse=True)[:20] if self.operations_path else []
                 error = None
             except OSError as problem:
@@ -270,7 +271,13 @@ class SettingsPage(Gtk.Box):
             try:
                 parts = path.stem.split("-")
                 stamp = datetime.strptime(parts[1] + parts[2], "%Y%m%d%H%M%S")
-                title = "Organization · " + stamp.strftime("%b %d, %Y at %H:%M")
+                if path.name.startswith("migration-"):
+                    prefix = "Cartoons Migration"
+                elif path.name.startswith("mark-watched-"):
+                    prefix = "Mark as Watched"
+                else:
+                    prefix = "Organization"
+                title = prefix + " · " + stamp.strftime("%b %d, %Y at %H:%M")
             except (ValueError, IndexError):
                 title = "Organization"
             row = Adw.ActionRow(title=title, subtitle="Latest operation" if str(path) ==

@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v2.9** (Commit-029).
+Current version: **v3.0** (Commit-030).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -14,7 +14,7 @@ Implemented areas include first-run setup, configurable library roots, Watched L
 
 Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
-Known gaps include the Release Years placeholder, cross-library migration integration, and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
+Known gaps include the Release Years placeholder, review and execution of any remaining live-library migration, and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
 
 The baseline review passed 18 tests, database integrity checks, and imports of all 30 UI modules. Reconciliation against temporary database copies matched 5,838 real media files without new probes, errors, or stale removals. This is a dated verification snapshot, not a permanent collection size or performance guarantee.
 
@@ -34,9 +34,8 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1 through M5 are implemented. Fonts, navigation, Settings maintenance controls,
-shared title-card rules, and the user-managed Watching list are active.
-D1–D3 are implemented. D3 includes the separately authorized Cartoons source/documentation changes. Broader media migration remains M6.
+M1 through M6 workflows are implemented. M6 is not fully accepted until any live migration is reviewed and verified. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active.
+D1–D3 are implemented. D3 includes the separately authorized Cartoons source/documentation changes.
 
 ### Milestones
 
@@ -47,7 +46,7 @@ D1–D3 are implemented. D3 includes the separately authorized Cartoons source/d
 | M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Implemented and verified |
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Implemented and verified |
 | M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and file corrections | Implemented; cross-library integration remains M6 |
-| M6 — Library Organization | Remaining reviewed cross-library migration and optional Mark as Watched workflow | Planned; focused Cartoons prerequisite tracked separately |
+| M6 — Library Organization | Reviewed cross-library migration, association preservation, recovery, and Mark as Watched | Workflow implemented; live review pending |
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
 
 M6 depends on M5 for safe file operations and on M4 for any Watching completion workflow. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
@@ -136,16 +135,23 @@ M3 verification: **60 tests passed**, including **19 display-backed interface ca
 - Unambiguous moves/renames/reclassification reconnect through unchanged file identity while preserving membership. **Relink Title…** explicitly reconnects unavailable entries after a copy to another filesystem or an ambiguous change. Similar names alone do not merge titles; relinking refuses a title already in another Watching entry.
 - Watching page/picker loading, availability checks, and membership writes run outside the interface thread. Search/filter changes use loaded records; stale results are ignored, duplicate actions are guarded, and failed writes preserve membership and restore controls.
 
-M4 verification: **95 tests passed**, including **27 display-backed interface cases** under OpenGL. New coverage includes schema-4 upgrades/backups, explicit/idempotent membership, an actual scanner run, rebuilds with changed index IDs, missing roots, side changes, rename/reclassification, ambiguous hardlinks, explicit relinking/conflicts, stale-ID protection, picker/search/filter/sort behavior, keyboard card actions, failed writes, background availability checks, stale results, and a short window at 150% text size. Populated page/picker/detail/unavailable previews were inspected. A migration check on temporary copies accepted all **259 existing titles**, created the expected upgrade backup, and verified two available test memberships; live database modification times stayed unchanged. No live settings, caches, media, or membership were changed by validation. The file-moving **Mark as Watched…** workflow remains M6 work.
+M4 verification: **95 tests passed**, including **27 display-backed interface cases** under OpenGL. New coverage includes schema-4 upgrades/backups, explicit/idempotent membership, an actual scanner run, rebuilds with changed index IDs, missing roots, side changes, rename/reclassification, ambiguous hardlinks, explicit relinking/conflicts, stale-ID protection, picker/search/filter/sort behavior, keyboard card actions, failed writes, background availability checks, stale results, and a short window at 150% text size. Populated page/picker/detail/unavailable previews were inspected. A migration check on temporary copies accepted all **259 existing titles**, created the expected upgrade backup, and verified two available test memberships; live database modification times stayed unchanged. No live settings, caches, media, or membership were changed by validation. The file-moving **Mark as Watched…** workflow was deferred then and is now implemented in M6.
 
 ### M5 delivery
 
 - Organization uses the selected library's parser, shows uncertain files even when no changes are proposed, and binds each previewed source to its device, inode, size and modification time. Execution uses Linux's atomic no-replace rename; an occupied destination, changed source, unsupported filesystem or cross-filesystem move is left unchanged and reported.
 - A durable per-file operation journal records intent and outcomes. Settings → Library → Operation History exposes records for reviewed undo, including interrupted operations. Undo checks identities and original locations, handles partial success and can be retried; old manifests without sufficient identity evidence require manual review. Failed or partial operations trigger a library rescan.
 - Review offers editable per-file title and episode/movie corrections stored in the durable user database. They do not move or reclassify a file into a different library, and only apply to the reviewed file identity. User schema 7 adds the corrections table using the existing pre-upgrade backup path.
-- A separately tested whole-title transfer building block can preserve database-backed favorites, Watching, playback progress, launch history and metadata after a verified same-filesystem move and rescan; it rejects conflicts, hardlinks, changed or incomplete title sets, and supports reversal. It is not connected to organization or a migration interface yet.
+- A separately tested whole-title transfer building block preserves database-backed favorites, Watching, playback progress, launch history, metadata, file corrections, and original added dates after a verified same-filesystem move and rescan; it rejects conflicts, hardlinks, changed or incomplete title sets, and supports reversal. M6 connects it to reviewed Cartoons moves.
 
-M6 must wire and validate association transfer and recovery end to end before moving titles across libraries. Ranked Personal Favorites and its history remain separate name/alias-based JSON; a renamed title may lose its link. The index's existing added-date matching uses size and modification time and is not collision-proof. Those gaps must be resolved or explicitly reviewed before migration. File fingerprints are not content hashes and cannot detect content changes that preserve all recorded attributes; safeguards do not make concurrent manipulation of paths during a move safe. No real library migration was performed.
+### M6 — Library Organization
+
+- Settings → Library → **Review Cartoons Migration…** builds a no-write inventory from cached title metadata and previews exact source and destination paths. Only titles with a usable Animation genre match are eligible; Anime, uncertain genres, unavailable roots, changed files, occupied destinations, cross-filesystem moves, hardlinks, and conflicting user associations stay untouched and are reported for review.
+- The user selects whole titles before applying. Files keep their Watched or Unwatched placement, and the title name/key stays stable. After a verified rescan, the move retains database-backed Favorites, Watching, progress, launch history, metadata, file corrections, and original added dates. Ranked Personal Favorites JSON and its history are not rewritten; retaining title identity keeps their existing name/alias references stable.
+- **Mark as Watched…** is available on a title opened from Downloads & Unwatched. It previews and confirms moving only that title's Unwatched files to its watched root; mixed titles retain their already-watched files. This changes file placement only and does not claim per-episode viewing completion.
+- Both workflows use durable per-file journals and the operation-history undo review. A preview alone never moves media. Cross-filesystem moves and path/identity changes after review are refused. File fingerprints are not content hashes, and concurrent path manipulation during execution is not protected.
+
+M6 workflow verification: **148 tests passed; 77 display-dependent GTK tests were skipped** (225 tests total) because the validation session had no usable display. Focused migration/transfer regressions passed, including mixed Watched/Unwatched titles, file corrections, metadata and added-date preservation, Mark as Watched reversal, and association recovery. No live files were moved in this validation: `/mnt/Warehouse` and its configured media roots were unavailable, so the actual-library review and outcome-verification gate remains open. M7 is next after that review gate is resolved.
 
 M5 verification: **162 tests passed** with display-backed GTK checks and temporary settings, databases and media. Coverage includes occupied destinations, changed sources, interrupted journal writes and undo, partial outcomes, cross-device refusal, parser routing, corrections and edits, the schema-7 upgrade and backup, and transactional association transfer and reversal. One earlier full run had an intermittent existing short-window Watching test fail; the following full runs passed. No live library, settings, databases or media were modified during validation; the recovery and correction interfaces have automated interaction coverage but were not manually reviewed against the user's library.
 

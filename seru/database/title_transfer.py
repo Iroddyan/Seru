@@ -38,7 +38,8 @@ class TitleTransferRepositoryMixin:
             if not path.is_file() or path.is_symlink() or stat.st_nlink != 1 or token != indexed:
                 raise ValueError("A title file changed or has an ambiguous identity. Rescan and review it.")
             result.append({**{name: file[name] for name in
-                              ("location_id", "relative_path", *_ITEM_FIELDS, "movie_key", "movie_title")},
+                              ("root_path", "location_id", "relative_path", "discovered_at",
+                               *_ITEM_FIELDS, "movie_key", "movie_title")},
                            "token": list(token)})
         tokens = [tuple(file["token"]) for file in result]
         if not result or len(set(tokens)) != len(tokens):
@@ -82,7 +83,8 @@ class TitleTransferRepositoryMixin:
                     for token in old_by_token)):
                 raise ValueError
             for file in original:
-                for name in ("location_id", "relative_path", *_ITEM_FIELDS, "movie_key", "movie_title"):
+                for name in ("root_path", "location_id", "relative_path", "discovered_at",
+                             *_ITEM_FIELDS, "movie_key", "movie_title"):
                     file[name]
         except (KeyError, TypeError, ValueError):
             raise ValueError("Invalid title-transfer file proof.") from None
@@ -137,6 +139,40 @@ class TitleTransferRepositoryMixin:
             for row in positions:
                 if tuple(row[name] for name in _ITEM_FIELDS) not in item_map:
                     raise ValueError("A saved playback item is not in this transfer; review it first.")
+
+            # File corrections are keyed to a concrete location and path. Move
+            # them only when their saved fingerprint still matches the proof.
+            corrections = []
+            for token, old in old_by_token.items():
+                row = connection.execute(
+                    "SELECT * FROM file_corrections WHERE location_id=? AND relative_path=?",
+                    (old["location_id"], old["relative_path"]),
+                ).fetchone()
+                if row is None:
+                    continue
+                if tuple(row[name] for name in ("device_id", "inode", "file_size", "modified_ns")) != token:
+                    raise ValueError("A saved file correction no longer matches its original file.")
+                new = new_by_token[token]
+                if connection.execute(
+                        "SELECT 1 FROM file_corrections WHERE location_id=? AND relative_path=?",
+                        (new["location_id"], new["relative_path"]),
+                ).fetchone():
+                    raise ValueError("The destination already has a file correction; review the conflict.")
+                corrections.append((dict(row), new))
+            for old, new in corrections:
+                connection.execute(
+                    """INSERT INTO file_corrections(location_id,root_path,relative_path,device_id,inode,
+                       file_size,modified_ns,title,item_kind,season_number,episode_number,
+                       episode_end_number,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (new["location_id"], new["root_path"], new["relative_path"],
+                     old["device_id"], old["inode"], old["file_size"], old["modified_ns"],
+                     old["title"], old["item_kind"], old["season_number"], old["episode_number"],
+                     old["episode_end_number"], old["updated_at"]),
+                )
+                connection.execute(
+                    "DELETE FROM file_corrections WHERE location_id=? AND relative_path=?",
+                    (old["location_id"], old["relative_path"]),
+                )
             for table in _KEYED_TABLES:
                 if table != "playback_positions":
                     connection.execute(f"UPDATE {table} SET library_type=?,title_key=? WHERE library_type=? AND title_key=?", (*destination, *source))
@@ -170,3 +206,88 @@ class TitleTransferRepositoryMixin:
                         connection.execute("""UPDATE title_progress SET item_kind=?,season_number=?,episode_number=?,
                             episode_end_number=?,movie_key=?,movie_title=? WHERE progress_id=?""",
                             (*(item[name] for name in (*_ITEM_FIELDS, "movie_key", "movie_title")), owner))
+
+    def preserve_title_added_dates(self, proof, destination):
+        """Restore original first-indexed dates by verified file identity."""
+        destination = _identity(destination)
+        if not isinstance(proof, dict) or proof.get("version") != 1:
+            raise ValueError("Invalid title-transfer proof.")
+        original = proof.get("files")
+        if not isinstance(original, list) or not original:
+            raise ValueError("Invalid title-transfer file proof.")
+        by_token = {}
+        for file in original:
+            try:
+                token = tuple(file["token"])
+                discovered_at = file["discovered_at"]
+            except (KeyError, TypeError):
+                raise ValueError("The transfer proof does not include original added dates.") from None
+            if (len(token) != 4 or any(not isinstance(value, int) or isinstance(value, bool)
+                                       for value in token)
+                    or not isinstance(discovered_at, str) or not discovered_at):
+                raise ValueError("The transfer proof contains an invalid added date or file identity.")
+            if token in by_token:
+                raise ValueError("Duplicate file identity in transfer proof.")
+            by_token[token] = discovered_at
+        current = self._transfer_files(destination)
+        new_by_token = {tuple(file["token"]): file for file in current}
+        if set(by_token) != set(new_by_token):
+            raise ValueError("Destination files do not match the complete original title.")
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            for token, discovered_at in by_token.items():
+                file = new_by_token[token]
+                changed = self.connection.execute(
+                    """UPDATE media_files SET discovered_at=? WHERE location_id=? AND relative_path=?
+                       AND device_id=? AND inode=? AND file_size=? AND modified_ns=?""",
+                    (discovered_at, file["location_id"], file["relative_path"], *token),
+                ).rowcount
+                if changed != 1:
+                    raise ValueError("A destination file changed while restoring its added date.")
+
+    def reconcile_title_file_paths(self, proof, identity):
+        """Update path-bound title history after files change folders in-place."""
+        identity = _identity(identity)
+        if not isinstance(proof, dict) or proof.get("version") != 1:
+            raise ValueError("Invalid title-transfer proof.")
+        if _identity(proof.get("source")) != identity:
+            raise ValueError("The path-reconciliation proof belongs to another title.")
+        original = proof.get("files")
+        if not isinstance(original, list) or not original:
+            raise ValueError("Invalid title-transfer file proof.")
+        old_by_token = {tuple(file["token"]): file for file in original}
+        current = self._transfer_files(identity)
+        new_by_token = {tuple(file["token"]): file for file in current}
+        if len(old_by_token) != len(original) or set(old_by_token) != set(new_by_token):
+            raise ValueError("The title files no longer match the reviewed path changes.")
+
+        connection = self.user_connection
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for token, old in old_by_token.items():
+                new = new_by_token[token]
+                old_path = (old["location_id"], old["relative_path"])
+                new_path = (new["location_id"], new["relative_path"])
+                if old_path != new_path:
+                    connection.execute(
+                        """UPDATE launch_history SET location_id=?,relative_path=?,item_kind=?,season_number=?,
+                           episode_number=?,episode_end_number=? WHERE library_type=? AND title_key=?
+                           AND location_id=? AND relative_path=?""",
+                        (*new_path, *_item_key(new), *identity, *old_path),
+                    )
+                correction = connection.execute(
+                    "SELECT * FROM file_corrections WHERE location_id=? AND relative_path=?", old_path
+                ).fetchone()
+                if correction is None:
+                    continue
+                if tuple(correction[name] for name in ("device_id", "inode", "file_size", "modified_ns")) != token:
+                    raise ValueError("A saved file correction no longer matches its file.")
+                if old_path != new_path and connection.execute(
+                        "SELECT 1 FROM file_corrections WHERE location_id=? AND relative_path=?", new_path
+                ).fetchone():
+                    raise ValueError("The destination already has a different file correction.")
+                connection.execute(
+                    """UPDATE file_corrections SET location_id=?,root_path=?,relative_path=?
+                       WHERE location_id=? AND relative_path=?""",
+                    (new["location_id"], new["root_path"], new["relative_path"], *old_path),
+                )

@@ -198,6 +198,8 @@ def manifest_outcomes(manifest: Path) -> dict[str, int]:
     _header, rows = _read_manifest(manifest)
     latest = {}
     for row in rows:
+        if isinstance(row, dict) and row.get("record_type") in {"title", "title_status"}:
+            continue
         if not isinstance(row, dict) or "old_path" not in row or "new_path" not in row:
             raise ValueError(f"Invalid organization record in {manifest}")
         latest[(row["old_path"], row["new_path"])] = row
@@ -208,6 +210,20 @@ def manifest_outcomes(manifest: Path) -> dict[str, int]:
                "undone": "undone"}.get(status, "uncertain")
         counts[key] += 1
     return counts
+
+
+def _manifest_root(header: dict, row: dict, path: Path, *, destination: bool) -> Path:
+    """Resolve the approved root for one side of a single- or multi-root move."""
+    key = "destination_root" if destination else "source_root"
+    value = row.get(key)
+    if value:
+        root = Path(value).resolve(strict=True)
+    elif header.get("root"):
+        root = Path(header["root"]).resolve(strict=True)
+    else:
+        raise ValueError("Manifest lacks an approved library root.")
+    _within(root, path)
+    return root
 
 
 def apply_plan(plan: OrganizationPlan, root: Path) -> tuple[Path, list[str]]:
@@ -271,11 +287,14 @@ def undo_manifest(manifest: Path) -> list[str]:
     lack identity evidence are left alone instead of guessing which file to move.
     """
     header, rows = _read_manifest(manifest)
-    if not header.get("root"):
+    if not header.get("root") and not any(isinstance(row, dict) and
+                                           row.get("source_root") and row.get("destination_root")
+                                           for row in rows):
         return ["Cannot safely undo an older manifest without its library root."]
-    root = Path(header["root"]).resolve()
     latest: dict[tuple[str, str], dict] = {}
     for row in rows:
+        if isinstance(row, dict) and row.get("record_type") in {"title", "title_status"}:
+            continue
         if not isinstance(row, dict) or "old_path" not in row or "new_path" not in row:
             raise ValueError(f"Invalid organization record in {manifest}")
         latest[(row["old_path"], row["new_path"])] = row
@@ -293,10 +312,13 @@ def undo_manifest(manifest: Path) -> list[str]:
             if status in ("planned", "failed", "undone"):
                 continue
             source, destination = Path(row["new_path"]), Path(row["old_path"])
-            base_row = {key: row[key] for key in ("old_path", "new_path", "device", "inode", "size", "mtime_ns") if key in row}
+            base_row = {key: row[key] for key in ("record_type", "candidate_id", "old_path", "new_path",
+                                                   "source_root", "destination_root", "source_location",
+                                                   "destination_location", "device", "inode", "size", "mtime_ns")
+                        if key in row}
             try:
-                _within(root, source)
-                _within(root, destination)
+                _manifest_root(header, row, source, destination=True)
+                _manifest_root(header, row, destination, destination=False)
                 if not all(key in row for key in ("device", "inode", "size", "mtime_ns")):
                     raise ValueError("Manifest lacks file identity; manual review is required")
                 identity = tuple(row[key] for key in ("device", "inode", "size", "mtime_ns"))
@@ -312,7 +334,7 @@ def undo_manifest(manifest: Path) -> list[str]:
                 if _identity(source) != identity:
                     raise ValueError("Moved file identity changed; manual review is required")
                 _mkdir_durable(destination.parent)
-                _within(root, destination)
+                _manifest_root(header, row, destination, destination=False)
                 _append(journal, {**base_row, "status": "undo_in_progress"})
                 if _identity(source) != identity:
                     raise ValueError("Moved file changed during undo")

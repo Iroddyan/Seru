@@ -675,12 +675,14 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def __init__(self, database_path: Path, library_root: Path, on_back: Callable[[], None],
                  on_open_tag: Callable[..., None] | None = None,
                  player_backend: PlayerBackend | None = None,
-                 on_open_personal_favorites: Callable[[], None] | None = None) -> None:
+                 on_open_personal_favorites: Callable[[], None] | None = None,
+                 on_mark_watched: Callable[[int], None] | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         install_detail_css()
         self.database_path, self.library_root, self.on_back = database_path, library_root, on_back
         self.on_open_tag = on_open_tag
         self.on_open_personal_favorites = on_open_personal_favorites
+        self.on_mark_watched = on_mark_watched
         self.location_id = "default"
         self.folder_filter: str | None = None
         self.player_backend = player_backend or CelluloidBackend()
@@ -730,7 +732,17 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.watching_button.add_css_class("show-detail-control")
         self.watching_button.connect("clicked", self._toggle_watching)
         header.pack_end(self.watching_button)
+        self.mark_watched_button = Gtk.Button(label="Mark as Watched…",
+                                              tooltip_text="Review moving this title's Unwatched files into Watched")
+        self.mark_watched_button.add_css_class("show-detail-control")
+        self.mark_watched_button.set_visible(False)
+        self.mark_watched_button.connect("clicked", self._mark_as_watched)
+        header.pack_end(self.mark_watched_button)
         return header
+
+    def _mark_as_watched(self, _button: Gtk.Button) -> None:
+        if self.anime_id is not None and self.on_mark_watched is not None:
+            self.on_mark_watched(self.anime_id)
 
     @staticmethod
     def _build_header_button(icon_name: str, tooltip: str) -> Gtk.Button:
@@ -815,6 +827,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite = bool(data.anime["favorite"])
         self._update_favorite_button()
         self._populate_episodes(data.episodes, folder_filter)
+        self.mark_watched_button.set_visible(folder_filter == "downloads" and bool(data.episodes)
+                                             and self.on_mark_watched is not None)
         self._default_episode = default_playback_episode(data.episodes)
         self._saved_progress, self._resume_episode = data.progress, data.resume_episode
         self._show_saved_progress()
@@ -833,6 +847,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._set_playback_status("")
         self._saved_progress = self._resume_episode = None
         self._default_episode = None
+        self.mark_watched_button.set_visible(False)
         self.specs_label.set_visible(False)
         self._show_saved_progress()
         while child := self.episodes.get_first_child():

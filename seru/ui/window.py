@@ -36,6 +36,9 @@ from .watching import WatchingPage, watching_task
 from .sync_controls import SyncControl
 from .review import ScanReviewPage
 from ..library.organizer import OrganizationPlan, apply_plan, build_plan, manifest_outcomes, undo_manifest
+from ..library.migration import (CartoonMigrationPlan, MarkWatchedPlan, apply_cartoon_migration_plan,
+                                 apply_mark_watched_plan, build_cartoon_migration_plan,
+                                 build_mark_watched_plan, undo_cartoon_migration)
 from .setup import SetupPage
 from .statistics import StatisticsPage
 from .settings import SettingsPage
@@ -77,6 +80,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self._details_cancelled = False
         self._metadata_last_result = ""
         self._organization_preview_running = False
+        self._migration_preview_running = False
+        self._cartoon_migration_running = False
         self._deferred_paths: dict[tuple[str, str, str], set[Path]] = {}
         self._watchers: dict[str, LibraryWatcher] = {}
         self._building_setup = not bool(self.settings.data.get("display_name"))
@@ -128,6 +133,11 @@ class SeruWindow(Adw.ApplicationWindow):
             tooltip_text="Preview file moves first. Nothing changes until you review and confirm.",
         )
         self.organize_button.connect("clicked", self._organize)
+        self.migrate_cartoons_button = Gtk.Button(
+            label="Review Cartoons Migration…",
+            tooltip_text="Preview Animation-tagged titles and exact file destinations before moving anything.",
+        )
+        self.migrate_cartoons_button.connect("clicked", self._review_cartoon_migration)
         self.undo_button = Gtk.Button(label=ACTIONS["undo_organization"], tooltip_text="Undo last organization")
         self.undo_button.connect("clicked", self._undo_organization)
         self.undo_button.set_sensitive(bool(self.settings.data.get("last_organization_manifest")))
@@ -166,6 +176,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.detail_page = AnimeDetailPage(
             self.database_path, Path("/"), self.show_active_view, self.show_tag_page,
             on_open_personal_favorites=self.show_personal_favorites,
+            on_mark_watched=self._review_mark_watched,
         )
         self.tag_results_page = TagResultsPage(
             self.database_path, self.show_title, self._tag_page_back,
@@ -1221,12 +1232,15 @@ class SeruWindow(Adw.ApplicationWindow):
             self.metadata_control.set_idle("Cancelled" if self._metadata_cancelled else self._metadata_last_result)
 
     def _refresh_activity(self, *_args: object) -> None:
-        file_work = self._rescan_running or self._organization_preview_running
+        file_work = (self._rescan_running or self._organization_preview_running or
+                     self._migration_preview_running or self._cartoon_migration_running)
         self.rescan_button.set_sensitive(not file_work)
         self.organize_button.set_sensitive(not file_work)
+        self.migrate_cartoons_button.set_sensitive(not file_work)
         self.undo_button.set_sensitive(not file_work and bool(self.settings.data.get("last_organization_manifest")))
         busy = (self._rescan_running or self._metadata_sync_running or self._backdrop_sync_running
-                or self._details_sync_running or self._organization_preview_running)
+                or self._details_sync_running or self._organization_preview_running
+                or self._migration_preview_running or self._cartoon_migration_running)
         self.activity_spinner.set_spinning(busy)
         self.activity_spinner.set_visible(busy)
         self.activity_icon.set_visible(not busy)
@@ -1260,6 +1274,7 @@ class SeruWindow(Adw.ApplicationWindow):
                 maintenance_widgets={"scan": self.rescan_button, "status": self.status,
                                      "metadata": self.metadata_control, "details": self.details_control,
                                      "organize": self.organize_button, "undo": self.undo_button,
+                                     "migrate_cartoons": self.migrate_cartoons_button,
                                      "organization_status": self.organization_status},
                 operations_path=self.database_path.parent / "operations",
                 on_recover_operation=self._review_organization_undo)
@@ -1306,6 +1321,286 @@ class SeruWindow(Adw.ApplicationWindow):
         root, kind = self.library_root, self.library_type
         location = self._location_for_root(kind, 0)
         threading.Thread(target=self._organization_plan_worker, args=(root, kind, location), daemon=True).start()
+
+    def _review_cartoon_migration(self, _button: Gtk.Button | None = None) -> None:
+        if self._rescan_running or self._migration_preview_running or self._cartoon_migration_running:
+            self.status.set_label("Wait for current library work to finish before reviewing a migration.")
+            return
+        self._migration_preview_running = True
+        self.migrate_cartoons_button.set_sensitive(False)
+        self.status.set_tooltip_text(None)
+        self.status.set_label("Preparing Cartoons migration review…")
+        self._refresh_activity()
+        threading.Thread(target=self._cartoon_migration_preview_worker, daemon=True).start()
+
+    def _review_mark_watched(self, title_id: int) -> None:
+        if self._rescan_running or self._migration_preview_running or self._cartoon_migration_running:
+            self.status.set_label("Wait for current library work to finish before reviewing a move.")
+            return
+        self._migration_preview_running = True
+        self.status.set_tooltip_text(None)
+        self.status.set_label("Preparing Mark as Watched review…")
+        self._refresh_activity()
+        threading.Thread(target=self._mark_watched_preview_worker, args=(title_id,), daemon=True).start()
+
+    def _mark_watched_preview_worker(self, title_id: int) -> None:
+        try:
+            repository = LibraryRepository(self.database_path)
+            try:
+                row = repository.connection.execute(
+                    "SELECT library_type,title_key FROM titles WHERE title_id=?", (title_id,)
+                ).fetchone()
+                if row is None:
+                    raise ValueError("This title is no longer in the library index.")
+                plan = build_mark_watched_plan(repository, self.settings,
+                                               (str(row["library_type"]), str(row["title_key"])))
+            finally:
+                repository.close()
+            GLib.idle_add(self._show_mark_watched_plan, plan, None)
+        except Exception as error:
+            GLib.idle_add(self._show_mark_watched_plan, None, str(error))
+
+    def _show_mark_watched_plan(self, plan: MarkWatchedPlan | None, error: str | None) -> bool:
+        self._migration_preview_running = False
+        self._refresh_activity()
+        if error or plan is None:
+            self.status.set_label("Could not prepare Mark as Watched review")
+            self.status.set_tooltip_text(error or "Unknown error")
+            return GLib.SOURCE_REMOVE
+        dialog = Adw.Window(transient_for=self, modal=True, title="Mark as Watched",
+                            default_width=880, default_height=620)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                          margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        content.append(Gtk.Label(
+            label=(f"Review the files that will move for {plan.title}. This moves only its "
+                   "Unwatched files into the watched library folder; it does not mark individual "
+                   "episodes as complete."), xalign=0, wrap=True,
+        ))
+        paths = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, vexpand=True)
+        for action in plan.files:
+            label = Gtk.Label(label=f"{action.source}\n→ {action.destination}",
+                              xalign=0, wrap=True, selectable=True)
+            paths.append(label)
+        if not plan.files:
+            paths.append(Gtk.Label(label="No Unwatched files were found for this title.",
+                                   xalign=0, wrap=True))
+        if not plan.eligible:
+            reason = Gtk.Label(label=plan.reason or "This title needs review before it can be moved.",
+                               xalign=0, wrap=True)
+            reason.add_css_class("warning")
+            paths.append(reason)
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_child(paths)
+        content.append(scroll)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        cancel = Gtk.Button(label="Cancel")
+        move = Gtk.Button(label="Mark as Watched")
+        move.add_css_class("destructive-action")
+        move.set_sensitive(plan.eligible)
+        cancel.connect("clicked", lambda *_: dialog.close())
+        move.connect("clicked", self._apply_mark_watched, dialog, plan)
+        actions.append(cancel)
+        actions.append(move)
+        content.append(actions)
+        dialog.set_content(content)
+        dialog.present()
+        self._mark_watched_dialog = dialog
+        self.status.set_label("Mark as Watched review ready")
+        self.status.set_tooltip_text(plan.reason or f"{len(plan.files)} file(s) will move")
+        return GLib.SOURCE_REMOVE
+
+    def _apply_mark_watched(self, _button: Gtk.Button, dialog: Adw.Window,
+                            plan: MarkWatchedPlan) -> None:
+        if self._rescan_running:
+            self.status.set_label("Wait for current library work to finish, then review this move again.")
+            return
+        dialog.close()
+        self._start_reviewed_file_move("Moving title files into Watched…",
+                                       self._mark_watched_apply_worker, (plan,))
+
+    def _mark_watched_apply_worker(self, plan: MarkWatchedPlan) -> None:
+        try:
+            manifest, errors = apply_mark_watched_plan(plan, self.database_path)
+            GLib.idle_add(self._cartoon_migration_finished, manifest, errors, None, "Mark as Watched")
+        except Exception as error:
+            GLib.idle_add(self._cartoon_migration_finished, None, [], str(error), "Mark as Watched")
+
+    def _start_reviewed_file_move(self, status: str, worker: object, args: tuple) -> None:
+        self._migration_preview_running = False
+        self._cartoon_migration_running = True
+        self._rescan_running = True
+        for watcher in self._watchers.values():
+            watcher.close()
+        self._watchers.clear()
+        self.status.set_tooltip_text(None)
+        self.status.set_label(status)
+        self.organization_status.set_label(status)
+        self.organization_status.set_tooltip_text(None)
+        self._refresh_activity()
+        threading.Thread(target=worker, args=args, daemon=True).start()
+
+    def _cartoon_migration_preview_worker(self) -> None:
+        try:
+            repository = LibraryRepository(self.database_path)
+            try:
+                plan = build_cartoon_migration_plan(repository, self.settings)
+            finally:
+                repository.close()
+            GLib.idle_add(self._show_cartoon_migration_plan, plan, None)
+        except Exception as error:
+            GLib.idle_add(self._show_cartoon_migration_plan, None, str(error))
+
+    def _show_cartoon_migration_plan(self, plan: CartoonMigrationPlan | None,
+                                     error: str | None) -> bool:
+        self._migration_preview_running = False
+        self.migrate_cartoons_button.set_sensitive(not self._rescan_running)
+        self._refresh_activity()
+        if error or plan is None:
+            self.status.set_label("Could not prepare Cartoons migration review")
+            self.status.set_tooltip_text(error or "Unknown error")
+            return GLib.SOURCE_REMOVE
+
+        dialog = Adw.Window(transient_for=self, modal=True, title="Review Cartoons Migration",
+                            default_width=920, default_height=720)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                          margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        content.append(Gtk.Label(
+            label=("Review each title and every source and destination path. Nothing moves until you "
+                   "choose Move Selected Titles. Seru suggests titles only when cached metadata says "
+                   "Animation; uncertain titles stay untouched."),
+            xalign=0, wrap=True,
+        ))
+        roots = []
+        for label, root in (("Cartoons · Watched", plan.watched_root),
+                            ("Cartoons · Unwatched", plan.unwatched_root)):
+            value = str(root) if root else "Not configured"
+            if root and not root.is_dir():
+                value += " · unavailable"
+            roots.append(f"{label}: {value}")
+        root_label = Gtk.Label(label="\n".join(roots), xalign=0, wrap=True, selectable=True)
+        root_label.add_css_class("dim-label")
+        content.append(root_label)
+
+        scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                       margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
+        selected: dict[str, Gtk.CheckButton] = {}
+        for candidate in plan.candidates:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                           margin_top=6, margin_bottom=6, margin_start=8, margin_end=8)
+            side = " + ".join(dict.fromkeys(
+                "Unwatched" if action.destination_location.startswith("unwatched:") else "Watched"
+                for action in candidate.files
+            )) or "No files"
+            check = Gtk.CheckButton(label=(f"{candidate.title} · {candidate.library_type.upper()} · "
+                                           f"{side} · {len(candidate.files)} file"
+                                           f"{'s' if len(candidate.files) != 1 else ''}"))
+            check.set_sensitive(candidate.eligible)
+            check.set_active(candidate.eligible)
+            selected[candidate.candidate_id] = check
+            card.append(check)
+            for action in candidate.files:
+                mapping = Gtk.Label(label=f"{action.source}\n→ {action.destination}",
+                                    xalign=0, wrap=True, selectable=True)
+                mapping.add_css_class("caption")
+                mapping.set_margin_start(28)
+                card.append(mapping)
+            if not candidate.eligible:
+                reason = Gtk.Label(label=candidate.reason or "Needs review; no files will move.",
+                                   xalign=0, wrap=True)
+                reason.add_css_class("warning")
+                reason.set_margin_start(28)
+                card.append(reason)
+            rows.append(card)
+
+        if not plan.candidates:
+            rows.append(Gtk.Label(label="No cached Animation-tagged titles were found outside Cartoons.",
+                                  xalign=0, wrap=True, margin_top=8, margin_bottom=8,
+                                  margin_start=8, margin_end=8))
+        if plan.unclassified:
+            lines = [f"{library.upper()} · {title}" for library, title in plan.unclassified[:40]]
+            suffix = (f"\n…and {len(plan.unclassified) - 40} more" if len(plan.unclassified) > 40 else "")
+            uncertain = Gtk.Label(
+                label=(f"Needs review · {len(plan.unclassified)} title(s) have no usable cached genre. "
+                       "They will not be moved automatically.\n" + "\n".join(lines) + suffix),
+                xalign=0, wrap=True, selectable=True, margin_top=10, margin_start=8, margin_end=8,
+            )
+            uncertain.add_css_class("dim-label")
+            rows.append(uncertain)
+        scroll.set_child(rows)
+        content.append(scroll)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+        cancel = Gtk.Button(label="Cancel")
+        move = Gtk.Button(label="Move Selected Titles")
+        move.add_css_class("destructive-action")
+        move.set_sensitive(any(check.get_active() for check in selected.values()))
+        for candidate_id, check in selected.items():
+            check.connect("toggled", lambda _check, button=move, checks=selected:
+                          button.set_sensitive(any(item.get_active() for item in checks.values())))
+        cancel.connect("clicked", lambda *_: dialog.close())
+        move.connect("clicked", self._apply_cartoon_migration, dialog, plan, selected)
+        actions.append(cancel)
+        actions.append(move)
+        content.append(actions)
+        dialog.set_content(content)
+        dialog.present()
+        self._cartoon_migration_dialog = dialog
+        self.status.set_label("Cartoons migration review ready")
+        self.status.set_tooltip_text(f"{len(plan.eligible)} eligible · {len(plan.unclassified)} need genre review")
+        return GLib.SOURCE_REMOVE
+
+    def _apply_cartoon_migration(self, _button: Gtk.Button, dialog: Adw.Window,
+                                 plan: CartoonMigrationPlan,
+                                 selected: dict[str, Gtk.CheckButton]) -> None:
+        selected_ids = {candidate_id for candidate_id, check in selected.items() if check.get_active()}
+        if not selected_ids:
+            return
+        if self._rescan_running:
+            self.status.set_label("Wait for current library work to finish, then review the migration again.")
+            return
+        dialog.close()
+        self._start_reviewed_file_move("Moving reviewed titles into Cartoons…",
+                                       self._cartoon_migration_apply_worker, (plan, selected_ids))
+
+    def _cartoon_migration_apply_worker(self, plan: CartoonMigrationPlan,
+                                        selected_ids: set[str]) -> None:
+        try:
+            manifest, errors = apply_cartoon_migration_plan(plan, selected_ids, self.database_path)
+            GLib.idle_add(self._cartoon_migration_finished, manifest, errors, None, "Cartoons Migration")
+        except Exception as error:
+            GLib.idle_add(self._cartoon_migration_finished, None, [], str(error), "Cartoons Migration")
+
+    def _cartoon_migration_finished(self, manifest: Path | None, errors: list[str],
+                                    error: str | None, operation_name: str = "Cartoons Migration") -> bool:
+        self._cartoon_migration_running = False
+        self._rescan_running = False
+        self.migrate_cartoons_button.set_sensitive(True)
+        if manifest:
+            self.settings.data["last_organization_manifest"] = str(manifest)
+            self.settings.save()
+            self.undo_button.set_sensitive(True)
+        if error:
+            label = operation_name + " failed"
+            detail = error
+        elif errors:
+            label = operation_name + " needs attention · see Operation History"
+            detail = "\n".join(errors[:20])
+        else:
+            label = operation_name + " complete"
+            detail = str(manifest or "")
+        self.status.set_label(label)
+        self.status.set_tooltip_text(detail or None)
+        self.organization_status.set_label(label)
+        self.organization_status.set_tooltip_text(detail or None)
+        if self.settings_page:
+            self.settings_page.refresh_history()
+        self._deferred_paths.clear()
+        self._reset_watchers(reconcile_locations=False)
+        if self.settings.data.get("scan_on_startup", True):
+            self._start_startup_scans()
+        self._refresh_activity()
+        return GLib.SOURCE_REMOVE
 
     def _organization_plan_worker(self, root: Path, kind: str, location: str) -> None:
         try:
@@ -1421,7 +1716,7 @@ class SeruWindow(Adw.ApplicationWindow):
         if not manifest or not manifest.is_file() or self._rescan_running:
             self.status.set_label("No available organization operation to undo.")
             return
-        dialog = Adw.MessageDialog(transient_for=self, heading="Undo Organization?",
+        dialog = Adw.MessageDialog(transient_for=self, heading="Undo File Operation?",
                                    body=(f"Record: {manifest.name}\n\nSeru will move recorded files back only "
                                          "when their identities and original locations can be verified. "
                                          "Conflicts remain unchanged and can be reviewed in the result."))
@@ -1437,14 +1732,14 @@ class SeruWindow(Adw.ApplicationWindow):
             return
         self._rescan_running = True
         self.undo_button.set_sensitive(False)
-        self.status.set_label("Undoing file organization…")
-        self.organization_status.set_label("Undoing file organization…")
+        self.status.set_label("Undoing file operation…")
+        self.organization_status.set_label("Undoing file operation…")
         self.organization_status.set_tooltip_text(None)
         threading.Thread(target=self._undo_worker, args=(manifest,), daemon=True).start()
 
     def _undo_worker(self, manifest: Path) -> None:
         try:
-            errors = undo_manifest(manifest)
+            errors = undo_cartoon_migration(manifest, self.database_path)
             GLib.idle_add(self._undo_finished, errors, None, manifest)
         except Exception as error:
             GLib.idle_add(self._undo_finished, [], str(error), manifest)
@@ -1458,17 +1753,27 @@ class SeruWindow(Adw.ApplicationWindow):
             self.organization_status.set_label(self.status.get_label())
             self.organization_status.set_tooltip_text(self.status.get_tooltip_text())
             # Other moves may already have been restored before a conflict occurred.
-            self._start_rescan(None)
+            if manifest and manifest.name.startswith(("migration-", "mark-watched-")):
+                self._reset_watchers(reconcile_locations=False)
+                self._start_startup_scans()
+            else:
+                self._start_rescan(None)
         else:
             if manifest is None or self.settings.data.get("last_organization_manifest") == str(manifest):
                 self.settings.data.pop("last_organization_manifest", None)
                 self.settings.save()
             self.undo_button.set_sensitive(bool(self.settings.data.get("last_organization_manifest")))
-            self.status.set_label("Organization undone")
-            self.organization_status.set_label("Organization undone")
+            label = ("File operation undone" if manifest and manifest.name.startswith(("migration-", "mark-watched-"))
+                     else "Organization undone")
+            self.status.set_label(label)
+            self.organization_status.set_label(label)
             if self.settings_page:
                 self.settings_page.refresh_history()
-            self._start_rescan(None)
+            if manifest and manifest.name.startswith(("migration-", "mark-watched-")):
+                self._reset_watchers(reconcile_locations=False)
+                self._start_startup_scans()
+            else:
+                self._start_rescan(None)
         return GLib.SOURCE_REMOVE
 
     def do_close_request(self) -> bool:

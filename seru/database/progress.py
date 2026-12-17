@@ -11,7 +11,8 @@ class ProgressRepositoryMixin:
             f"""SELECT t.library_type,t.title_key,t.title_id,l.root_path,m.location_id,
                       m.relative_path,m.media_file_id,e.season_number,e.episode_number,
                       e.episode_end_number,mv.movie_key,mv.title AS movie_title,
-                      m.device_id,m.inode,m.file_size,m.modified_ns,
+                      m.device_id,m.inode,m.file_size,m.modified_ns,m.discovered_at,
+                      t.needs_review AS title_needs_review,
                       CASE WHEN m.movie_id IS NULL THEN 'episode' ELSE 'movie' END AS item_kind
                FROM media_files m JOIN library_locations l ON l.location_id=m.location_id
                LEFT JOIN episodes e ON e.episode_id=m.episode_id
