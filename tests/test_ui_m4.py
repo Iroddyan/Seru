@@ -289,7 +289,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertEqual(self.fixture.repo.title_progress("tv", "example")["position_ms"], 90000)
         self.window.show_watching()
         self.loaded()
-        self.assertIn("Season 1 · Episode 1 · 1:30 / 2:00", self.labels(self.page.grid))
+        self.assertIn("S1 E1 · 1:30 of 2:00", self.labels(self.page.grid))
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
         self.assertTrue(detail.resume_button.has_css_class("hero-watch-button"))
 
@@ -376,4 +376,4 @@ class M4InterfaceTests(unittest.TestCase):
         path.unlink()
         self.window.show_watching()
         self.loaded()
-        self.assertIn("Season 1 · Episode 1 · 0:20 / 2:00 · File unavailable", self.labels(self.page.grid))
+        self.assertIn("S1 E1 · 0:20 of 2:00 · File unavailable", self.labels(self.page.grid))

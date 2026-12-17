@@ -13,6 +13,7 @@ from .parser import (
     parse_loose_media_file_for_library,
     parse_media_file,
     parse_movie_file,
+    parse_cartoon_file,
 )
 
 @dataclass
@@ -164,7 +165,9 @@ class LibraryScanner:
             self.repository.relocate_by_identity(
                 self.location_id, relative_path, int(file_stat.st_dev), int(file_stat.st_ino)
             )
-            if self.library_type == "movies":
+            if self.library_type == "cartoons":
+                parsed = parse_cartoon_file(file_path, anime_dir, loose=is_loose_file)
+            elif self.library_type == "movies":
                 parsed = parse_movie_file(file_path, self.library_root, anime_dir)
             elif is_loose_file:
                 parsed = parse_loose_media_file_for_library(file_path, anime_dir, self.library_type)

@@ -56,7 +56,7 @@ def _title_key(title: str) -> str:
 def _movie_display(title: str, library_type: str) -> tuple[str, int | None]:
     match = YEAR_SUFFIX.search(title)
     year = int(match.group(1)) if match else None
-    if library_type == "movies" and match:
+    if library_type in {"movies", "cartoons"} and match:
         return title[:match.start()].strip() or title, year
     return title, year
 
@@ -252,7 +252,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
                     library_type: str) -> tuple[str, str, int | None]:
         display, year = _movie_display(title, library_type)
         candidate = display
-        if library_type != "movies":
+        if library_type not in {"movies", "cartoons"}:
             parts = Path(relative_path).parts
             parent = parts[-2] if len(parts) > 1 else ""
             if parent and parent.casefold() not in {"movies", "series", "anime", "tv shows", "cartoons"}:
@@ -500,6 +500,14 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         self.connection.execute(
             "DELETE FROM titles WHERE title_id NOT IN (SELECT title_id FROM episodes) "
             "AND title_id NOT IN (SELECT title_id FROM movies)"
+        )
+        # Cartoons includes films and series. Keep provider queries, backdrops
+        # and statistics in sync with the indexed items, including after a
+        # stale episode disappears from a title that also contains a film.
+        self.connection.execute(
+            """UPDATE titles SET kind=CASE WHEN EXISTS(
+                   SELECT 1 FROM episodes e WHERE e.title_id=titles.title_id
+               ) THEN 'series' ELSE 'movie' END WHERE library_type='cartoons'"""
         )
 
     def commit(self) -> None:
@@ -1423,12 +1431,12 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         """Totals for the watched or the unwatched side of the index."""
         row = self.connection.execute(
             f"""SELECT COUNT(DISTINCT t.title_id) AS titles,
-                 COUNT(DISTINCT CASE WHEN t.kind='series' THEN t.title_id END) AS series,
-                 COUNT(DISTINCT CASE WHEN t.kind='movie' THEN t.title_id END) AS movie_titles,
+                 COUNT(DISTINCT CASE WHEN ({_CARD_KIND_SQL})='series' THEN t.title_id END) AS series,
+                 COUNT(DISTINCT CASE WHEN ({_CARD_KIND_SQL})='movie' THEN t.title_id END) AS movie_titles,
                  COUNT(DISTINCT m.episode_id) AS episodes,COUNT(DISTINCT m.movie_id) AS movies,
                  COALESCE(SUM(m.file_size),0) AS size,
-                 COALESCE(SUM(CASE WHEN t.kind='series' THEN m.file_size END),0) AS series_size,
-                 COALESCE(SUM(CASE WHEN t.kind='movie' THEN m.file_size END),0) AS movie_size,
+                 COALESCE(SUM(CASE WHEN ({_CARD_KIND_SQL})='series' THEN m.file_size END),0) AS series_size,
+                 COALESCE(SUM(CASE WHEN ({_CARD_KIND_SQL})='movie' THEN m.file_size END),0) AS movie_size,
                  COALESCE(SUM(m.duration_seconds),0) AS seconds,
                  COUNT(m.duration_seconds) AS timed_files,COUNT(m.media_file_id) AS files
                  {self._FILE_TITLE_JOIN} WHERE {side_sql}"""
@@ -1436,37 +1444,21 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         return {key: int(row[key] or 0) for key in row.keys()}
 
     def home_insights(self) -> dict[str, object]:
-        """Everything the Home insight tiles and panels show, from the index alone.
+        """All-library aggregates shared by Statistics and Favorites.
 
-        ``library`` is the watched side and ``downloads`` the unwatched side, matching the
-        two sidebar groups. Codec and resolution counts are per file and cover both sides;
+        ``library`` is the watched side and ``downloads`` the unwatched side.
+        ``all`` deduplicates title identities. Codec and resolution counts cover both sides;
         files that were never probed land under "Unknown".
         """
         library = self._side_summary(f"NOT {_UNWATCHED_SQL}")
         downloads = self._side_summary(_UNWATCHED_SQL)
 
-        # A title counts in the month its first file arrived, whichever side it is on. That is
-        # the file's modified time, not discovered_at: discovered_at is when Seru first indexed
-        # the file, so a library scanned for the first time in one month would all land in it.
-        # Implausible mtimes (before 2000) are ignored; titles without a usable one fall back
-        # to their index date.
+        # The label is "Titles added": use first indexed date, not a release/file mtime.
         months = [(str(row["month"]), int(row["titles"])) for row in self.connection.execute(
-            f"""SELECT strftime('%Y-%m',first_seen,'unixepoch') AS month,COUNT(*) AS titles FROM (
-                  SELECT t.title_id,COALESCE(
-                    MIN(CASE WHEN m.modified_ns/1000000000>946684800
-                             THEN m.modified_ns/1000000000 END),
-                    CAST(strftime('%s',MIN(m.discovered_at)) AS INTEGER)) AS first_seen
+            f"""SELECT strftime('%Y-%m',first_seen) AS month,COUNT(*) AS titles FROM (
+                  SELECT t.title_id,MIN(m.discovered_at) AS first_seen
                   {self._FILE_TITLE_JOIN} GROUP BY t.title_id)
                 WHERE first_seen IS NOT NULL GROUP BY month ORDER BY month""") if row["month"]]
-
-        # Bytes that arrived per month (per file, same date rule as above); the Storage panel
-        # turns the recent months into a pace and a "free space lasts about N months" figure.
-        added_bytes = [(str(row["month"]), int(row["size"])) for row in self.connection.execute(
-            """SELECT strftime('%Y-%m',COALESCE(
-                    CASE WHEN m.modified_ns/1000000000>946684800 THEN m.modified_ns/1000000000 END,
-                    CAST(strftime('%s',m.discovered_at) AS INTEGER)),'unixepoch') AS month,
-                  COALESCE(SUM(m.file_size),0) AS size
-               FROM media_files m GROUP BY month ORDER BY month""") if row["month"]]
 
         codec_counts: dict[str, int] = {}
         for row in self.connection.execute(
@@ -1493,7 +1485,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
                 library_sizes[str(row["library_type"])] = int(row["size"])
 
         # The drive holding the first library root; a missing or unmounted root just means
-        # Home shows no free-space figure.
+        # Statistics shows no free-space figure.
         disk_total = disk_free = disk_path = None
         for row in self.connection.execute("SELECT root_path FROM library_locations"):
             try:
@@ -1504,16 +1496,28 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
             break
 
         return {
-            "library": library, "downloads": downloads, "months": months,
-            "codecs": codecs, "resolutions": resolutions, "added_bytes": added_bytes,
+            "all": self._side_summary("1=1"), "library": library, "downloads": downloads, "months": months,
+            "codecs": codecs, "resolutions": resolutions,
             "storage": {"libraries": library_sizes, "downloads": downloads_size,
                         "disk_total": disk_total, "disk_free": disk_free,
                         "disk_path": disk_path},
         }
 
+    def statistics_dashboard(self) -> dict[str, object]:
+        """All-library statistics, independent of the last sidebar selection."""
+        insights = self.home_insights()
+        insights['watching'] = {
+            'members': self.user_connection.execute('SELECT COUNT(*) FROM watching').fetchone()[0],
+            'in_progress': self.user_connection.execute(
+                'SELECT COUNT(*) FROM title_progress WHERE completed=0 AND position_ms>0').fetchone()[0],
+            'completed_items': self.user_connection.execute(
+                'SELECT COUNT(*) FROM title_progress WHERE completed=1').fetchone()[0],
+        }
+        return insights
+
     def home_largest_titles(self, limit: int = 12) -> list[dict[str, object]]:
         """Titles taking the most space, biggest first."""
-        return self._title_cards(order="total_size DESC,t.title_id", limit=limit)
+        return self._title_cards(order="total_size DESC,t.title_id", limit=limit, side=None)
 
     def home_smallest_titles(self, limit: int = 12) -> list[dict[str, object]]:
         """Titles taking the least space (empty files ignored), smallest first."""

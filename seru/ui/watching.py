@@ -11,8 +11,14 @@ from .library_background import run_in_pool
 from .library_cards import poster_card, unavailable_title_card
 from .library_data import open_repository
 from .library_gi import Adw, Gtk, Pango
-from .playback_progress import progress_description
+from .playback_progress import progress_caption, in_progress
 from .page_header import PageHeader
+
+
+def _recent_progress_key(entry):
+    progress = entry.get("progress") or {}
+    observed = bool(progress.get("completed") or (progress.get("position_ms") or 0) > 0)
+    return observed, progress.get("updated_at", "") if observed else ""
 
 
 def watching_task(database_path: Path, work: Callable, done: Callable) -> None:
@@ -146,7 +152,7 @@ class WatchingPage(Gtk.Box):
                                column_spacing=12, row_spacing=8, margin_start=14, margin_end=14)
         self.library_filter = Gtk.DropDown.new_from_strings(["All Libraries", *[LIBRARY_LABELS[key] for key in LIBRARY_TYPES]])
         self.availability_filter = Gtk.DropDown.new_from_strings(["All Titles", "Available", "Unavailable"])
-        self.sort = Gtk.DropDown.new_from_strings(["Recently Added", "Title"])
+        self.sort = Gtk.DropDown.new_from_strings(["Recently Added", "Title", "Recently Watched"])
         for label, widget in (("Library", self.library_filter), ("Availability", self.availability_filter), ("Sort", self.sort)):
             box = Gtk.Box(spacing=8)
             box.append(Gtk.Label(label=label))
@@ -154,6 +160,10 @@ class WatchingPage(Gtk.Box):
             widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
             controls.append(box)
             widget.connect("notify::selected", lambda *_: self._fill())
+        self.progress_filter = Gtk.ToggleButton(label="In Progress")
+        self.progress_filter.set_tooltip_text("Titles with an incomplete saved playback position, including unavailable files")
+        self.progress_filter.connect("toggled", lambda *_: self._fill())
+        controls.append(self.progress_filter)
         self.append(controls)
         self.status = Gtk.Label(xalign=0, wrap=True, margin_start=18, margin_end=18)
         self.status.add_css_class("dim-label")
@@ -163,7 +173,7 @@ class WatchingPage(Gtk.Box):
                                 row_spacing=18, column_spacing=18, valign=Gtk.Align.START,
                                 margin_start=18, margin_end=18, margin_top=6, margin_bottom=18)
         self.empty = Adw.StatusPage(title="Nothing in Watching", icon_name="view-list-symbolic",
-                                   description="Add titles from your library using Add Titles or Add to Watching on a title page.")
+                                   description="Add titles from your library using Add Titles or Add to Watching on a title page. Progress is recorded for playback started from Seru.")
         self.content = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.content.add_named(self.empty, "empty")
         self.content.add_named(Gtk.ScrolledWindow(child=self.grid, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
@@ -214,16 +224,20 @@ class WatchingPage(Gtk.Box):
         records = [entry for entry in self.records
                    if (not library or entry["snapshot"]["library_type"] == library)
                    and (not availability or entry["available"] == (availability == 1))
+                   and (not self.progress_filter.get_active() or in_progress(entry.get("progress")))
                    and (not needle or needle in entry["snapshot"]["title"].casefold()
                         or needle in entry["snapshot"]["title_key"].casefold())]
         if self.sort.get_selected() == 1:
             records.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
+        elif self.sort.get_selected() == 2:
+            records.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
+            records.sort(key=_recent_progress_key, reverse=True)
         self.status.set_label(f"{len(records)} title{'s' if len(records) != 1 else ''}" +
                               (f" · {len(self.records)} in Watching" if len(records) != len(self.records) else ""))
         if not records:
             self.empty.set_title("No Matching Titles" if self.records else "Nothing in Watching")
             self.empty.set_description("Try another filter or clear the search." if self.records else
-                                       "Add titles from your library using Add Titles or Add to Watching on a title page.")
+                                       "Add titles from your library using Add Titles or Add to Watching on a title page. Progress is recorded for playback started from Seru.")
             self.content.set_visible_child_name("empty")
             return
         self.content.set_visible_child_name("results")
@@ -233,7 +247,7 @@ class WatchingPage(Gtk.Box):
             fraction = None
             if progress and progress.get("position_ms") is not None and progress.get("duration_ms"):
                 fraction = int(progress["position_ms"]) / int(progress["duration_ms"])
-            captions = (LIBRARY_LABELS[entry["snapshot"]["library_type"]], progress_description(progress))
+            captions = (LIBRARY_LABELS[entry["snapshot"]["library_type"]], progress_caption(progress))
             if card:
                 poster = poster_card(card, lambda title_id, side=card.get("collection"): self.on_open(title_id, side),
                                      self.on_open_personal_favorites, progress=fraction, captions=captions)

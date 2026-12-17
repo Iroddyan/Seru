@@ -1,12 +1,12 @@
 # Seru Product Plan
 
-Updated **December 16, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 17, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
 ## Product direction and baseline
 
-Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and Cartoons. Animated Movies is an additional on-disk category within Movies. Anime remains its own library, including Anime films. Celluloid remains the external player. Online metadata and artwork are optional to core browsing and indexing.
+Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations under the user's December 16 decision. Existing Animated Movies folders remain supported as additional Movies roots; this does not authorize an automatic global migration. Anime remains its own library, including Anime films. Celluloid remains the external player. Online metadata and artwork are optional to core browsing and indexing.
 
 | Area | Current behavior |
 | --- | --- |
@@ -27,16 +27,16 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; D1 visual foundations and D2 navigation, headers, search and detail structure. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
-| Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. |
-| Pending | M6 reviewed cartoon/animated-film migration, cross-library association integration, and any agreed Mark as Watched workflow; M7 browsing and stabilization. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
+| Pending | Remaining M6 reviewed cross-library migration, association integration, and any agreed Mark as Watched workflow; M7 browsing and stabilization. |
 | Suggested, not yet approved | Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
-The implemented redesign follows the D1 and D2 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home/Watching hero work remains D3; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
+The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
 
 ## Decisions for this cycle
 
-The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list** and **Cartoons for series / Animated Movies for non-Anime films, preserving Watched/Unwatched placement**. M1 now establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). M2 delivered naming, typography, navigation, and Settings work; M3 delivered shared card rendering; M4 delivers Watching. Other additions and workflows remain recommendations unless marked confirmed.
+The user requested all eight changes below. They explicitly confirmed **a user-managed Watching list**. Their original series-only Cartoons / Animated Movies split was revised on **December 16, 2026**: **keep non-Anime animated films, cartoon series and compilations together in Cartoons, preserving Watched/Unwatched placement**. Anime remains separate. M1 establishes the shared wording, fallback, artwork, and font-asset contracts in [DESIGN_FOUNDATIONS.md](docs/DESIGN_FOUNDATIONS.md). M2 delivered naming, typography, navigation, and Settings work; M3 delivered shared card rendering; M4 delivers Watching. Other additions and workflows remain recommendations unless marked confirmed.
 
 ### Watching
 
@@ -128,19 +128,20 @@ Sources: Apple's [Writing](https://developer.apple.com/design/human-interface-gu
 
 ### Cartoon and animated-film migration
 
-**Confirmed structure:**
+**Current confirmed structure, revised December 16, 2026:**
 
 | Content | Watched destination | Unwatched destination | App library |
 | --- | --- | --- | --- |
-| Non-Anime cartoon series | Configured watched Cartoons root | Configured unwatched Cartoons root | Cartoons |
-| Non-Anime animated films | Configured watched Animated Movies root | Configured unwatched Animated Movies root | Movies |
+| Non-Anime cartoon series, animated films and compilations | Configured watched Cartoons root | Configured unwatched Cartoons root | Cartoons |
 | Anime series and films | Existing Anime placement | Existing Anime placement | Anime |
 
-Paths remain configurable. Confirm exact destination roots from the inventory; existing watched categories do not all use the same intermediate `Library` directory. This planning cycle does not move media.
+This supersedes the earlier policy of placing non-Anime films in Animated Movies. Existing Animated Movies roots remain readable as Movies until any separately reviewed migration; scans must not silently reclassify them. Paths remain configurable, and existing watched categories do not all use the same intermediate `Library` directory.
+
+**Focused request now authorized:** configure watched `/mnt/Warehouse/Theatre/Cartoons` and unwatched `/mnt/Warehouse/Theatre/Telegram Downloads/Organized Titles/Cartoons`, support their mixed film/series/compilation contents and rename their files. Track this prerequisite under [D3's scope](seru-redesign-phase-3-home-and-watching.md). The later D3 implementation/publishing request supersedes the original hold and includes these source/documentation changes in Commit-029 / v2.9. Completed locally on December 17: 7 Watched and 5 Unwatched titles indexed, six filenames cleaned and six already consistent. The mixed Cartoons parser preserves sequel numbers and explicit episode/season identity; metadata matching uses the actual film/series kind. All 12 poster matches, two manual poster overrides, two launch events, original added dates and file identities were preserved. These titles had no Favorites, ranked Favorites, Watching or progress associations to transfer. Two incorrect auto TV matches were removed. The full 204-test suite passed with display access, followed by live SQLite integrity/foreign-key checks and visual inspection of both library pages rendered from copied databases. Database/settings backups and the reversible no-overwrite rename journal are retained in Seru's local operations directory. Anime media and unrelated library configuration were not changed. This focused request does not authorize scanning other libraries for a global migration or mark M6 complete.
 
 Migration workflow:
 
-1. Inventory candidates, including Cartoon series currently under TV Shows and animated films under Movies.
+1. Inventory candidates, including cartoon series currently under TV Shows and non-Anime animated films under Movies, using Cartoons as their current agreed destination. Do not expand the focused request into this broader migration.
 2. Show classification evidence, current path, destination, and conflicts. Animation alone does not distinguish Anime from other animation; protect Anime exceptions and allow manual corrections.
 3. Confirm exact roots and any new folders. Preserve watched/unwatched placement, seasons, subtitles, artwork sidecars, and associated files.
 4. Remap identities before execution so favorites, ranked-list links, launch history, Watching, matches/overrides, and original added dates survive library changes.
@@ -266,11 +267,11 @@ M1–M5 are implemented; M6–M7 remain planned. M5's cross-library integration 
 
 **M6 gate:** Integrate the association-transfer and recovery workflow before any cross-library move. Ranked Personal Favorites and its history remain separate name/alias-based JSON and may lose their association if a title is renamed. Existing index added-date matching uses size and modification time and is not collision-proof. Resolve or explicitly review those gaps before migration. Fingerprints are not content hashes, and concurrent path manipulation during execution is not protected. Older manifests without file identities cannot be automatically undone. No real media was moved during M5 validation.
 
-**Validation:** 162 tests passed with display-backed GTK checks and temporary data, including conflicts, interruption, partial undo, replacement, cross-device refusal, parser routing, correction/edit/rebuild, schema-6 backup and upgrade, and association transfer/reversal. One prior run had an intermittent short-window Watching test failure; later full runs passed. The new interfaces have automated interaction coverage but no manual review against the user's live library.
+**Validation:** 162 tests passed with display-backed GTK checks and temporary data, including conflicts, interruption, partial undo, replacement, cross-device refusal, parser routing, correction/edit/rebuild, schema-7 backup and upgrade, and association transfer/reversal. One prior run had an intermittent short-window Watching test failure; later full runs passed. The new interfaces have automated interaction coverage but no manual review against the user's live library.
 
 ### M6 — Library Organization
 
-- Inventory Cartoon series and non-Anime animated films and preview exact destination roots and associated-file moves.
+- Inventory remaining cartoon series and non-Anime animated films outside the configured Cartoons roots and preview exact destination roots and associated-file moves under the revised unified Cartoons policy.
 - Apply only reviewed selections, preserving Watched/Unwatched placement and keeping Anime in Anime.
 - Reconcile both sides and preserve favorites, history, Watching, metadata, and added dates.
 - If agreed, add Mark as Watched using the same preview/confirmation/recovery workflow.
@@ -290,7 +291,7 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 ## Design track
 
-**D1 — Foundations: Implemented.** Shared theme tokens follow the system accent; merit colors use contrast-aware gold, while the existing Home chart palette is retained as a documented D3 exception. Watching uses progress on artwork and keyboard-accessible actions, while unavailable entries retain explicit relink/remove controls. The repository cannot currently restore the exact removed Watching identity and date, so removal remains direct without a misleading Undo. Browse cards omit storage except on storage-focused surfaces. Detail controls, individual metadata chips, duplicate-title handling, wording, header activity and sidebar icons are updated. A profile library name replaces the hardcoded header label; empty names fall back to Seru.
+**D1 — Foundations: Implemented.** Shared theme tokens follow the system accent; merit colors use contrast-aware gold, and D3 has replaced the former Home chart palette with named categorical colors in Statistics. Watching uses progress on artwork and keyboard-accessible actions, while unavailable entries retain explicit relink/remove controls. The repository cannot currently restore the exact removed Watching identity and date, so removal remains direct without a misleading Undo. Browse cards omit storage except on storage-focused surfaces. Detail controls, individual metadata chips, duplicate-title handling, wording, header activity and sidebar icons are updated. A profile library name replaces the hardcoded header label; empty names fall back to Seru.
 
 **D1 verification:** 131 automated tests passed with GTK display access and temporary data. Fixture screenshots cover the requested page/activity states in both themes, four fonts and 100%/150% text. Accent token behavior was tested with isolated color overrides; a real GNOME accent switch and the user's live library remain to be checked. At D1 delivery, historical Git commits and local scope documents were not rewritten.
 
@@ -300,11 +301,18 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **D2 — Structure: Implemented.** One sidebar row per library, remembered Watched/Unwatched switches, migrated selections, consistent shared page headers, pressed Favorites controls and cross-library deep links are active. Search is visible throughout the app, using scoped filters on list pages and all-library title results elsewhere, with Ctrl+F and `/` shortcuts, an independent query worker and stale-result protection. Detail pages have Play/Resume, single-file movie facts and activatable episode tiles with common specs consolidated. Studios and Genres sort by count by default, retain Name sorting, show counts and use legible artwork; Studios starts with single-title studios hidden, with a visible toggle. This default is the implementation decision for the requested phase. Library-path settings use Choose and Edit/Reset overflow controls. The [D2 scope](seru-redesign-phase-2-structure.md) and detail-page contract are current.
 
-**D2 limits:** Home's existing fixed layout still requires 1457–1590 px at 150% text, depending on font; its layout belongs to D3. Years remains a placeholder with a shared header. No real media was moved and no live settings or databases were modified for validation. No per-episode watched state or next-episode inference was introduced.
+**D2 limits at delivery:** Home required 1457–1590 px at 150% text, depending on font; D3 replaces that layout. Years remains a placeholder with a shared header. No real media was moved and no live settings or databases were modified for validation. No per-episode watched state or next-episode inference was introduced.
 
 **D2 verification:** 198 tests passed with display access and temporary data. Existing M2 selection, keyboard and short-sidebar tests were updated for the single library list; new checks cover side persistence/migration, cross-library deep links, scoped/global search and stale responses, search independence from artwork workers, Favorites parity, common/outlier specs, hero/file activation, studio/genre counts and logo/icon handling. Fixture screenshots cover both themes and all four fonts, with changed destination layouts at 1120×520 and 150% text, plus detail/directory content at 100%. Home's remaining wide layout is recorded separately above. The user's live library was not exercised.
 
-**D3: Planned.** M6 must integrate and validate the M5 safeguards before file moves; M7 stabilization checks apply throughout the design work.
+**D3 — Home, Watching and Statistics: Implemented in Commit-029 / v2.9.** The user's December 17 request supersedes the hold in the [D3 scope](seru-redesign-phase-3-home-and-watching.md) and includes the Cartoons source, tests and documentation. Home now has independently loaded sections in the requested order: Continue, Recently Added, one Pick Another control, eight ranked Favorites with See All, and Top Rated. The all-title summary is the only aggregate on Home. Continue uses an incomplete, positive saved position independently of manual Watching membership; it excludes unavailable, replaced and ambiguous files. The hero and six further cards use bounded artwork decoding with poster/plain fallback. Resume resolves the current durable title identity and rereads the saved item through the detail-page safety checks. No schema change or next-episode inference was needed: `title_progress.updated_at` already exists.
+
+**Statistics diagnosis and decisions:** the old page queried `library_statistics(current_location, "watched")`, whereas Home read all libraries and both sides. Selecting an empty Watched side therefore produced an empty Statistics page despite a populated library. Statistics now consistently spans all libraries/both sides and deduplicates All titles; a title can count once on each side. The six tiles, Titles added/Storage/Quality charts and Largest Titles moved here. Library Runtime is known file duration with coverage, never viewing time. Titles added uses the first indexed month instead of file mtime. Storage covers indexed files only; free space identifies the drive containing the first accessible root, avoiding an invalid all-drives subtraction. The hardcoded trash-folder total and file-mtime-based growth/runway estimates were removed rather than represented as reliable all-library statistics. Watching counts manual membership, incomplete saved playback and completed last items, explicitly including unavailable records. Fixed named libadwaita category colors replace the gold/accent chart palette. Compact Watching captions, In Progress and Recently Watched preserve Library, Availability and search; no-progress entries sort last.
+
+**D3 verification:** 217 tests passed on December 17, 2026, with GTK display access and temporary data. The nine D3 display tests cover independent asynchronous loading, error retry, Continue with zero/one/seven eligible items, missing artwork, exact-item Resume, all-font 150% card geometry, Watching filters/sorting, and all-library Statistics. Temporary fixture screenshots covered Home with no progress, one item and seven items, missing backdrop, both Statistics sections, and Watching with and without progress; dark and light themes and all four bundled fonts were inspected. The 1120×520 window remained usable at 150% text across Home, Statistics and Watching. On the Core i5-4590 test machine, with a synthetic 200-title fixture at 1920×946, Home first paint measured 17–27 ms and Continue appeared in 80–180 ms. These timings measure local fixtures, not real-library startup or online metadata work. The earlier 204-test result above is the separate focused Cartoons maintenance record.
+
+**Remaining:** M6 cross-library moves and Mark as Watched require their own implementation/verification; M7 includes Years and further stabilization. Genre normalization, synopsis UI, next-episode behavior and per-episode watched history remain parked. Cached provider payloads may already contain overview text; synopsis presentation is not implemented by D3. The focused Cartoons setup does not complete M6.
+
 
 ## Acceptance criteria
 

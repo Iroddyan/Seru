@@ -192,6 +192,8 @@ def parse_loose_media_file(file_path: Path, collection: Path) -> ParsedMedia:
 def parse_loose_media_file_for_library(file_path: Path, collection: Path,
                                        library_type: str) -> ParsedMedia:
     """Parse a collection-level file using the selected library's rules."""
+    if library_type == "cartoons":
+        return parse_cartoon_file(file_path, collection, loose=True)
     is_movie = library_type == "anime" and file_path.stat().st_size > MOVIE_SIZE_THRESHOLD
     children = [child for child in collection.iterdir() if child.is_dir() and child.name != MANUAL_REVIEW_FOLDER]
     file_key = normalise_for_match(file_path.stem)
@@ -216,6 +218,8 @@ def parse_loose_media_file_for_library(file_path: Path, collection: Path,
 def parse_media_file(file_path: Path, anime_dir: Path,
                      library_type: str = "anime") -> ParsedMedia:
     """Parse an episode, keeping anime-specific movie and numbering rules scoped."""
+    if library_type == "cartoons":
+        return parse_cartoon_file(file_path, anime_dir)
     parent_folders = file_path.relative_to(anime_dir).parts[:-1]
     title = anime_dir.name.strip() or "Unknown / Needs Review"
     absolute_numbering = library_type == "anime" and title in ABSOLUTE_NUMBERING_SHOWS
@@ -286,3 +290,64 @@ def parse_movie_file(file_path: Path, library_root: Path, movie_dir: Path | None
         None if confident else "Could not confidently identify a movie title from its folder or filename",
         False,
     )
+
+
+# A bare number can be part of a film title (Toy Story 5, Zootopia 2).
+# Cartoons accepts both films/compilations and series, so only explicit episode
+# notation or a season context permits the series parser's numeric fallback.
+CARTOON_EPISODE_PATTERN = re.compile(
+    r"\b(?:s\d{1,2}\s*[._ -]*e\s*\d{1,4}|(?:e|ep|episode|ova|special|sp)\s*[._ -]*\d{1,4})\b"
+    r"|\b\d{1,2}\s*x\s*\d{1,4}\b", re.I)
+
+
+def parse_cartoon_file(file_path: Path, title_dir: Path, *, loose: bool = False) -> ParsedMedia:
+    """Classify Cartoons consistently for scanning and organization.
+
+    Explicit episodes and season folders identify series. Other confidently
+    named files are films or standalone compilations, independent of size.
+    Season context without an identifiable episode is held for review.
+    """
+    folders = file_path.relative_to(title_dir).parts[:-1]
+    seasons = [number for folder in folders
+               if (number := season_number_in_subfolder(folder)) is not None]
+    stem = file_path.stem.replace("_", " ")
+    marker = CARTOON_EPISODE_PATTERN.search(stem)
+    filename_season = season_number_in_filename(file_path.name)
+    season = filename_season if filename_season is not None else (seasons[0] if seasons else None)
+    # "Open Season 2" is a film title, not evidence of a series. A season
+    # token in a filename needs an episode number; a season folder already
+    # supplies the missing series context for a bare numbered file.
+    episode = extract_episode_range(file_path.name, None if loose else title_dir.name)
+    if marker or seasons:
+        title = title_dir.name.strip()
+        if loose:
+            start = marker.start() if marker else None
+            if start is None:
+                season_marker = SEASON_IN_FILENAME_PATTERN.search(stem) or ORDINAL_SEASON_PATTERN.search(stem)
+                start = season_marker.start() if season_marker else 0
+            title = re.sub(r"\[[^]]*\]", " ", stem[:start])
+            title = re.sub(r"[._]+", " ", title)
+            title = re.sub(r"\s+", " ", title).strip(" -–—:[]")
+        if len(normalise_for_match(title)) < 3:
+            return ParsedMedia("Unknown / Needs Review", None, None, None, False, True,
+                               "Could not confidently identify a series title", False)
+        episode = extract_episode_range(file_path.name, title)
+        if episode is None:
+            return ParsedMedia(title, season,
+                               None, None, False, True,
+                               "Could not confidently parse an episode number", False)
+        first, last = episode
+        return ParsedMedia(title, season,
+                           first, last, False, False, None, False)
+
+    # infer_movie_title strips a file suffix. A directory's final dotted word
+    # is part of its title, so supply a synthetic suffix for that call.
+    candidate = file_path.name if loose else title_dir.name + ".mkv"
+    title = infer_movie_title(candidate)
+    if title is not None:
+        title = re.sub(r"\(\s*\)", " ", title)
+        title = re.sub(r"\s+", " ", title).strip(" -–—:.")
+    if not title or len(normalise_for_match(title)) < 3:
+        return ParsedMedia("Unknown / Needs Review", None, None, None, True, True,
+                           "Could not confidently identify a film or compilation title", False)
+    return ParsedMedia(title, None, None, None, True, False, None, False)

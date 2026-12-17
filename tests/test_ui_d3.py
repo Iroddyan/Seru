@@ -1,0 +1,260 @@
+"""D3 async loading, exact-item Resume and progress controls on temporary data."""
+import time
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+from test_ui_m2 import HAS_DISPLAY
+import test_progress as fixtures
+
+if HAS_DISPLAY:
+    from gi.repository import GLib, Gtk
+    from seru.ui.home import HomePage
+    from seru.ui.statistics import StatisticsPage
+    from seru.ui.continue_card import ContinueCard
+    from seru.ui.watching import WatchingPage
+    from seru.ui.window import SeruWindow
+    from seru.config.settings import Settings
+    from test_ui_m3 import children
+
+
+@unittest.skipUnless(HAS_DISPLAY, 'D3 requires a GTK display')
+class D3InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixtures.ProgressTests(); self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        self.pages = []
+        self.addCleanup(self.stop_pages)
+
+    def stop_pages(self):
+        for page in self.pages:
+            page.stop()
+            for job in getattr(page, '_jobs', {}).values():
+                if not job.cancelled():
+                    job.result(timeout=5)
+        self.pump()
+
+    @staticmethod
+    def pump():
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+
+    def wait(self, condition):
+        deadline = time.monotonic() + 6
+        while not condition() and time.monotonic() < deadline:
+            self.pump(); time.sleep(.005)
+        self.pump()
+        self.assertTrue(condition())
+
+    def index(self, name='Example', position=20000, **kwargs):
+        title, media, path = self.f.index(name, name=f'{name}.mkv')
+        if position is not None:
+            self.f.repo.set_title_progress(title, media, position_ms=position, duration_ms=120000, **kwargs)
+        return title, media, path
+
+    def home(self, callback=None):
+        page = HomePage(self.f.database, on_resume_title=callback)
+        self.pages.append(page)
+        page.reload(); self.wait(lambda: not page._pending)
+        return page
+
+    def test_empty_one_seven_and_missing_backdrop(self):
+        page = self.home()
+        self.assertFalse(page._slots['continue'].get_visible())
+        self.index()
+        page.reload(); self.wait(lambda: not page._pending)
+        cards = [w for w in children(page) if isinstance(w, ContinueCard)]
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(cards[0].fallback_poster.get_visible())
+        self.assertFalse(cards[0].picture.get_visible())
+        for number in range(8):
+            self.index(f'Extra {number}')
+        page.reload(); self.wait(lambda: not page._pending)
+        self.assertEqual(len([w for w in children(page) if isinstance(w, ContinueCard)]), 7)
+        labels = [w.get_text() for w in children(page) if isinstance(w, Gtk.Label)]
+        self.assertIn('Pick Another', labels)
+        self.assertEqual(labels.count('Pick Another'), 1)
+        self.assertNotIn('Largest Titles', labels)
+        self.assertNotIn('Library Runtime', labels)
+        self.assertTrue(page.summary.get_text().startswith('All titles: '))
+
+    def test_home_ignores_old_generation_and_old_filter_results(self):
+        callbacks = []
+        class Job:
+            def cancel(self): return True
+            def cancelled(self): return True
+        def task(_path, _work, done):
+            callbacks.append(done); return Job()
+        with patch('seru.ui.home.dashboard_task', side_effect=task):
+            page = HomePage(self.f.database); self.pages.append(page)
+            page.reload(); old = callbacks[:]
+            page.reload()
+            for done in old:
+                done(None, 'stale error')
+            self.assertNotIn('Could not load', ' '.join(w.get_text() for w in children(page) if isinstance(w, Gtk.Label)))
+            page._on_recent_filter_changed('tv')
+            old_recent = callbacks[-1]
+            old_recent(None, 'request failed')
+            self.assertIn('Could not load', ' '.join(w.get_text() for w in children(page) if isinstance(w, Gtk.Label)))
+            page._on_recent_filter_changed('movies')
+            callbacks[-1]([], None)
+            old_recent(None, 'stale error')
+            self.assertEqual(page._recent_row.note_label.get_text(), 'No titles match these filters')
+            self.assertNotIn('Could not load', ' '.join(w.get_text() for w in children(page) if isinstance(w, Gtk.Label)))
+
+    def test_home_overview_failure_uses_summary_error(self):
+        callbacks = []
+        class Job:
+            def cancel(self): return True
+            def cancelled(self): return True
+        with patch('seru.ui.home.dashboard_task',
+                   side_effect=lambda _p, _w, done: (callbacks.append(done), Job())[1]):
+            page = HomePage(self.f.database); self.pages.append(page)
+            page.reload()
+            callbacks[0](None, 'failed')
+            self.assertEqual(page.summary.get_text(), 'Could not load the library summary. Use Refresh to retry.')
+
+    def test_continue_does_not_wait_for_slow_favorites_or_artwork(self):
+        self.index()
+        gate = threading.Event()
+        from seru.database.repository import LibraryRepository
+        with patch.object(LibraryRepository, 'home_personal_favorites', side_effect=lambda: (gate.wait(5), [])[1]):
+            page = HomePage(self.f.database); self.pages.append(page)
+            try:
+                page.reload()
+                self.wait(lambda: page._slots['continue'].get_visible())
+                self.assertIn('favorites', page._pending)
+            finally:
+                gate.set()
+                self.wait(lambda: not page._pending)
+
+    def test_watching_progress_filter_sort_and_missing_entries(self):
+        entries = {}
+        for name, position in [('No Progress', None), ('Selected Only', None), ('Zero Position', 0),
+                               ('Older', 10000), ('Newest Missing', 20000)]:
+            title, media, path = self.index(name, position)
+            entries[name] = (title, media)
+            self.f.repo.set_watching(title, True)
+            if name == 'Selected Only':
+                self.f.repo.set_title_progress(title, media)
+            if 'Missing' in name: path.unlink()
+        self.f.repo.user_connection.execute("UPDATE title_progress SET updated_at='2026-12-17' WHERE title_key IN ('selected only', 'zero position')")
+        self.f.repo.user_connection.execute("UPDATE title_progress SET updated_at='2026-12-16' WHERE title_key='newest missing'")
+        self.f.repo.user_connection.execute("UPDATE title_progress SET updated_at='2026-01-01' WHERE title_key='older'")
+        self.f.repo.user_connection.commit()
+        page = WatchingPage(self.f.database, lambda *_: None); self.pages.append(page)
+        page.reload(); self.wait(lambda: page.status.get_text() != 'Loading Watching…')
+        page.sort.set_selected(2)
+        labels = [w.get_text() for w in children(page.grid) if isinstance(w, Gtk.Label)]
+        self.assertLess(labels.index('Newest Missing'), labels.index('Older'))
+        for title in ('Selected Only', 'Zero Position', 'No Progress'):
+            self.assertLess(labels.index('Older'), labels.index(title))
+        page.progress_filter.set_active(True)
+        self.assertTrue(page.status.get_text().startswith('2 titles'))
+        page.availability_filter.set_selected(2)
+        self.assertTrue(page.status.get_text().startswith('1 title'))
+        self.assertIn('S1 E1 · 0:20 of 2:00 · File unavailable', [w.get_text() for w in children(page.grid) if isinstance(w, Gtk.Label)])
+        page.set_search('Older')
+        self.assertEqual(page.content.get_visible_child_name(), 'empty')
+
+    def test_home_resume_reloads_position_and_never_launches_replaced_file(self):
+        title, media, path = self.index()
+        settings = Settings(self.f.root / 'settings.json')
+        settings.data.update(display_name="Tester", watch_changes=False, scan_on_startup=False, probe_metadata=False,
+                             libraries={'tv': str(self.f.root / 'tv')})
+        with patch('seru.ui.library_detail.run_in_daemon_thread'), patch('seru.ui.library_detail.run_in_pool'):
+            window = SeruWindow(settings=settings, database_path=self.f.database)
+            self.pages.extend([window.home_page, window.statistics_page, window.watching_page])
+            calls = []
+            window.detail_page.player_backend = SimpleNamespace(launch=lambda path, **kwargs: calls.append((path, kwargs)))
+            try:
+                card = self.f.repo.continue_titles()[0]
+                self.f.repo.set_title_progress(title, media, position_ms=30000, duration_ms=120000)
+                window._resume_home_title(card)
+                self.assertEqual((calls[-1][0], calls[-1][1]['resume_ms']), (path, 30000))
+                path.write_bytes(b'replaced content')
+                window._resume_home_title(card)
+                self.assertEqual(len(calls), 1)
+                # If a cached ID is reused, resolve the original durable identity instead.
+                self.f.repo.connection.execute('DELETE FROM media_files')
+                self.f.repo.connection.execute('DELETE FROM episodes')
+                self.f.repo.connection.execute('DELETE FROM titles')
+                self.f.repo.commit()
+                window._resume_home_title(card)
+                self.assertEqual(len(calls), 1)
+            finally:
+                window.global_search_page.cancel()
+                window.destroy()
+
+    def test_home_resume_rejects_detail_identity_mismatch(self):
+        self.index()
+        settings = Settings(self.f.root / 'settings.json')
+        settings.data.update(display_name="Tester", watch_changes=False, scan_on_startup=False, probe_metadata=False,
+                             libraries={'tv': str(self.f.root / 'tv')})
+        with patch('seru.ui.library_detail.run_in_daemon_thread'), patch('seru.ui.library_detail.run_in_pool'):
+            window = SeruWindow(settings=settings, database_path=self.f.database)
+            self.pages.extend([window.home_page, window.statistics_page, window.watching_page])
+            card = self.f.repo.continue_titles()[0]
+            with patch.object(window, 'show_title',
+                              side_effect=lambda *_: setattr(window.detail_page, 'watching_identity', ('movies', 'replacement'))), \
+                    patch.object(window.detail_page, '_can_resume_playback', return_value=True), \
+                    patch.object(window.detail_page, '_resume_playback') as resume:
+                window._resume_home_title(card)
+                resume.assert_not_called()
+            window.global_search_page.cancel()
+            window.destroy()
+
+    def test_continue_buttons_fit_wrapped_cards_at_large_text(self):
+        from seru.ui.home import _install_home_css
+        _install_home_css()
+        from seru.ui.appearance import apply_appearance
+        from seru.presentation.fonts import bundled_fonts
+        settings = Gtk.Settings.get_default()
+        dpi = settings.get_property('gtk-xft-dpi')
+        self.addCleanup(settings.set_property, 'gtk-xft-dpi', dpi)
+        self.addCleanup(apply_appearance, {'theme': 'system', 'font': 'cantarell'})
+        settings.set_property('gtk-xft-dpi', 96 * 1024 * 3 // 2)
+        art = self.f.root / 'bright.svg'
+        art.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160"><rect width="3840" height="2160" fill="white"/></svg>')
+        card = {'title': 'The Long Journey Home 日本語', 'backdrop_path': str(art),
+                'progress': {'item_kind': 'episode', 'season_number': 2, 'episode_number': 5,
+                             'position_ms': 860000, 'duration_ms': 1420000, 'available': True}}
+        for family in bundled_fonts():
+            with self.subTest(font=family.key):
+                apply_appearance({'theme': 'light', 'font': family.key})
+                row = ContinueCard(card, lambda *_: None)
+                strip = Gtk.Box(spacing=12)
+                strip.append(row)
+                strip.append(ContinueCard(card, lambda *_: None))
+                scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                    vscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, child=strip)
+                window = Gtk.Window(default_width=500, default_height=100)
+                window.set_resizable(False)
+                window.set_child(scroll)
+                window.present()
+                try:
+                    self.wait(lambda: row.get_mapped() and row.picture.get_visible())
+                    deadline = time.monotonic() + .1
+                    while time.monotonic() < deadline:
+                        self.pump(); time.sleep(.005)
+                    ok, bounds = row.resume.compute_bounds(row.art)
+                    self.assertTrue(ok)
+                    self.assertGreaterEqual(bounds.get_y(), 0)
+                    self.assertLessEqual(bounds.get_y() + bounds.get_height(), row.art.get_height(),
+                                         'Wrapped captions must not clip the Resume button')
+                    ok, bounds = row.resume.compute_bounds(scroll)
+                    self.assertTrue(ok)
+                    self.assertLessEqual(bounds.get_y() + bounds.get_height(), scroll.get_height(),
+                                         'The horizontal viewport must reserve wrapped card height')
+                finally:
+                    window.destroy()
+
+    def test_statistics_ignores_stale_result_and_reports_retry(self):
+        callbacks = []
+        with patch('seru.ui.statistics.dashboard_task', side_effect=lambda _p, _w, done: callbacks.append(done)):
+            page = StatisticsPage(self.f.database); self.pages.append(page)
+            page.reload(); page.reload()
+            callbacks[0](None, 'stale')
+            self.assertEqual(page.header.subtitle.get_text(), 'Loading all libraries…')
+            callbacks[1](None, 'failed')
+            self.assertIn('Use Refresh', page.header.subtitle.get_text())

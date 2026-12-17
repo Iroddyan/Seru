@@ -175,3 +175,40 @@ class ProgressRepositoryMixin:
         if progress_id is not None:
             with self.user_connection:
                 self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
+
+    def continue_titles(self, limit: int = 7) -> list[dict]:
+        """Available incomplete observed items, newest first; independent of Watching.
+
+        Selection without an observed positive position is not resumable. Resolve
+        the saved file through the same identity checks used by title details.
+        """
+        result = []
+        if limit <= 0:
+            return result
+        rows = self.user_connection.execute(
+            """SELECT library_type,title_key FROM title_progress
+               WHERE completed=0 AND position_ms>0
+               ORDER BY updated_at DESC,progress_id""").fetchall()
+        for row in rows:
+            progress = self.title_progress(row['library_type'], row['title_key'])
+            if not progress or not progress['available'] or progress['completed']:
+                continue
+            file = self.connection.execute(
+                "SELECT location_id FROM media_files WHERE media_file_id=?",
+                (progress['media_file_id'],)).fetchone()
+            title = self.connection.execute(
+                "SELECT title_id FROM titles WHERE library_type=? AND title_key=?",
+                (progress['library_type'], progress['title_key'])).fetchone()
+            if file is None or title is None:
+                continue
+            side = 'downloads' if file['location_id'].startswith('unwatched:') else 'watched'
+            card = self.home_title_card(title[0], side)
+            if card is None:
+                continue
+            backdrop = self.metadata_backdrop(progress['library_type'], progress['title_key'])
+            card['backdrop_path'] = backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None
+            card['progress'] = progress
+            result.append(card)
+            if len(result) >= limit:
+                break
+        return result

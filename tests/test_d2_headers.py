@@ -4,7 +4,8 @@ import unittest
 from test_ui_m2 import HAS_DISPLAY
 
 if HAS_DISPLAY:
-    from gi.repository import Gtk
+    from gi.repository import Gtk, GLib
+    import time
     from seru.ui.appearance import apply_appearance
     from seru.ui.downloads_library import DownloadsLibraryPage
     from seru.ui.page_header import PageHeader
@@ -50,9 +51,21 @@ class HeaderInterfaceTests(unittest.TestCase):
         page.reload()
         self.assertIsInstance(page.header, PageHeader)
         self.assertEqual(page.header.title.get_text(), "Statistics")
-        self.assertEqual(page.header.subtitle.get_text(), "2 titles")
+        deadline = time.monotonic() + 5
+        while page._pending and time.monotonic() < deadline:
+            while GLib.MainContext.default().pending():
+                GLib.MainContext.default().iteration(False)
+            time.sleep(0.01)
+        self.assertFalse(page._pending)
+        self.assertEqual(page.header.subtitle.get_text(), "All libraries · 2 titles · Watched and Unwatched")
         page.reload()
-        self.assertEqual(page.header.subtitle.get_text(), "2 titles")
+        deadline = time.monotonic() + 5
+        while page._pending and time.monotonic() < deadline:
+            while GLib.MainContext.default().pending():
+                GLib.MainContext.default().iteration(False)
+            time.sleep(0.01)
+        self.assertFalse(page._pending)
+        self.assertEqual(page.header.subtitle.get_text(), "All libraries · 2 titles · Watched and Unwatched")
 
     def test_library_header_controls_fit_large_text_for_each_bundled_font(self):
         from seru.presentation.fonts import bundled_fonts

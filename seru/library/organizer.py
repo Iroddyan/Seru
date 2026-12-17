@@ -13,7 +13,7 @@ import uuid
 
 from ..database.corrections import correction_for_file
 from ..database.repository import LibraryRepository
-from .parser import parse_media_file, parse_movie_file
+from .parser import parse_cartoon_file, parse_media_file, parse_movie_file
 from .scanner import LibraryScanner
 
 
@@ -58,10 +58,13 @@ def build_plan(repository: LibraryRepository, root: Path, library_type: str, loc
                 destination_dir = movie_root / title
                 filename = f"{title}{source.suffix.lower()}"
             else:
-                if corrected is None and scanner._is_loose_file(source, title_dir):
+                loose = scanner._is_loose_file(source, title_dir)
+                if corrected is None and loose and library_type != "cartoons":
                     skipped.append(f"{source}: series title is uncertain")
                     continue
-                parsed = corrected or parse_media_file(source, title_dir, library_type)
+                parsed = corrected or (parse_cartoon_file(source, title_dir, loose=loose)
+                                        if library_type == "cartoons" else
+                                        parse_media_file(source, title_dir, library_type))
                 if parsed.needs_review:
                     skipped.append(f"{source}: {parsed.review_reason or 'needs review'}")
                     continue

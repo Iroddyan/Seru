@@ -173,12 +173,10 @@ class SeruWindow(Adw.ApplicationWindow):
         )
         self.global_search_page = GlobalSearchPage(
             self.database_path, self.show_title, self.show_personal_favorites)
-        self.statistics_page = StatisticsPage(self.database_path)
+        self.statistics_page = StatisticsPage(self.database_path, self.show_title, self.show_personal_favorites)
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
-            self.database_path, on_open_title=self.show_title, on_show_review=self.show_review,
-            on_match_metadata=lambda: self._open_settings(section="maintenance"),
-            on_fetch_details=lambda: self._open_settings(section="maintenance"),
+            self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
             on_open_personal_favorites=self.show_personal_favorites)
         self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
         self.genres_page = GenresPage(self.show_tag_page, self.database_path)
@@ -625,6 +623,29 @@ class SeruWindow(Adw.ApplicationWindow):
         self.navigation.select_row(None)
         parent.select_row(row)
         self._syncing_navigation = False
+
+    def _resume_home_title(self, card) -> None:
+        # Resolve identity again: a scan/rebuild can replace index IDs after Home loaded.
+        repository = LibraryRepository(self.database_path)
+        try:
+            title = repository.connection.execute(
+                "SELECT title_id FROM titles WHERE library_type=? AND title_key=?",
+                (card['library_type'], card['title_key'])).fetchone()
+        finally:
+            repository.close()
+        if title is None:
+            self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
+            self.home_page.reload()
+            return
+        self.show_title(int(title['title_id']), card.get('collection'))
+        # Detail reloads the saved record and verifies the exact file again before launch.
+        identity = (str(card['library_type']), str(card['title_key']))
+        if self.detail_page.watching_identity != identity:
+            self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
+            self.home_page.reload()
+            return
+        if self.detail_page._can_resume_playback():
+            self.detail_page._resume_playback(None)
 
     def show_title(self, title_id: int, collection: str | None = None) -> None:
         """Open a title page showing one side of it: "watched" or "downloads" (unwatched).
@@ -1454,6 +1475,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self._closing = True
         self.global_search_page.cancel()
         self.watching_page.stop()
+        self.home_page.stop()
+        self.statistics_page.stop()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
             if worker is not None:
                 worker.cancel()

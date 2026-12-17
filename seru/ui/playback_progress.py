@@ -38,3 +38,32 @@ def progress_description(progress: Mapping[str, object] | None) -> str:
     if not progress.get("available"):
         state += " · File unavailable"
     return f"{item} · {state}"
+
+
+def progress_caption(progress: Mapping[str, object] | None) -> str:
+    """Compact Watching caption without implying episode completion history."""
+    if not progress:
+        return "No saved progress"
+    if progress.get('item_kind') == 'movie':
+        item = 'Movie'
+    else:
+        season, episode = progress.get('season_number'), progress.get('episode_number')
+        item = (f'S{season} ' if season is not None else '') + (f'E{episode}' if episode is not None else 'Episode')
+        end = progress.get('episode_end_number')
+        if end is not None and end != episode:
+            item += f'–{end}'
+    if progress.get('completed'):
+        state = 'Finished'
+    elif progress.get('position_ms') is None:
+        state = 'Position unknown'
+    else:
+        state = format_time(int(progress['position_ms']))
+        if progress.get('duration_ms'):
+            state += ' of ' + format_time(int(progress['duration_ms']))
+    if not progress.get('available'):
+        state += ' · File unavailable'
+    return f'{item} · {state}'
+
+
+def in_progress(progress: Mapping[str, object] | None) -> bool:
+    return bool(progress and not progress.get('completed') and (progress.get('position_ms') or 0) > 0)
