@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v3.3** (Commit-033).
+Current version: **v3.4** (Commit-034).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -169,6 +169,16 @@ For playback started in Seru, a private Celluloid/mpv connection observes the ac
 The saved item and position live in the durable user database, separately from the rebuildable index. Unambiguous moves on the same filesystem can reconnect by file identity; missing, replaced, cross-filesystem, or ambiguous files are not guessed. A tracking or save failure is reported in the detail page. Progress stops updating when Seru closes, and playback launched elsewhere is not tracked.
 
 Verification on December 16: **122 automated tests passed**, including display-backed GTK tests. An isolated Celluloid 0.30 test with a synthetic file confirmed real position reporting and resume in two simultaneous windows. It did not exercise the user's media or full library. Celluloid's instance-isolation option was tested on 0.30; compatibility with older versions is unverified. An abrupt shutdown can lose the most recent unsaved interval.
+
+## Install the Fedora RPM
+
+Put one unsigned Fedora 44 Seru RPM in the current directory, then install or upgrade it with:
+
+```bash
+sudo dnf install --nogpgcheck ./seru-*.fc44.noarch.rpm
+```
+
+`--nogpgcheck` is needed for the current unsigned local package. Use a signed package without that option when one is available.
 
 ## Run locally
 

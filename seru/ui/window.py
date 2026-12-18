@@ -97,6 +97,10 @@ class SeruWindow(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         # Browsing stays in the header; all maintenance actions live in Settings.
+        self.logo = Gtk.Image.new_from_file(str(APP_ICON_PATH.with_suffix(".png")))
+        self.logo.set_pixel_size(30)
+        self.logo.set_tooltip_text("Seru")
+        header.pack_start(self.logo)
         self.brand = Gtk.Label(label=str(self.settings.data.get("library_name") or "").strip() or "Seru", xalign=0,
                           ellipsize=Pango.EllipsizeMode.END, max_width_chars=38)
         self.brand.add_css_class("title-4")
