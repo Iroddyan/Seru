@@ -19,9 +19,9 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
 | Settings | In-window page with Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls, and independent Apply/reset behavior |
-| Incomplete | M7 visual review in a display session; a year-correction interface remains a separate proposal |
+| Incomplete | A year-correction interface remains a separate proposal |
 
-Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. The later M7 checks add automated coverage for watcher recovery; display-backed review and organization failure cases still need live validation where noted below.
+Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. The later M7 checks add automated coverage for watcher recovery. Some automated GTK checks and organization failure cases remain unverified as noted below; the owner has closed M7's visual review with no issues encountered so far.
 
 ## Current decision and milestone status
 
@@ -29,7 +29,7 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 | --- | --- |
 | Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
-| Pending | M7 visual review in a usable display session. M6 workflows and the reviewed live migration outcomes are complete. A year-correction interface remains proposed and is outside completed M7 scope. |
+| Pending | M6 workflows and reviewed live migration outcomes are complete. A year-correction interface remains proposed and is outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
@@ -184,17 +184,15 @@ Recommended Settings groups: Profile, Libraries, Appearance, Library Maintenance
 These are recommendations for review, rather than additional confirmed feature requests:
 
 1. **Corrections:** Resolve uncertain files, wrong metadata matches, and missing years in the app; preserve corrections across rebuilds.
-2. **Years browsing:** Complete the placeholder using the shared year resolver.
-3. **User-data storage:** Move Personal Favorites/history out of the source package, with one-time migration, backup, and compatibility handling.
-4. **Availability/recovery:** Report disconnected roots and watcher failures clearly and recover when roots return.
-5. **Responsiveness/accessibility:** Move remaining directory walks and expensive queries off the UI thread; verify keyboard focus, labels, narrow windows, and text scaling.
-6. **Organization safety:** Correct non-Anime parser routing, prevent overwrite atomically at execution, and verify interruption/partial-failure/undo behavior before broad migration or Mark as Watched.
+2. **Availability/recovery:** Further improve reporting for disconnected roots and watcher failures, and recover when roots return.
+3. **Responsiveness/accessibility:** Move remaining directory walks and expensive queries off the UI thread; verify keyboard focus, labels, narrow windows, and text scaling.
+4. **Organization safety:** Review any remaining interruption, partial-failure, and undo cases before broad migration or Mark as Watched.
 
 The user requested playback progress on December 16, 2026, replacing the earlier exclusion of true resume tracking. Embedded playback, streaming, torrents, accounts, cloud sync, and a background service running while Seru is closed remain outside this cycle.
 
 ## Milestones
 
-M1–M7 implementations and D1–D3 are delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. M7's GTK visual review remains pending because the Commit-033 validation session had no usable display. The separately requested playback-progress feature is implemented with the limits recorded above. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M7 implementations and D1–D3 were delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far. The separately requested playback-progress feature is implemented with the limits recorded above. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -291,9 +289,9 @@ M1–M7 implementations and D1–D3 are delivered through Commit-033; the live M
 - **Years:** A searchable year directory counts unique title identities per library using the shared resolved release-year labels. `Year Unknown` is a distinct final group; activating a group opens the existing filtered result surface.
 - **Personal Favorites storage:** On first access, valid package-side favorites and edit-history JSON are copied to the XDG user data directory. Existing user copies are authoritative, `.legacy.bak` snapshots are preserved, and the original files are never deleted. Malformed legacy data is retained and edits fail safely rather than replacing it.
 - **Drive recovery:** Availability checks consult `/proc/self/mountinfo` for conventional removable mount roots before statting configured paths. An absent mount cannot trigger stale-index pruning. Watcher walks and failures are reported; mount probes, startup/manual target resolution, scan work, and location pruning run in workers. A 20-second probe detects reconnects and monitor retries are rate-limited to once per minute. Optional companion and unconfigured Unwatched roots do not produce misleading drive warnings.
-- **Validation:** The full suite contains 232 tests; 154 passed and 78 were skipped in this session. Focused migration, year grouping, mount detection and watcher traversal tests passed. GTK could not provide a usable display, so the new narrow-window interaction test and existing display-dependent checks were skipped; visual layout, keyboard use and text scaling still require review in a display session.
+- **Validation:** The full suite contains 232 tests; 154 passed and 78 were skipped in this session. Focused migration, year grouping, mount detection and watcher traversal tests passed. GTK could not provide a usable display, so the new narrow-window interaction test and existing display-dependent checks were skipped. The owner closed the visual review on December 18, 2026, reporting no issues encountered so far; any later issue report can reopen follow-up.
 
-**Complete when:** Relevant checks pass, changed flows have been visually exercised, and both documents accurately describe remaining limits. **Implementation and automated checks delivered; manual visual review remains pending.** Dependencies: M1–M6.
+**Complete when:** Relevant checks pass, changed flows have been visually exercised, and both documents accurately describe remaining limits. **Complete:** implementation and automated checks are delivered; the owner closed visual review on December 18, 2026, with no issues reported so far. Dependencies: M1–M6.
 
 Keep README and this plan current whenever a change affects behavior, scope, decisions, status, or verification. Revise the affected sections and periodically consolidate them; a complete rewrite is not needed for every tweak. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`; this is the user's standard across projects. Match the app version to the commit number, using its final digit as the minor version: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the README version in each numbered commit.
 

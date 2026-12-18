@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v3.5** (Commit-035).
+Current version: **v3.6** (Commit-036).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -14,7 +14,7 @@ Implemented areas include first-run setup, configurable library roots, Watched L
 
 Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
-Years now groups indexed titles by the shared release-year value, including `Year Unknown`. Personal Favorites and its edit history migrate to the user's Seru data directory on first use while retaining the original files. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. M7's new interface still needs visual review in a session with a usable GTK display.
+Years now groups indexed titles by the shared release-year value, including `Year Unknown`. Personal Favorites and its edit history migrate to the user's Seru data directory on first use while retaining the original files. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far; any later issue can be handled as follow-up.
 
 The baseline review passed 18 tests, database integrity checks, and imports of all 30 UI modules. Reconciliation against temporary database copies matched 5,838 real media files without new probes, errors, or stale removals. This is a dated verification snapshot, not a permanent collection size or performance guarantee.
 
@@ -34,7 +34,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1–M6 and D1–D3 are implemented; M7 is implemented in Commit-033 with visual review pending. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes.
+M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes.
 
 ### Milestones
 
@@ -46,9 +46,9 @@ M1–M6 and D1–D3 are implemented; M7 is implemented in Commit-033 with visual
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Implemented and verified |
 | M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and file corrections | Implemented; cross-library integration delivered in M6 |
 | M6 — Library Organization | Reviewed cross-library migration, association preservation, recovery, and Mark as Watched | Implemented; reviewed live outcomes verified December 18 |
-| M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Implemented; automated checks pass; visual review pending |
+| M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Implemented; automated checks pass; owner visual review closed with no issues reported so far |
 
-M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is implemented in Commit-033; its GTK visual review remains open because this validation session has no usable display. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
+M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is implemented in Commit-033; its visual review is closed per the owner's report, while the skipped automated GTK checks remain recorded below. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
 
 ### Settings page
 
@@ -158,7 +158,7 @@ Years now lists the unique titles in each indexed release-year group across Anim
 
 Library availability checks recognize mounted paths before scanning, so an unplugged `/mnt`, `/media`, or `/run/media` drive is not mistaken for an empty folder and used to remove indexed files. Watcher tree walks, mount probes, root resolution, scans, and location pruning run in workers. Monitor setup failures are surfaced, and periodic checks retry after a drive reconnects or a monitor fails. Unconfigured optional and Unwatched roots do not produce false unavailable warnings.
 
-M7 verification: **232 tests total; 154 passed and 78 were skipped** in this headless session. The focused storage, year-data, mount detection, and watcher traversal tests passed. The new narrow-window Years interaction test was skipped, along with existing display-dependent tests, because no GTK display was available; visual layout, keyboard operation, and increased text size remain to be reviewed in a display session.
+M7 verification: **232 tests total; 154 passed and 78 were skipped** in this headless session. The focused storage, year-data, mount detection, and watcher traversal tests passed. The new narrow-window Years interaction test was skipped, along with existing display-dependent tests, because no GTK display was available. The owner closed the visual review on December 18, 2026, reporting no issues encountered so far; any later issue report can reopen follow-up.
 
 M5 verification: **162 tests passed** with display-backed GTK checks and temporary settings, databases and media. Coverage includes occupied destinations, changed sources, interrupted journal writes and undo, partial outcomes, cross-device refusal, parser routing, corrections and edits, the schema-7 upgrade and backup, and transactional association transfer and reversal. One earlier full run had an intermittent existing short-window Watching test fail; the following full runs passed. No live library, settings, databases or media were modified during validation; the recovery and correction interfaces have automated interaction coverage but were not manually reviewed against the user's library.
 
@@ -256,7 +256,7 @@ Seru honors XDG directory variables. Defaults are:
 - Artwork: `~/.local/share/seru/artwork/`.
 - Episode thumbnails and titles: `~/.cache/seru/`.
 
-Personal Favorites and its history currently live in JSON files inside `seru/`. Moving these to the user-data directory with migration and backup is a proposed stabilization task.
+Personal Favorites and its history use JSON files in the Seru user-data directory. On first use, valid package-side files are copied there without replacing an existing user copy; legacy backups are retained, and the package-side originals are preserved. Invalid legacy data is left untouched, and edits fail safely rather than replacing it.
 
 Selected faces and licenses are prepared under `assets/fonts/`, with a [catalog and license guide](assets/fonts/README.md). The original `Cantarell,Comic_Relief,Dosis,Ubuntu.zip` is retained locally and ignored by Git. Runtime registration and font selection are implemented in M2.
 
