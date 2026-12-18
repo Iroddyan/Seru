@@ -7,18 +7,15 @@
     },
     {
       "rank": 2,
-      "title": "Classroom Of The Elite"
+      "title": "Classroom of the Elite"
     },
     {
       "rank": 3,
-      "title": "That Time I Got Reincarnated as a Slime",
-      "aliases": [
-        "Tensei Shitara Slime Datta Ken"
-      ]
+      "title": "That Time I Got Reincarnated as a Slime"
     },
     {
       "rank": 4,
-      "title": "Summer Time Rendering"
+      "title": "OSHI NO KO"
     },
     {
       "rank": 5,
@@ -26,58 +23,63 @@
     },
     {
       "rank": 6,
-      "title": "Code Geass"
-    },
-    {
-      "rank": 7,
-      "title": "Odd Taxi"
-    },
-    {
-      "rank": 8,
-      "title": "Moriarty the Patriot"
-    },
-    {
-      "rank": 9,
-      "title": "Your Name",
-      "aliases": [
-        "Kimi no Na wa",
-        "Your Name."
-      ]
-    },
-    {
-      "rank": 10,
-      "title": "Makeine - Too Many Losing Heroines!",
-      "aliases": [
-        "Makeine: Too Many Losing Heroines!",
-        "Too Many Losing Heroines!"
-      ]
-    },
-    {
-      "rank": 11,
-      "title": "Grand Blue"
-    },
-    {
-      "rank": 12,
-      "title": "Violet Evergarden"
-    },
-    {
-      "rank": 13,
       "title": "Hunter x Hunter (2011)"
     },
     {
+      "rank": 7,
+      "title": "ODDTAXI"
+    },
+    {
+      "rank": 8,
+      "title": "Makeine: Too Many Losing Heroines!"
+    },
+    {
+      "rank": 9,
+      "title": "Your Name."
+    },
+    {
+      "rank": 10,
+      "title": "Violet Evergarden"
+    },
+    {
+      "rank": 11,
+      "title": "Grand Blue Dreaming"
+    },
+    {
+      "rank": 12,
+      "title": "Summer Time Rendering"
+    },
+    {
+      "rank": 13,
+      "title": "Showa Genroku Rakugo Shinju"
+    },
+    {
       "rank": 14,
-      "title": "Parasyte -the maxim-"
+      "title": "Moriarty the Patriot"
     },
     {
       "rank": 15,
-      "title": "Eighty-Six",
-      "aliases": [
-        "86"
-      ]
+      "title": "Attack on Titan"
     },
     {
       "rank": 16,
-      "title": "Saga of Tanya the Evil"
+      "title": "Code Geass"
+    },
+    {
+      "rank": 17,
+      "title": "Monster"
+    },
+    {
+      "rank": 18,
+      "title": "Bleach"
+    },
+    {
+      "rank": 19,
+      "title": "86 EIGHTY-SIX"
+    },
+    {
+      "rank": 20,
+      "title": "Sword of the Stranger"
     }
   ]
 }
