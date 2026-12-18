@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v3.4** (Commit-034).
+Current version: **v3.5** (Commit-035).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -172,13 +172,14 @@ Verification on December 16: **122 automated tests passed**, including display-b
 
 ## Install the Fedora RPM
 
-Put one unsigned Fedora 44 Seru RPM in the current directory, then install or upgrade it with:
+Build the package from the committed files, then install it:
 
 ```bash
-sudo dnf install --nogpgcheck ./seru-*.fc44.noarch.rpm
+scripts/build-rpm.sh
+sudo dnf install --nogpgcheck dist/rpmbuild/RPMS/noarch/seru-*.fc44.noarch.rpm
 ```
 
-`--nogpgcheck` is needed for the current unsigned local package. Use a signed package without that option when one is available.
+`scripts/build-rpm.sh` needs `rpm-build`, `desktop-file-utils` and `appstream`, packages `HEAD` through `packaging/seru.spec`, and takes the version from `seru/__init__.py`. Commit first: only tracked files go into the package, so personal files kept locally (see `.gitignore`) are never included. `--nogpgcheck` is needed because the package is unsigned.
 
 ## Run locally
 
@@ -281,3 +282,7 @@ Repository: [Iroddyan/Seru](https://github.com/Iroddyan/Seru).
 Follow the established commit style, continuing the sequence from the latest repository commit: `Commit-NNN: <clear description>`. The version corresponds to the commit number divided into a major number and its final digit: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the current version above in each numbered commit. Keep changes reviewable and update the README and product plan whenever implementation status or behavior changes.
 
 Obsolete patches, snapshots, duplicate assets, and one-off scripts are archived outside the project at `/home/iroddyan/Projects/Trash/Seru`. Its `_cleanup-manifest.json` records original paths and verification hashes. Earlier build milestones remain available in Git history.
+
+## License
+
+Seru is licensed under the GNU General Public License, version 3 or later (see [LICENSE](LICENSE)). The bundled fonts keep their own licenses, included beside each family in `assets/fonts/`.

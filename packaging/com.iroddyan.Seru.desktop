@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Seru
+GenericName=Media Library
+Comment=Browse and manage a local media library
+Exec=seru
+Icon=seru
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;GTK;
+Keywords=Anime;TV;Movies;Cartoons;Library;
+StartupNotify=true
+StartupWMClass=com.iroddyan.Seru

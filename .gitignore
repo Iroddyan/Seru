@@ -25,3 +25,17 @@ tmdb_key
 
 # Keep the supplied font source archive locally; version the selected faces/licenses.
 /assets/fonts/*.zip
+
+# Stray empty SQLite file that was committed by accident; the real index lives in the user data dir
+/unused
+
+# Personal Favorites live in $XDG_DATA_HOME/seru (see seru/favorites.py); the package-side
+# files are only a legacy migration source and must not be published
+/seru/personal_favorites.json
+/seru/personal_favorites_history.json
+
+# Personal notes stay local
+/Anime Prefs.md
+
+# Build output from scripts/build-rpm.sh
+/dist/
