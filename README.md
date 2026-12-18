@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v3.1** (Commit-031).
+Current version: **v3.2** (Commit-032).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,13 +8,13 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 17, 2026**.
+Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 18, 2026**.
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
 Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
-Known gaps include the Release Years placeholder, review and execution of any remaining live-library migration, and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
+Known gaps include the Release Years placeholder and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
 
 The baseline review passed 18 tests, database integrity checks, and imports of all 30 UI modules. Reconciliation against temporary database copies matched 5,838 real media files without new probes, errors, or stale removals. This is a dated verification snapshot, not a permanent collection size or performance guarantee.
 
@@ -30,12 +30,11 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
 | Release years | Show the release year on every title-card surface | Implemented and verified in M3 |
 | Artwork | Equal padding on all four sides, or edge-to-edge artwork | Implemented and verified in M3 |
-| Animation folders | Non-Anime animated films, cartoon series and compilations together in Cartoons; preserve Watched/Unwatched placement; Anime stays in Anime | Confirmed December 16; focused Cartoons setup/renaming completed December 17; broader reviewed migration remains pending |
+| Animation folders | Non-Anime animated films, cartoon series and compilations together in Cartoons; preserve Watched/Unwatched placement; Anime stays in Anime | Confirmed December 16; focused Cartoons setup/renaming completed December 17; reviewed migration completed and verified in M6 |
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1 through M6 workflows are implemented. M6 is not fully accepted until any live migration is reviewed and verified. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active.
-D1–D3 are implemented. D3 includes the separately authorized Cartoons source/documentation changes.
+M1 through M6 and D1–D3 are implemented and verified. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes.
 
 ### Milestones
 
@@ -45,11 +44,11 @@ D1–D3 are implemented. D3 includes the separately authorized Cartoons source/d
 | M2 — Appearance and Navigation | Font selection, sidebar alignment, maintenance controls in Settings | Implemented and verified |
 | M3 — Consistent Title Cards | Release years, Movie labels, and artwork spacing on every card surface | Implemented and verified |
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Implemented and verified |
-| M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and file corrections | Implemented; cross-library integration remains M6 |
-| M6 — Library Organization | Reviewed cross-library migration, association preservation, recovery, and Mark as Watched | Workflow implemented; live review pending |
+| M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and file corrections | Implemented; cross-library integration delivered in M6 |
+| M6 — Library Organization | Reviewed cross-library migration, association preservation, recovery, and Mark as Watched | Implemented; reviewed live outcomes verified December 18 |
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
 
-M6 depends on M5 for safe file operations and on M4 for any Watching completion workflow. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
+M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is the remaining planned milestone. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
 
 ### Settings page
 
@@ -91,7 +90,7 @@ On December 16, the user supplied the watched root `/mnt/Warehouse/Theatre/Carto
 
 Completed locally on December 17 and tracked in the [D3 scope](seru-redesign-phase-3-home-and-watching.md): Cartoons now accepts films/compilations alongside explicitly numbered episodes and season folders. Numeric sequels keep their full titles; movie metadata queries use the film category. Both supplied roots are configured and indexed: **7 Watched and 5 Unwatched titles**. Six watched filenames were cleaned using existing cached release years and probed codec/resolution facts; the other six were already consistent. No year was invented for either compilation.
 
-Verification: **204 tests passed with display access**, including six mixed-Cartoons regression tests. A copied-database rehearsal preceded the authorized live maintenance. All 12 files retained their device/inode, size, modification time and original added date; all 12 poster matches (including two manual posters) and two launch events were preserved. The two erroneous auto-matches to Toy Story Treats and Zootopia+ were removed. These titles had no Favorites, ranked Favorites, Watching or progress associations to transfer. SQLite integrity and foreign-key checks passed. Both populated library pages were rendered from copies of the updated databases and visually checked for correct titles and posters. Backups and the no-overwrite rename journal are under Seru's local operations directory. Broader cross-library migration remains M6 work.
+Verification: **204 tests passed with display access**, including six mixed-Cartoons regression tests. A copied-database rehearsal preceded the authorized live maintenance. All 12 files retained their device/inode, size, modification time and original added date; all 12 poster matches (including two manual posters) and two launch events were preserved. The two erroneous auto-matches to Toy Story Treats and Zootopia+ were removed. These titles had no Favorites, ranked Favorites, Watching or progress associations to transfer. SQLite integrity and foreign-key checks passed. Both populated library pages were rendered from copies of the updated databases and visually checked for correct titles and posters. Backups and the no-overwrite rename journal are under Seru's local operations directory. The broader cross-library review was completed separately under M6.
 
 The user subsequently authorized implementing and publishing D3 with these Cartoons code/documentation changes in **Commit-029 / v2.9**. The earlier hold is superseded.
 
@@ -142,7 +141,7 @@ M4 verification: **95 tests passed**, including **27 display-backed interface ca
 - Organization uses the selected library's parser, shows uncertain files even when no changes are proposed, and binds each previewed source to its device, inode, size and modification time. Execution uses Linux's atomic no-replace rename; an occupied destination, changed source, unsupported filesystem or cross-filesystem move is left unchanged and reported.
 - A durable per-file operation journal records intent and outcomes. Settings → Library → Operation History exposes records for reviewed undo, including interrupted operations. Undo checks identities and original locations, handles partial success and can be retried; old manifests without sufficient identity evidence require manual review. Failed or partial operations trigger a library rescan.
 - Review offers editable per-file title and episode/movie corrections stored in the durable user database. They do not move or reclassify a file into a different library, and only apply to the reviewed file identity. User schema 7 adds the corrections table using the existing pre-upgrade backup path.
-- A separately tested whole-title transfer building block preserves database-backed favorites, Watching, playback progress, launch history, metadata, file corrections, and original added dates after a verified same-filesystem move and rescan; it rejects conflicts, hardlinks, changed or incomplete title sets, and supports reversal. M6 connects it to reviewed Cartoons moves.
+- A separately tested whole-title transfer building block preserves database-backed favorites, Watching, playback progress, launch history, metadata, file corrections, and original added dates after a verified same-filesystem move and rescan; it rejects conflicts, hardlinks, changed or incomplete title sets, and supports reversal. M6 uses it for reviewed Cartoons moves.
 
 ### M6 — Library Organization
 
@@ -151,7 +150,7 @@ M4 verification: **95 tests passed**, including **27 display-backed interface ca
 - **Mark as Watched…** is available on a title opened from Downloads & Unwatched. It previews and confirms moving only that title's Unwatched files to its watched root; mixed titles retain their already-watched files. This changes file placement only and does not claim per-episode viewing completion.
 - Both workflows use durable per-file journals and the operation-history undo review. A preview alone never moves media. Cross-filesystem moves and path/identity changes after review are refused. File fingerprints are not content hashes, and concurrent path manipulation during execution is not protected.
 
-M6 workflow verification: **148 tests passed; 77 display-dependent GTK tests were skipped** (225 tests total) because the validation session had no usable display. Focused migration/transfer regressions passed, including mixed Watched/Unwatched titles, file corrections, metadata and added-date preservation, Mark as Watched reversal, and association recovery. No live files were moved in this validation: `/mnt/Warehouse` and its configured media roots were unavailable, so the actual-library review and outcome-verification gate remains open. M7 is next after that review gate is resolved.
+M6 verification: **148 tests passed; 77 display-dependent GTK tests were skipped** (225 tests total) in the headless validation session. Focused migration tests passed for Watched/Unwatched routing, association transfer, added dates, recovery and undo. The live review completed on December 18: **Avatar Aang - The Last Airbender (2026)** and **Predator - Killer of Killers (2025)** moved from Movies/Watched to Cartoons/Watched; **Coyote vs Acme (2026)** moved from Movies/Unwatched to Cartoons/Unwatched. Only these three approved files were moved. Their device, inode, size, modification time and original added dates match the pre-move records; the Cartoons index points to each destination, the old Movies paths are absent, and the existing metadata match and backdrop entries remain attached to each title. A missing source-index commit was corrected and the one remaining stale source row was cleared. Final SQLite integrity and foreign-key checks passed. The operation journal remains in Seru's local operations directory. M7 is next.
 
 M5 verification: **162 tests passed** with display-backed GTK checks and temporary settings, databases and media. Coverage includes occupied destinations, changed sources, interrupted journal writes and undo, partial outcomes, cross-device refusal, parser routing, corrections and edits, the schema-7 upgrade and backup, and transactional association transfer and reversal. One earlier full run had an intermittent existing short-window Watching test fail; the following full runs passed. No live library, settings, databases or media were modified during validation; the recovery and correction interfaces have automated interaction coverage but were not manually reviewed against the user's library.
 

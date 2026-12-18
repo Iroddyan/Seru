@@ -373,6 +373,10 @@ def apply_cartoon_migration_plan(plan: CartoonMigrationPlan, selected_ids: set[s
                     repository.transfer_title_associations(candidate.proof, candidate.destination_identity)
                     for source_file in candidate.proof["files"]:
                         repository.remove_path(source_file["location_id"], source_file["relative_path"])
+                    # The destination rescan commits its index rows, but removing
+                    # the now-missing source paths happens afterwards. Persist
+                    # those removals before reporting the title complete.
+                    repository.commit()
                     _append(journal, {"record_type": "title_status", "candidate_id": candidate.candidate_id,
                                       "status": "associations_complete"})
                 except Exception as error:

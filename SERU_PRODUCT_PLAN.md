@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 17, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 18, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -19,7 +19,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
 | Settings | In-window page with Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls, and independent Apply/reset behavior |
-| Incomplete | Years page, verification of any remaining live-library migration, and further stabilization |
+| Incomplete | Years page and further stabilization |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
 
@@ -29,7 +29,7 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 | --- | --- |
 | Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
-| Pending | M6 live migration review/outcome verification; M7 browsing and stabilization. The M6 review/apply/undo and Mark as Watched workflows are implemented. |
+| Pending | M7 browsing and stabilization. M6 workflows and the reviewed live migration outcomes are complete. |
 | Suggested, not yet approved | Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
@@ -194,7 +194,7 @@ The user requested playback progress on December 16, 2026, replacing the earlier
 
 ## Milestones
 
-M1–M6 workflows are implemented; M6 remains open until the actual library can be reviewed and any selected move outcomes verified. M7 remains planned. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestones in order, with the dependencies below. Deliver each future D or M phase in its own commit and push. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M6 workflows are implemented and verified; the live M6 review and selected move outcomes were completed in Commit-032. M7 remains planned and is the next milestone. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestone in order, with the dependencies below. Deliver each future D or M phase in its own commit and push. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -221,7 +221,7 @@ M1–M6 workflows are implemented; M6 remains open until the actual library can 
 - Settings shows session results and recent recorded operations. A compact global activity indicator opens that page and retains visible errors while Settings is closed. Organization failures remain visible after follow-up scans.
 - Cancellation is available for matching/artwork and detail workers after the current title. Cancelling matching suppresses automatic follow-up jobs. Scan/file-operation cancellation is not offered by the current backends.
 - Saving profile, appearance, or Advanced preferences does not launch unrelated scans or network work. Behavior applies monitoring changes without an immediate scan; applying library locations reconciles the configuration.
-- M1 names are applied to navigation, Settings, setup, common commands, rankings, and comparison controls. Watching's page was delivered in M4; Mark as Watched remains M6 work.
+- M1 names are applied to navigation, Settings, setup, common commands, rankings, and comparison controls. Watching's page was delivered in M4; Mark as Watched was delivered in M6.
 
 **Validation:** All 47 tests passed, including 13 UI integration cases with display access and temporary app data. Coverage includes font persistence/reset and failed saves; regular/bold loading and Japanese fallback for all four families; text scaling; independent settings groups; a real temporary-library scan from Settings; cancellation/follow-up suppression; history and persistent error visibility; restored selection; keyboard traversal; and a 1120×520 scrollable sidebar. Rendered previews were inspected for all four fonts, a 650×680 Settings window, maintenance, and increased text scaling. No live settings/databases/media were modified by validation. The UI tests skip in headless environments.
 
@@ -271,15 +271,18 @@ M1–M6 workflows are implemented; M6 remains open until the actual library can 
 
 ### M6 — Library Organization
 
+**Status: Complete, December 18, 2026 (Commit-032).**
+
 - **Implemented:** Settings → Library → Review Cartoons Migration… builds a read-only inventory from indexed title metadata. A title is eligible only when a usable cached genre explicitly indicates Animation; Anime is excluded. The plan lists the exact source/destination for every associated media file and keeps Watched and Unwatched sides separate. Unknown genres and other ineligible cases remain in a review-only group.
 - **Implemented:** The user explicitly selects whole titles in a confirmation dialog. Before moving, Seru revalidates source identities, indexed file sets, added dates, destination collisions and filesystem boundaries. Atomic no-replace moves are limited to the same filesystem; unavailable roots, changed sources, hardlinks, conflicts and cross-filesystem moves are refused. A durable per-file journal records outcomes and supports reviewed undo, including partial operations.
 - **Implemented:** After destination rescan, title transfer preserves database-backed Favorites, Watching, progress, launch history, metadata and file corrections, and restores exact added dates for verified files. The title name/key stays the same, so ranked Personal Favorites and its history JSON remain untouched. Undo reverses file placement and transferred associations when identities and locations still match.
 - **Implemented:** Title details opened from Downloads & Unwatched offer **Mark as Watched…**. A preview and explicit confirmation move only Unwatched files to the title's watched root. Mixed titles keep existing Watched files in place; this action changes placement only and does not mark individual episodes completed. It uses the same journal, recovery and undo history.
-- **Live review pending:** During Commit-030 validation, `/mnt/Warehouse` and its configured media roots were unavailable. The cached index still surfaced eligible Animation-tagged movies, but no real files were moved. The exact live library inventory must be reviewed and any selected outcomes reconciled before M6 can be marked complete. Preparing a plan does not authorize applying media moves.
+- **Live review completed:** The user approved three reviewed titles. **Avatar Aang - The Last Airbender (2026)** and **Predator - Killer of Killers (2025)** moved from Movies/Watched to Cartoons/Watched; **Coyote vs Acme (2026)** moved from Movies/Unwatched to Cartoons/Unwatched. No other files were moved as part of this review. All three destination entries were verified against their original device, inode, size, modification time and added date; the old source paths are absent. Their metadata match and backdrop entries remain associated with the Cartoons titles. No remaining classified Animation candidates or unclassified Movies/TV titles appeared in the final review.
+- **Index correction:** Live verification exposed that M6 did not commit source-path removal after the last title transfer. Commit-032 adds that commit before a title is marked complete; the remaining stale source row was cleared and all three Cartoons entries rechecked. The journal is retained in Seru's local operations directory for undo review.
 
-**Complete when:** Reviewed migration outcomes are verified, uncertain items remain untouched, user data is preserved, and any completion action handles cancellation and partial failure correctly. Dependencies: M4 and M5. Preparing a plan does not authorize applying media moves.
+**Complete when:** Reviewed migration outcomes are verified, uncertain items remain untouched, user data is preserved, and any completion action handles cancellation and partial failure correctly. Dependencies: M4 and M5. **Met:** the live outcomes and SQLite integrity/foreign-key checks were verified in Commit-032.
 
-**Commit-030 verification:** 225 tests total; 148 passed and 77 GTK display-dependent tests were skipped because no usable display was available. Focused M6 migration, association-transfer, undo and correction tests passed. Live migration validation remains pending for the unavailable media roots.
+**Commit-030 workflow verification:** 225 tests total; 148 passed and 77 GTK display-dependent tests were skipped because no usable display was available. Focused M6 migration, association-transfer, undo and correction tests passed. The live media roots were unavailable then; live review and outcome verification were completed separately in Commit-032.
 
 ### M7 — Browsing and Stabilization
 
@@ -314,7 +317,7 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **D3 verification:** 217 tests passed on December 17, 2026, with GTK display access and temporary data. The nine D3 display tests cover independent asynchronous loading, error retry, Continue with zero/one/seven eligible items, missing artwork, exact-item Resume, all-font 150% card geometry, Watching filters/sorting, and all-library Statistics. Temporary fixture screenshots covered Home with no progress, one item and seven items, missing backdrop, both Statistics sections, and Watching with and without progress; dark and light themes and all four bundled fonts were inspected. The 1120×520 window remained usable at 150% text across Home, Statistics and Watching. On the Core i5-4590 test machine, with a synthetic 200-title fixture at 1920×946, Home first paint measured 17–27 ms and Continue appeared in 80–180 ms. These timings measure local fixtures, not real-library startup or online metadata work. The earlier 204-test result above is the separate focused Cartoons maintenance record.
 
-**Remaining:** M6 cross-library moves and Mark as Watched require their own implementation/verification; M7 includes Years and further stabilization. Genre normalization, synopsis UI, next-episode behavior and per-episode watched history remain parked. Cached provider payloads may already contain overview text; synopsis presentation is not implemented by D3. The focused Cartoons setup does not complete M6.
+**Remaining:** M7 includes Years and further stabilization. Genre normalization, synopsis UI, next-episode behavior and per-episode watched history remain parked. Cached provider payloads may already contain overview text; synopsis presentation is not implemented by D3. The focused Cartoons setup was a prerequisite; M6's broader migration was completed separately.
 
 
 ## Acceptance criteria

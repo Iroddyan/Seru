@@ -107,6 +107,11 @@ class CartoonMigrationTests(unittest.TestCase):
         self.addCleanup(migrated.close)
         self.assertTrue(migrated.is_favorite("cartoons", "film (2020)"))
         self.assertEqual(migrated.metadata_override("cartoons", "film (2020)")["provider_id"], "fixture")
+        self.assertEqual(migrated._progress_index_files(("movies", "film (2020)")), [])
+        self.assertIsNone(migrated.connection.execute(
+            "SELECT 1 FROM titles WHERE library_type='movies' AND title_key='film (2020)'"
+        ).fetchone())
+        self.assertEqual(len(migrated._progress_index_files(("cartoons", "film (2020)"))), 1)
         added = migrated.connection.execute(
             "SELECT discovered_at FROM media_files WHERE location_id='cartoons'"
         ).fetchone()[0]
