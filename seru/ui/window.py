@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import threading
+import time
 import gi
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
@@ -13,6 +14,7 @@ from ..database.repository import (LibraryRepository, is_unwatched_location,
                                    unwatched_location_id)
 from ..library.scan import default_database_path
 from ..library.scanner import LibraryScanner
+from ..library.availability import path_available
 from ..library.watcher import LibraryWatcher
 from ..metadata.backdrops import sync_backdrops_library
 from ..metadata.detail_backfill import backfill_details
@@ -43,6 +45,7 @@ from .setup import SetupPage
 from .statistics import StatisticsPage
 from .settings import SettingsPage
 from .studios import ProductionStudiosPage
+from .years import YearsPage
 
 APP_ICON_PATH = Path(__file__).resolve().parents[2] / "seru-icon.svg"
 _navigation_css_provider: Gtk.CssProvider | None = None
@@ -84,6 +87,10 @@ class SeruWindow(Adw.ApplicationWindow):
         self._cartoon_migration_running = False
         self._deferred_paths: dict[tuple[str, str, str], set[Path]] = {}
         self._watchers: dict[str, LibraryWatcher] = {}
+        self._root_availability: dict[str, bool] = {}
+        self._root_probe_running = False
+        self._root_probe_source = 0
+        self._last_watcher_retry = 0.0
         self._building_setup = not bool(self.settings.data.get("display_name"))
         self._global_search_origin: str | None = None
 
@@ -197,14 +204,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.rankings_page = RankingsPage(
             self.database_path, self.show_title, self.show_personal_favorites,
         )
-        self.placeholder_page = Adw.StatusPage(
-            title="Coming soon", description="This section is a placeholder for now.",
-            icon_name="view-list-symbolic",
-        )
-        self.placeholder_header = PageHeader("Years")
-        placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        placeholder.append(self.placeholder_header)
-        placeholder.append(self.placeholder_page)
+        self.years_page = YearsPage(self.database_path, self.show_tag_page)
         self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
         self._watching_busy = set()
         self._closing = False
@@ -223,7 +223,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.genres_page, "genres")
         self.stack.add_named(self.personal_favorites_page, "personal-favorites")
         self.stack.add_named(self.rankings_page, "rankings")
-        self.stack.add_named(placeholder, "placeholder")
+        self.stack.add_named(self.years_page, "years")
         self.toasts = Adw.ToastOverlay(child=toolbar)
         self.set_content(self.toasts)
 
@@ -238,6 +238,7 @@ class SeruWindow(Adw.ApplicationWindow):
             self._reset_watchers()
             if self.settings.data.get("scan_on_startup", True):
                 self._start_startup_scans()
+            self._ensure_root_polling()
             # Initial keyboard focus must not select Home over the restored library.
             self.set_focus(self.search)
 
@@ -492,7 +493,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.library_type = kind
         # Query by library type so every configured root of that library is included.
         self.location_id = kind
-        self.library_roots = self.settings.library_paths(kind)
+        self.library_roots = self.settings.library_scan_paths(kind)
         self.library_root = self.library_roots[0] if self.library_roots else None
         self.settings.data["last_library"] = kind
         self.settings.save()
@@ -521,19 +522,10 @@ class SeruWindow(Adw.ApplicationWindow):
     def _library_targets(self, kind: str) -> list[tuple[Path, str]]:
         """Every (root, location id) indexed for one library: watched, then unwatched."""
         watched = [(root, self._location_for_root(kind, index))
-                   for index, root in enumerate(self.settings.library_paths(kind))]
+                   for index, root in enumerate(self.settings.library_scan_paths(kind))]
         unwatched = [(root, unwatched_location_id(kind, root.name))
                      for root in self.settings.unwatched_paths(kind)]
         return watched + unwatched
-
-    def _scan_targets(self, kind: str) -> list[tuple[str, Path, str]]:
-        """Roots a scan should visit.
-
-        That includes an unwatched subfolder that has been deleted while its parent is
-        still there, so that its old entries get cleared.
-        """
-        return [(kind, root, location) for root, location in self._library_targets(kind)
-                if root.is_dir() or self._unwatched_folder_removed(root, location)]
 
     @staticmethod
     def _unwatched_folder_removed(root: Path, location: str) -> bool:
@@ -552,39 +544,132 @@ class SeruWindow(Adw.ApplicationWindow):
     def _watched_empty_description(self) -> str:
         if not self.library_roots:
             return "Choose a folder for this library in Settings to get started."
-        if not any(root.is_dir() for root in self.library_roots):
+        states = [self._root_availability.get(self._location_for_root(self.library_type, index))
+                  for index, _root in enumerate(self.library_roots)]
+        if states and all(state is False for state in states):
             return "The configured library folders are unavailable. Connect their drives and scan again."
+        if states and not any(state is True for state in states) and any(state is None for state in states):
+            return "Checking the configured library folders…"
         return "This library is empty. Add media to its folder, then scan for changes."
 
     def _reset_watchers(self, *, reconcile_locations: bool = True) -> None:
         for watcher in self._watchers.values():
             watcher.close()
         self._watchers.clear()
-        configured = {
-            location: (str(root.resolve()), kind)
-            for kind in LIBRARY_TYPES
-            for root, location in self._library_targets(kind)
-        }
+        targets = [(kind, root, location) for kind in LIBRARY_TYPES
+                   for root, location in self._library_targets(kind)]
         if self._rescan_running and reconcile_locations:
             # The scan holds the database's write lock; _finish_scan calls this again.
             self._full_scan_requested = True
         elif reconcile_locations:
+            threading.Thread(target=self._prune_unconfigured_worker, args=(targets,),
+                             name="SeruLocationPrune", daemon=True).start()
+        if hasattr(self, "review_badge"):
+            self._update_review_badge()
+        if self.settings.data.get("watch_changes", True):
+            for kind, root, location in targets:
+                optional = (root in self.settings.optional_library_paths(kind)
+                            or is_unwatched_location(location))
+                self._watchers[location] = LibraryWatcher(
+                    root,
+                    lambda paths, kind=kind, root=root, location=location:
+                    self._on_paths_changed(paths, kind, root, location),
+                    on_state_changed=lambda _path, available, healthy, location=location, optional=optional:
+                    self._on_watcher_state(location, available, healthy, optional),
+                    on_error=lambda path, error, location=location:
+                    self._on_watcher_error(location, path, error),
+                )
+        self._ensure_root_polling()
+
+    def _prune_unconfigured_worker(self, targets: list[tuple[str, Path, str]]) -> None:
+        try:
+            configured = {location: (str(root.resolve()), kind)
+                          for kind, root, location in targets}
             repository = LibraryRepository(self.database_path)
             try:
                 repository.prune_unconfigured_locations(configured)
             finally:
                 repository.close()
-        if hasattr(self, "review_badge"):
-            self._update_review_badge()
-        if not self.settings.data.get("watch_changes", True):
+        except Exception as error:
+            GLib.idle_add(self._show_background_error, "Could not update library locations", str(error))
+
+    def _show_background_error(self, title: str, detail: str) -> bool:
+        if not self._closing:
+            self.status.set_label(title)
+            self.status.set_tooltip_text(detail)
+        return GLib.SOURCE_REMOVE
+
+    def _on_watcher_error(self, location: str, path: str, detail: str) -> None:
+        if self._closing:
             return
-        for kind in LIBRARY_TYPES:
-            for root, location in self._library_targets(kind):
-                if root.is_dir():
-                    self._watchers[location] = LibraryWatcher(
-                        root, lambda paths, kind=kind, root=root, location=location:
-                        self._on_paths_changed(paths, kind, root, location)
-                    )
+        self.status.set_label("A library folder could not be monitored")
+        self.status.set_tooltip_text(f"{path}: {detail}")
+
+    def _on_watcher_state(self, location: str, available: bool, healthy: bool,
+                          optional: bool = False) -> None:
+        if self._closing:
+            return
+        previous = self._root_availability.get(location)
+        self._root_availability[location] = available
+        if not available and not optional and not self._rescan_running:
+            self.status.set_label("A library drive is unavailable")
+            self.status.set_tooltip_text(f"Connect the drive for {location}; Seru will check again automatically.")
+        elif previous is False and available:
+            self.status.set_label("Library drive reconnected · refreshing index…")
+            self.status.set_tooltip_text(None)
+            if self.settings.data.get("watch_changes", True):
+                self._reset_watchers(reconcile_locations=False)
+                self._start_startup_scans()
+
+    def _ensure_root_polling(self) -> None:
+        if not self._root_probe_source and not self._closing:
+            self._root_probe_source = GLib.timeout_add_seconds(20, self._poll_roots)
+
+    def _poll_roots(self) -> bool:
+        if self._closing:
+            self._root_probe_source = 0
+            return GLib.SOURCE_REMOVE
+        if self._root_probe_running:
+            return GLib.SOURCE_CONTINUE
+        self._root_probe_running = True
+        targets = [(root, location) for kind in LIBRARY_TYPES
+                   for root, location in self._library_targets(kind)]
+        watchers = {location: watcher for location, watcher in self._watchers.items()}
+        retry_after = self._last_watcher_retry + 60
+
+        def probe() -> None:
+            result = {}
+            for root, location in targets:
+                result[location] = path_available(root)
+            base = self.settings.unwatched_folder()
+            if base is not None:
+                result["__unwatched_base__"] = path_available(base)
+            GLib.idle_add(self._roots_probed, result, watchers, time.monotonic() >= retry_after)
+
+        threading.Thread(target=probe, name="SeruRootProbe", daemon=True).start()
+        return GLib.SOURCE_CONTINUE
+
+    def _roots_probed(self, result: dict[str, bool], watchers: dict[str, LibraryWatcher],
+                      retry_due: bool) -> bool:
+        self._root_probe_running = False
+        if self._closing:
+            return GLib.SOURCE_REMOVE
+        recovered = []
+        for location, available in result.items():
+            previous = self._root_availability.get(location)
+            self._root_availability[location] = available
+            if previous is False and available:
+                recovered.append(location)
+        unhealthy = any(watcher.available is True and not watcher.healthy and not watcher.starting
+                        for watcher in watchers.values())
+        if recovered and self.settings.data.get("watch_changes", True):
+            self.status.set_label("Library drive reconnected · refreshing index…")
+            self._reset_watchers(reconcile_locations=False)
+            self._start_startup_scans()
+        elif retry_due and unhealthy:
+            self._last_watcher_retry = time.monotonic()
+            self._reset_watchers(reconcile_locations=False)
+        return GLib.SOURCE_REMOVE
 
     @staticmethod
     def _location_for_root(kind: str, index: int) -> str:
@@ -605,7 +690,9 @@ class SeruWindow(Adw.ApplicationWindow):
         self.search.set_visible(True)
         if side == "downloads":
             page = self.downloads_library_page
-            page.empty_description = downloads_empty_description(self.settings, self.library_type)
+            available = self._root_availability.get("__unwatched_base__")
+            page.empty_description = downloads_empty_description(
+                self.settings, self.library_type, available)
             page.reload(self.search.get_text(), favorites_only=favorites_only)
             self.stack.set_visible_child_name("downloads-library")
         else:
@@ -680,7 +767,7 @@ class SeruWindow(Adw.ApplicationWindow):
             repository.close()
         self.library_type = title_library
         self.location_id = title_library
-        self.library_roots = self.settings.library_paths(title_library)
+        self.library_roots = self.settings.library_scan_paths(title_library)
         self.library_root = self.library_roots[0] if self.library_roots else None
         self.folder_filter = side
         self.settings.data["last_library"] = title_library
@@ -693,7 +780,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self._sync_side_switches(side)
         self.search.set_visible(True)
         self.detail_page.location_id = title_library
-        roots = self.settings.library_paths(title_library)
+        roots = self.settings.library_scan_paths(title_library)
         self.detail_page.library_root = roots[0] if roots else Path("/")
         self._select_library_row(title_library, side)
         self.detail_page.show_anime(title_id, side)
@@ -723,6 +810,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_studios()
         elif origin_view == "genres":
             self.show_genres()
+        elif origin_view == "years":
+            self.show_years()
         elif origin_id is not None:
             self.show_title(origin_id, getattr(self, "_tag_origin_side", None))
         else:
@@ -749,8 +838,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_review()
         elif self.active_view == "genres":
             self.show_genres()
-        elif self.active_view == "placeholder":
-            self.show_placeholder(self.placeholder_header.title.get_label())
+        elif self.active_view in {"years", "placeholder"}:
+            self.show_years()
         elif self.active_view == "personal-favorites":
             self.show_personal_favorites()
         elif self.active_view == "rankings":
@@ -855,13 +944,15 @@ class SeruWindow(Adw.ApplicationWindow):
         self.stack.set_visible_child_name("genres")
 
     def show_placeholder(self, title: str) -> None:
-        self.active_view = "placeholder"
-        if title == DESTINATIONS["years"]:
-            self._select_navigation("years")
-        self.placeholder_header.set_title(title)
-        self.placeholder_page.set_description("This section is a placeholder for now.")
+        # Retain compatibility with older in-process callers while replacing the stub.
+        self.show_years()
+
+    def show_years(self) -> None:
+        self.active_view = "years"
+        self._select_navigation("years")
         self.search.set_visible(True)
-        self.stack.set_visible_child_name("placeholder")
+        self.years_page.reload(self.search.get_text())
+        self.stack.set_visible_child_name("years")
 
     def _on_navigation_selected(self, _box: Gtk.ListBox, row: Adw.ActionRow | None) -> None:
         if self._syncing_navigation:
@@ -889,7 +980,7 @@ class SeruWindow(Adw.ApplicationWindow):
         elif view == "rankings":
             self.show_rankings()
         elif view == "years":
-            self.show_placeholder(DESTINATIONS["years"])
+            self.show_years()
 
     def _activate_selected_navigation(self, box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         if self.stack.get_visible_child_name() in {"detail", "tag-results", "global-search"}:
@@ -930,6 +1021,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.watching_page.set_search(self.search.get_text())
         elif visible == "genres":
             self.genres_page.reload(self.search.get_text())
+        elif visible == "years":
+            self.years_page.reload(self.search.get_text())
         elif visible != "setup":
             if query.strip():
                 if self._global_search_origin is None:
@@ -941,11 +1034,13 @@ class SeruWindow(Adw.ApplicationWindow):
                 self._end_global_search()
                 if visible == "global-search":
                     self.stack.set_visible_child_name(origin)
-                    destination = {"home": "home", "statistics": "statistics",
+                    destination = {"home": "home", "statistics": "statistics", "years": "years",
                                    "personal-favorites": "personal-favorites", "rankings": "rankings",
-                                   "review": "review", "placeholder": "years", "settings": "settings"}.get(origin)
+                                   "review": "review", "settings": "settings"}.get(origin)
                     if destination:
                         self._select_navigation(destination)
+                    if origin in {"years", "placeholder"}:
+                        self.years_page.reload("")
 
     def _end_global_search(self, *, clear_query: bool = False) -> None:
         self._global_search_origin = None
@@ -956,33 +1051,68 @@ class SeruWindow(Adw.ApplicationWindow):
     def _start_rescan(self, _button: Gtk.Button | None) -> None:
         if self._rescan_running:
             return
-        libraries = self._scan_targets(self.library_type)
-        if not libraries:
-            self.status.set_label(f"Choose an available {LIBRARY_LABELS[self.library_type]} folder in Settings.")
-            return
         self._rescan_running = True
         self.rescan_button.set_sensitive(False)
         self.status.set_tooltip_text(None)
         self.status.set_label(f"Scanning {LIBRARY_LABELS[self.library_type]}…")
         probe_enabled = bool(self.settings.data.get("probe_metadata", True))
-        threading.Thread(target=self._scan_libraries_worker,
-                         args=(libraries, probe_enabled), daemon=True).start()
+        targets = [(self.library_type, root, location)
+                   for root, location in self._library_targets(self.library_type)]
+        threading.Thread(target=self._resolve_scan_targets_worker,
+                         args=(targets, probe_enabled, "manual"),
+                         name="SeruScanPrepare", daemon=True).start()
 
     def _start_startup_scans(self) -> None:
         if self._rescan_running:
             # Settings changed mid-scan: scan everything again once this one finishes.
             self._full_scan_requested = True
             return
-        libraries = [target for kind in LIBRARY_TYPES for target in self._scan_targets(kind)]
-        if not libraries:
+        targets = [(kind, root, location) for kind in LIBRARY_TYPES
+                   for root, location in self._library_targets(kind)]
+        if not targets:
             return
         self._rescan_running = True
         self.rescan_button.set_sensitive(False)
         self.status.set_tooltip_text(None)
         self.status.set_label("Scanning libraries…")
         probe_enabled = bool(self.settings.data.get("probe_metadata", True))
+        threading.Thread(target=self._resolve_scan_targets_worker,
+                         args=(targets, probe_enabled, "startup"),
+                         name="SeruScanPrepare", daemon=True).start()
+
+    def _resolve_scan_targets_worker(self, targets: list[tuple[str, Path, str]],
+                                     probe_enabled: bool, reason: str) -> None:
+        libraries = []
+        for kind, root, location in targets:
+            if path_available(root):
+                libraries.append((kind, root, location))
+            elif (is_unwatched_location(location) and path_available(root.parent)
+                  and self._unwatched_folder_removed(root, location)):
+                libraries.append((kind, root, location))
+        GLib.idle_add(self._scan_targets_ready, libraries, probe_enabled, reason)
+
+    def _scan_targets_ready(self, libraries: list[tuple[str, Path, str]],
+                            probe_enabled: bool, reason: str) -> bool:
+        if self._closing:
+            return GLib.SOURCE_REMOVE
+        if not libraries:
+            self._rescan_running = False
+            self.rescan_button.set_sensitive(True)
+            if reason == "manual":
+                configured = self._library_targets(self.library_type)
+                if not configured:
+                    self.status.set_label(
+                        f"Choose a {LIBRARY_LABELS[self.library_type]} folder in Settings.")
+                else:
+                    self.status.set_label("The configured library folders are unavailable. Connect a drive and try again.")
+                self.status.set_tooltip_text(None)
+            if self._full_scan_requested:
+                self._full_scan_requested = False
+                self._start_startup_scans()
+            return GLib.SOURCE_REMOVE
         threading.Thread(target=self._scan_libraries_worker,
-                         args=(libraries, probe_enabled), daemon=True).start()
+                         args=(libraries, probe_enabled), name="SeruLibraryScan", daemon=True).start()
+        return GLib.SOURCE_REMOVE
 
     def _scan_libraries_worker(self, libraries: list[tuple[str, Path, str]], probe_enabled: bool) -> None:
         combined = type("CombinedResult", (), {"scanned": 0, "probed": 0, "reused_metadata": 0,
@@ -993,11 +1123,16 @@ class SeruWindow(Adw.ApplicationWindow):
             try:
                 for kind, root, location in libraries:
                     try:
-                        if self._unwatched_folder_removed(root, location):
+                        if (not path_available(root) and is_unwatched_location(location)
+                                and path_available(root.parent)
+                                and self._unwatched_folder_removed(root, location)):
                             names = repository.stale_title_names(location, set())
                             combined.stale_removed += repository.remove_location_files(location)
                             combined.stale_titles += len(names)
                             combined.stale_title_names.extend(names)
+                            continue
+                        if not path_available(root):
+                            combined.errors += 1
                             continue
                         result = LibraryScanner(repository, root, location, kind, probe_enabled).scan()
                         for field in ("scanned", "probed", "reused_metadata", "errors", "stale_removed", "stale_titles"):
@@ -1038,8 +1173,13 @@ class SeruWindow(Adw.ApplicationWindow):
         threading.Thread(target=self._changed_worker, args=(root, kind, location, paths, probe_enabled), daemon=True).start()
 
     def _changed_worker(self, root: Path, kind: str, location: str, paths: set[Path], probe_enabled: bool) -> None:
-        if self._unwatched_folder_removed(root, location):
+        if (not path_available(root) and is_unwatched_location(location)
+                and path_available(root.parent) and self._unwatched_folder_removed(root, location)):
             self._scan_libraries_worker([(kind, root, location)], probe_enabled)
+            return
+        if not path_available(root):
+            GLib.idle_add(self._finish_scan, None,
+                          "The configured folder became unavailable before Seru could scan it.")
             return
         try:
             repository = LibraryRepository(self.database_path)
@@ -1310,8 +1450,8 @@ class SeruWindow(Adw.ApplicationWindow):
         # Appearance applies in Settings; Advanced affects future probes only.
 
     def _organize(self, _button: Gtk.Button) -> None:
-        if not self.library_root or not self.library_root.is_dir() or self._rescan_running:
-            self.status.set_label("Choose an available library and finish its scan first.")
+        if not self.library_root or self._rescan_running:
+            self.status.set_label("Choose a library and finish its scan first.")
             return
         self._organization_preview_running = True
         self.status.set_tooltip_text(None)
@@ -1474,8 +1614,6 @@ class SeruWindow(Adw.ApplicationWindow):
         for label, root in (("Cartoons · Watched", plan.watched_root),
                             ("Cartoons · Unwatched", plan.unwatched_root)):
             value = str(root) if root else "Not configured"
-            if root and not root.is_dir():
-                value += " · unavailable"
             roots.append(f"{label}: {value}")
         root_label = Gtk.Label(label="\n".join(roots), xalign=0, wrap=True, selectable=True)
         root_label.add_css_class("dim-label")
@@ -1778,10 +1916,14 @@ class SeruWindow(Adw.ApplicationWindow):
 
     def do_close_request(self) -> bool:
         self._closing = True
+        if self._root_probe_source:
+            GLib.source_remove(self._root_probe_source)
+            self._root_probe_source = 0
         self.global_search_page.cancel()
         self.watching_page.stop()
         self.home_page.stop()
         self.statistics_page.stop()
+        self.years_page.stop()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
             if worker is not None:
                 worker.cancel()

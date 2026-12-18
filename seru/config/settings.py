@@ -56,6 +56,33 @@ class Settings:
 
     def library_paths(self, library_type: str) -> list[Path]:
         """Return all configured roots for a library, retaining old string settings."""
+        paths = self.library_scan_paths(library_type)
+        # Preserve the visible/settings behavior: an absent companion folder is
+        # considered only by the asynchronous scanner and watcher probes.
+        optional = set(self.optional_library_paths(library_type))
+        return [root for root in paths if root not in optional or root.is_dir()]
+
+    def optional_library_paths(self, library_type: str) -> list[Path]:
+        """Roots Seru may scan when present but should not present as missing settings."""
+        if library_type != "movies":
+            return []
+        value = self.data.get("libraries", {}).get(library_type)
+        if not value:
+            return []
+        values = value if isinstance(value, list) else [value]
+        configured = [Path(str(item)).expanduser() for item in values if item]
+        if len(configured) != 1:
+            return []
+        primary = configured[0]
+        movies_folder = (primary.parent if primary.name.casefold() == "library"
+                         and primary.parent.name.casefold() == "movies" else primary)
+        if movies_folder.name.casefold() != "movies":
+            return []
+        candidate = movies_folder.parent / "Animated Movies"
+        return [] if candidate == primary else [candidate]
+
+    def library_scan_paths(self, library_type: str) -> list[Path]:
+        """Configured roots plus the optional Movies companion, without disk I/O."""
         value = self.data.get("libraries", {}).get(library_type)
         if not value:
             if library_type == "anime" and os.environ.get("SERU_LIBRARY_ROOT"):
@@ -69,18 +96,9 @@ class Settings:
             path = Path(str(item)).expanduser()
             if path not in result:
                 result.append(path)
-        # The Theatre layout keeps Animated Movies beside the Movies library.
-        # The configured Movies root may be either that folder itself or its
-        # common "Library" child (Theatre/Movies/Library).
-        if library_type == "movies" and len(result) == 1:
-            primary = result[0]
-            movies_folder = (primary.parent if primary.name.casefold() == "library"
-                             and primary.parent.name.casefold() == "movies" else primary)
-            if movies_folder.name.casefold() != "movies":
-                return result
-            animated_movies = movies_folder.parent / "Animated Movies"
-            if animated_movies.is_dir():
-                result.append(animated_movies)
+        for optional in self.optional_library_paths(library_type):
+            if optional not in result:
+                result.append(optional)
         return result
 
     def unwatched_folder(self) -> Path | None:

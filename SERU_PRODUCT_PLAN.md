@@ -19,18 +19,18 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
 | Settings | In-window page with Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls, and independent Apply/reset behavior |
-| Incomplete | Years page and further stabilization |
+| Incomplete | M7 visual review in a display session; a year-correction interface remains a separate proposal |
 
-Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. Visual correctness, watcher recovery, and organization failure cases still need live validation.
+Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. The later M7 checks add automated coverage for watcher recovery; display-backed review and organization failure cases still need live validation where noted below.
 
 ## Current decision and milestone status
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
-| Pending | M7 browsing and stabilization. M6 workflows and the reviewed live migration outcomes are complete. |
-| Suggested, not yet approved | Years browsing, Personal Favorites storage migration, and other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
+| Pending | M7 visual review in a usable display session. M6 workflows and the reviewed live migration outcomes are complete. A year-correction interface remains proposed and is outside completed M7 scope. |
+| Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
 
@@ -194,7 +194,7 @@ The user requested playback progress on December 16, 2026, replacing the earlier
 
 ## Milestones
 
-M1–M6 workflows are implemented and verified; the live M6 review and selected move outcomes were completed in Commit-032. M7 remains planned and is the next milestone. The separately requested playback-progress feature is implemented with the limits recorded above. Follow the remaining milestone in order, with the dependencies below. Deliver each future D or M phase in its own commit and push. Suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M7 implementations and D1–D3 are delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. M7's GTK visual review remains pending because the Commit-033 validation session had no usable display. The separately requested playback-progress feature is implemented with the limits recorded above. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 
@@ -240,7 +240,7 @@ M1–M6 workflows are implemented and verified; the live M6 review and selected 
 
 **Validation:** All 60 tests passed, including 19 display-backed interface cases using temporary fixtures. New checks cover provider override/cache/index/filename precedence across data producers, malformed cache and invalid ratings, Anime films, distinct multi-film counts and duplicate encodings, unknown/year-only results, all card builders, comparisons, Unwatched quality/availability, and increased text size. Rendered populated fixtures were inspected at normal and 150% text size, including long/Japanese names, missing artwork, mixed content, and inset variants. A read-only compatibility audit accepted all 259 existing titles (257 provider years, two unknowns), plus Home/favorites/rankings records. No live settings, databases, or media were changed by validation.
 
-**Complete when:** Every audited surface uses the same metadata and spacing rules, with stable layouts for long titles, missing artwork, and larger text. Dependencies: M1 and M2. **Met.** The Years page and a dedicated year-correction route remain M7 work.
+**Complete when:** Every audited surface uses the same metadata and spacing rules, with stable layouts for long titles, missing artwork, and larger text. Dependencies: M1 and M2. **Met.** A year-correction route remains a proposed follow-up outside this milestone.
 
 ### M4 — Watching
 
@@ -286,12 +286,14 @@ M1–M6 workflows are implemented and verified; the live M6 review and selected 
 
 ### M7 — Browsing and Stabilization
 
-- Complete Years browsing with the shared year resolver and an Unknown group, if agreed.
-- Implement agreed storage improvements for Personal Favorites and its history.
-- Improve disconnected-drive and watcher-failure recovery and remaining main-thread work.
-- Check keyboard access, text scaling, narrow windows, and regressions across existing workflows.
+**Implementation delivered: December 18, 2026 (Commit-033, v3.3).**
 
-**Complete when:** The agreed additions pass relevant checks, changed flows have been visually exercised, and both documents accurately describe the delivered state and remaining limits. Dependencies: M1–M6; release-blocking failures discovered earlier should be fixed when found.
+- **Years:** A searchable year directory counts unique title identities per library using the shared resolved release-year labels. `Year Unknown` is a distinct final group; activating a group opens the existing filtered result surface.
+- **Personal Favorites storage:** On first access, valid package-side favorites and edit-history JSON are copied to the XDG user data directory. Existing user copies are authoritative, `.legacy.bak` snapshots are preserved, and the original files are never deleted. Malformed legacy data is retained and edits fail safely rather than replacing it.
+- **Drive recovery:** Availability checks consult `/proc/self/mountinfo` for conventional removable mount roots before statting configured paths. An absent mount cannot trigger stale-index pruning. Watcher walks and failures are reported; mount probes, startup/manual target resolution, scan work, and location pruning run in workers. A 20-second probe detects reconnects and monitor retries are rate-limited to once per minute. Optional companion and unconfigured Unwatched roots do not produce misleading drive warnings.
+- **Validation:** The full suite contains 232 tests; 154 passed and 78 were skipped in this session. Focused migration, year grouping, mount detection and watcher traversal tests passed. GTK could not provide a usable display, so the new narrow-window interaction test and existing display-dependent checks were skipped; visual layout, keyboard use and text scaling still require review in a display session.
+
+**Complete when:** Relevant checks pass, changed flows have been visually exercised, and both documents accurately describe remaining limits. **Implementation and automated checks delivered; manual visual review remains pending.** Dependencies: M1–M6.
 
 Keep README and this plan current whenever a change affects behavior, scope, decisions, status, or verification. Revise the affected sections and periodically consolidate them; a complete rewrite is not needed for every tweak. Record what changed, relevant validation, and remaining limits. Continue repository naming from the latest commit: `Commit-NNN: <description>`; this is the user's standard across projects. Match the app version to the commit number, using its final digit as the minor version: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the README version in each numbered commit.
 

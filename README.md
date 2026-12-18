@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v3.2** (Commit-032).
+Current version: **v3.3** (Commit-033).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -14,7 +14,7 @@ Implemented areas include first-run setup, configurable library roots, Watched L
 
 Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
-Known gaps include the Release Years placeholder and further responsiveness work. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. Features present in the source still require complete interaction validation.
+Years now groups indexed titles by the shared release-year value, including `Year Unknown`. Personal Favorites and its edit history migrate to the user's Seru data directory on first use while retaining the original files. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. M7's new interface still needs visual review in a session with a usable GTK display.
 
 The baseline review passed 18 tests, database integrity checks, and imports of all 30 UI modules. Reconciliation against temporary database copies matched 5,838 real media files without new probes, errors, or stale removals. This is a dated verification snapshot, not a permanent collection size or performance guarantee.
 
@@ -34,7 +34,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1 through M6 and D1–D3 are implemented and verified. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes.
+M1–M6 and D1–D3 are implemented; M7 is implemented in Commit-033 with visual review pending. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes.
 
 ### Milestones
 
@@ -46,9 +46,9 @@ M1 through M6 and D1–D3 are implemented and verified. Fonts, navigation, Setti
 | M4 — Watching | Durable user-managed collection, page, filters, and add/remove actions | Implemented and verified |
 | M5 — Safe Organization | Parser routing, overwrite prevention, recovery, undo, and file corrections | Implemented; cross-library integration delivered in M6 |
 | M6 — Library Organization | Reviewed cross-library migration, association preservation, recovery, and Mark as Watched | Implemented; reviewed live outcomes verified December 18 |
-| M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Planned |
+| M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Implemented; automated checks pass; visual review pending |
 
-M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is the remaining planned milestone. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
+M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is implemented in Commit-033; its GTK visual review remains open because this validation session has no usable display. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
 
 ### Settings page
 
@@ -123,7 +123,7 @@ M2 verification: **47 tests passed**, including **13 display-backed integration 
 - Poster cards share one renderer. Artwork keeps its aspect ratio and placeholder size; posters and backdrops are edge to edge or use equal image-well insets. Unwatched retains episode ranges, quality, size, and availability information.
 - Years have a dedicated line on compact portrait/backdrop cards. Metadata wraps within fixed card widths, and card text honors larger system text sizes. Detail heroes and episode thumbnails retain their existing layouts.
 
-M3 verification: **60 tests passed**, including **19 display-backed interface cases**. Populated fixtures were rendered and inspected at normal and 150% text size with long/Japanese titles, missing artwork, mixed content, inset backdrops, and comparison choices. A read-only check accepted **259 existing titles** (257 cached provider years, two unknowns), plus Home/favorites/ranking records. Validation used temporary app fixtures and did not modify live settings, databases, or media. The dedicated Years page and year-correction controls remain scheduled for M7.
+M3 verification: **60 tests passed**, including **19 display-backed interface cases**. Populated fixtures were rendered and inspected at normal and 150% text size with long/Japanese titles, missing artwork, mixed content, inset backdrops, and comparison choices. A read-only check accepted **259 existing titles** (257 cached provider years, two unknowns), plus Home/favorites/ranking records. Validation used temporary app fixtures and did not modify live settings, databases, or media. The dedicated Years page was delivered in M7; a year-correction interface remains a separate proposed addition.
 
 ### M4 delivery
 
@@ -150,7 +150,15 @@ M4 verification: **95 tests passed**, including **27 display-backed interface ca
 - **Mark as Watched…** is available on a title opened from Downloads & Unwatched. It previews and confirms moving only that title's Unwatched files to its watched root; mixed titles retain their already-watched files. This changes file placement only and does not claim per-episode viewing completion.
 - Both workflows use durable per-file journals and the operation-history undo review. A preview alone never moves media. Cross-filesystem moves and path/identity changes after review are refused. File fingerprints are not content hashes, and concurrent path manipulation during execution is not protected.
 
-M6 verification: **148 tests passed; 77 display-dependent GTK tests were skipped** (225 tests total) in the headless validation session. Focused migration tests passed for Watched/Unwatched routing, association transfer, added dates, recovery and undo. The live review completed on December 18: **Avatar Aang - The Last Airbender (2026)** and **Predator - Killer of Killers (2025)** moved from Movies/Watched to Cartoons/Watched; **Coyote vs Acme (2026)** moved from Movies/Unwatched to Cartoons/Unwatched. Only these three approved files were moved. Their device, inode, size, modification time and original added dates match the pre-move records; the Cartoons index points to each destination, the old Movies paths are absent, and the existing metadata match and backdrop entries remain attached to each title. A missing source-index commit was corrected and the one remaining stale source row was cleared. Final SQLite integrity and foreign-key checks passed. The operation journal remains in Seru's local operations directory. M7 is next.
+M6 verification: **148 tests passed; 77 display-dependent GTK tests were skipped** (225 tests total) in the headless validation session. Focused migration tests passed for Watched/Unwatched routing, association transfer, added dates, recovery and undo. The live review completed on December 18: **Avatar Aang - The Last Airbender (2026)** and **Predator - Killer of Killers (2025)** moved from Movies/Watched to Cartoons/Watched; **Coyote vs Acme (2026)** moved from Movies/Unwatched to Cartoons/Unwatched. Only these three approved files were moved. Their device, inode, size, modification time and original added dates match the pre-move records; the Cartoons index points to each destination, the old Movies paths are absent, and the existing metadata match and backdrop entries remain attached to each title. A missing source-index commit was corrected and the one remaining stale source row was cleared. Final SQLite integrity and foreign-key checks passed. The operation journal remains in Seru's local operations directory.
+
+### M7 — Browsing and Stabilization
+
+Years now lists the unique titles in each indexed release-year group across Anime, TV Shows, Movies, and Cartoons. It uses the shared resolver's display label, places `Year Unknown` last, supports the global search field, and opens the existing year-filtered results. Personal Favorites and edit history move to `$XDG_DATA_HOME/seru` on first use (or `~/.local/share/seru` when XDG_DATA_HOME is unset). Valid legacy JSON is copied without overwriting an existing user copy; first-migration backups are retained and the package-side originals are preserved. Invalid legacy data is left untouched and edits refuse to overwrite it.
+
+Library availability checks recognize mounted paths before scanning, so an unplugged `/mnt`, `/media`, or `/run/media` drive is not mistaken for an empty folder and used to remove indexed files. Watcher tree walks, mount probes, root resolution, scans, and location pruning run in workers. Monitor setup failures are surfaced, and periodic checks retry after a drive reconnects or a monitor fails. Unconfigured optional and Unwatched roots do not produce false unavailable warnings.
+
+M7 verification: **232 tests total; 154 passed and 78 were skipped** in this headless session. The focused storage, year-data, mount detection, and watcher traversal tests passed. The new narrow-window Years interaction test was skipped, along with existing display-dependent tests, because no GTK display was available; visual layout, keyboard operation, and increased text size remain to be reviewed in a display session.
 
 M5 verification: **162 tests passed** with display-backed GTK checks and temporary settings, databases and media. Coverage includes occupied destinations, changed sources, interrupted journal writes and undo, partial outcomes, cross-device refusal, parser routing, corrections and edits, the schema-7 upgrade and backup, and transactional association transfer and reversal. One earlier full run had an intermittent existing short-window Watching test fail; the following full runs passed. No live library, settings, databases or media were modified during validation; the recovery and correction interfaces have automated interaction coverage but were not manually reviewed against the user's library.
 

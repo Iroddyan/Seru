@@ -26,6 +26,7 @@ flowbox.wide-grid > flowboxchild { padding: 0; }
 .in-library { background-color: alpha(@accent_bg_color, 0.35); border-radius: 999px; padding: 1px 9px; font-size: 11px; font-weight: 700; }
 """
 _css_provider: Gtk.CssProvider | None = None
+_AVAILABILITY_UNSET = object()
 
 
 def _install_css() -> None:
@@ -109,13 +110,16 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     return button
 
 
-def empty_description(settings: Settings, library_type: str) -> str:
+def empty_description(settings: Settings, library_type: str,
+                      available: bool | None | object = _AVAILABILITY_UNSET) -> str:
     """Explain why this library's downloads view has no matching titles."""
     folder = settings.unwatched_folder()
     if folder is None:
         return "Set an Unwatched folder in Settings to see new downloads here."
-    if not folder.is_dir():
+    if available is False or (available is _AVAILABILITY_UNSET and not folder.is_dir()):
         return "The unwatched folder is unavailable. Connect its drive and scan again."
+    if available is None:
+        return "Checking the unwatched folder…"
     names = " or ".join(UNWATCHED_SUBFOLDERS[library_type])
     return f"Nothing unwatched here. New files in the {names} subfolder appear after a scan."
 

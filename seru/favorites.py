@@ -8,10 +8,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 from typing import Any, NamedTuple
 import uuid
+import logging
 
-_FAVORITES_PATH = Path(__file__).with_name("personal_favorites.json")
+_LEGACY_FAVORITES_PATH = Path(__file__).with_name("personal_favorites.json")
+_LEGACY_HISTORY_PATH = Path(__file__).with_name("personal_favorites_history.json")
+_logger = logging.getLogger(__name__)
 MAX_RANKED = 20  # adding a title past this many drops whatever falls off the bottom
 MAX_SESSIONS = 200  # editing sessions kept in the history file
 _session: str | None = None  # the editing session that edits are currently counted under
@@ -28,9 +32,10 @@ def _is_entry(entry: object) -> bool:
 
 @lru_cache(maxsize=1)
 def favorites() -> list[dict[str, Any]]:
-    """Return ranked favorite entries from the bundled JSON file."""
+    """Return ranked favorites from per-user data, migrating a valid bundled list once."""
+    path = _readable_favorites_path()
     try:
-        with _FAVORITES_PATH.open(encoding="utf-8") as source:
+        with path.open(encoding="utf-8") as source:
             payload = json.load(source)
     except (OSError, json.JSONDecodeError):
         return []
@@ -70,14 +75,104 @@ def rank_for(title: object, title_key: object = "") -> int | None:
 # editing session, and the entries that adding a title pushed off the bottom.
 
 
+def _user_data_dir() -> Path:
+    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "seru"
+
+
+def _user_favorites_path() -> Path:
+    return _user_data_dir() / _LEGACY_FAVORITES_PATH.name
+
+
 def _history_path() -> Path:
-    return _FAVORITES_PATH.resolve().with_name("personal_favorites_history.json")
+    return _user_data_dir() / _LEGACY_HISTORY_PATH.name
+
+
+def _readable_history_path() -> Path:
+    _migrate_legacy_data()
+    destination = _history_path()
+    return destination if destination.exists() else _LEGACY_HISTORY_PATH
+
+
+def _valid_legacy_document(path: Path, text: str) -> bool:
+    """Refuse to migrate malformed legacy data; the original remains untouched."""
+    try:
+        document = json.loads(text)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(document, dict):
+        return False
+    if path == _LEGACY_FAVORITES_PATH:
+        return isinstance(document.get("favorites", []), list)
+    sessions, dropped = document.get("sessions", []), document.get("dropped", [])
+    return (isinstance(sessions, list) and isinstance(dropped, list)
+            and all(isinstance(item, dict) and isinstance(item.get("before"), list)
+                    for item in sessions)
+            and all(isinstance(item, dict) and isinstance(item.get("entry"), dict)
+                    and item["entry"].get("title") for item in dropped))
+
+
+def _install_without_overwrite(source: Path, destination: Path) -> None:
+    """Copy one legacy file and a durable backup without replacing existing user data."""
+    if destination.exists() or not source.is_file():
+        return
+    text = source.read_text(encoding="utf-8")
+    if not _valid_legacy_document(source, text):
+        _logger.warning("Leaving invalid legacy Personal Favorites data in place: %s", source.name)
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    backup = destination.with_name(destination.name + ".legacy.bak")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
+                                     prefix=f".{destination.name}.", delete=False) as temporary:
+        backup_temp = Path(temporary.name)
+        temporary.write(text)
+        temporary.flush()
+        os.fsync(temporary.fileno())
+    try:
+        shutil.copymode(source, backup_temp)
+        # Link gives us atomic no-replace semantics if another process starts Seru at once.
+        if not backup.exists():
+            try:
+                os.link(backup_temp, backup)
+            except FileExistsError:
+                pass
+        try:
+            os.link(backup_temp, destination)
+        except FileExistsError:
+            pass
+    finally:
+        backup_temp.unlink(missing_ok=True)
+
+
+def _migrate_legacy_data() -> None:
+    """Copy valid bundled favorites/history into XDG data once, preserving both originals."""
+    for source in (_LEGACY_FAVORITES_PATH, _LEGACY_HISTORY_PATH):
+        try:
+            _install_without_overwrite(source, _user_data_dir() / source.name)
+        except (OSError, UnicodeError) as error:
+            _logger.warning("Could not migrate %s to Seru user data: %s", source.name, error)
+
+
+def _readable_favorites_path() -> Path:
+    _migrate_legacy_data()
+    destination = _user_favorites_path()
+    return destination if destination.exists() else _LEGACY_FAVORITES_PATH
+
+
+def _editable_favorites_path() -> Path:
+    _migrate_legacy_data()
+    destination = _user_favorites_path()
+    if destination.exists() or not _LEGACY_FAVORITES_PATH.exists():
+        return destination
+    raise FavoritesEditError(
+        "Personal Favorites could not be copied to Seru's user data folder. "
+        "Check that the folder is writable; the original list was left unchanged.")
 
 
 def _read_history() -> tuple[str | None, dict[str, list[Any]]]:
     """The history file's text and contents. Raises if it exists but cannot be understood."""
     try:
-        text = _history_path().read_text(encoding="utf-8")
+        text = _readable_history_path().read_text(encoding="utf-8")
     except FileNotFoundError:
         return None, {"sessions": [], "dropped": []}
     document = json.loads(text)
@@ -244,9 +339,10 @@ class Snapshot(NamedTuple):
 
 
 def _read_document() -> tuple[str | None, dict[str, Any]]:
-    name = _FAVORITES_PATH.name
+    path = _editable_favorites_path()
+    name = path.name
     try:
-        text = _FAVORITES_PATH.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None, {"favorites": []}
     except (OSError, UnicodeDecodeError) as error:
@@ -265,7 +361,8 @@ def _read_document() -> tuple[str | None, dict[str, Any]]:
 
 def _write_text(text: str, path: Path | None = None) -> None:
     # Resolve first so a symlinked file is updated in place instead of being replaced.
-    real = (path or _FAVORITES_PATH).resolve()
+    real = (path or _user_favorites_path()).resolve()
+    real.parent.mkdir(parents=True, exist_ok=True)
     temporary = real.with_name(real.name + ".tmp")
     try:
         with temporary.open("w", encoding="utf-8") as target:
@@ -288,7 +385,7 @@ def _write_text(text: str, path: Path | None = None) -> None:
 
 
 def _backup() -> None:
-    real = _FAVORITES_PATH.resolve()
+    real = _user_favorites_path().resolve()
     if real.exists():
         try:
             shutil.copy2(real, real.with_name(real.name + ".bak"))
@@ -391,7 +488,7 @@ def add_favorite(title: str, position: int | None = None) -> Snapshot:
 
 def restore_favorites(snapshot: Snapshot) -> None:
     """Put the files back exactly as they were before the edit that returned `snapshot`."""
-    _restore_file(_FAVORITES_PATH, snapshot.text)
+    _restore_file(_editable_favorites_path(), snapshot.text)
     if snapshot.history_saved:
         _restore_file(_history_path(), snapshot.history)
 
