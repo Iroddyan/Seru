@@ -85,6 +85,45 @@ def _codec_label(raw: str) -> str:
     return _CODEC_NAMES.get(key, key.upper())
 
 
+def _metadata_genres(payload: object) -> list[str]:
+    """Names resolved with the same rules as the Genres directory."""
+    raw = payload.get("genres") if isinstance(payload, dict) else None
+    if not isinstance(raw, list):
+        return []
+    result, seen = [], set()
+    for value in raw:
+        name = str(value.get("name", "") if isinstance(value, dict) else value).strip()
+        if name and name.casefold() not in seen:
+            result.append(name)
+            seen.add(name.casefold())
+    return result
+
+
+def _metadata_studios(payload: object) -> list[dict[str, object]]:
+    """Resolve organizations using the Production Studios directory's precedence."""
+    if not isinstance(payload, dict):
+        return []
+    studios_data = payload.get("studios")
+    nodes = studios_data.get("nodes", []) if isinstance(studios_data, dict) else []
+    animation = [node for node in nodes if isinstance(node, dict)
+                 and node.get("isAnimationStudio") and node.get("name")]
+    if animation:
+        organizations = animation
+    else:
+        organizations = [node for node in nodes if isinstance(node, dict) and node.get("name")]
+        production = payload.get("production_companies") or payload.get("networks") or []
+        if isinstance(production, list):
+            organizations.extend(company for company in production
+                                 if isinstance(company, dict) and company.get("name"))
+    result, seen = [], set()
+    for organization in organizations:
+        name = str(organization.get("name", "")).strip()
+        if name and name.casefold() not in seen:
+            result.append(organization)
+            seen.add(name.casefold())
+    return result
+
+
 class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, WatchingRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
@@ -727,26 +766,23 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         return summary, codecs, resolutions
 
     def list_anime(self, location_id: str, search: str = "", folder_filter: str | None = None,
-                   favorites_only: bool = False, sort_by: str = "title") -> list[dict[str, object]]:
+                   favorites_only: bool = False, sort_by: str = "title",
+                   sort_direction: str | None = None) -> list[dict[str, object]]:
         location_sql, location_args = self._locations(location_id)
         filter_sql, filter_args = self._collection_filter(folder_filter)
-        order_by = {
-            "title": "t.display_title COLLATE NOCASE ASC",
-            "recent": "MAX(m.discovered_at) DESC, t.display_title COLLATE NOCASE ASC",
-            "episodes": "COUNT(DISTINCT m.episode_id) DESC, t.display_title COLLATE NOCASE ASC",
-            "size": "SUM(m.file_size) DESC, t.display_title COLLATE NOCASE ASC",
-        }.get(sort_by, "t.display_title COLLATE NOCASE ASC")
         rows = self.connection.execute(
             f"""SELECT t.title_id AS anime_id,t.title_id,t.library_type,t.title_key,
                  t.display_title AS title,t.year,{_CARD_KIND_SQL} AS kind,COUNT(m.media_file_id) AS file_count,
                  COUNT(DISTINCT m.episode_id) AS episode_count,COUNT(DISTINCT m.movie_id) AS movie_count,
                  COALESCE(SUM(m.file_size),0) AS total_size,MAX(m.discovered_at) AS latest_added,
-                 MIN({_UNWATCHED_SQL}) AS unwatched_only
+                 MIN({_UNWATCHED_SQL}) AS unwatched_only,
+                 SUM(m.duration_seconds) AS runtime_seconds,COUNT(m.duration_seconds) AS runtime_files,
+                 GROUP_CONCAT(DISTINCT {_RESOLUTION_SQL}) AS resolution_values
                  FROM media_files m LEFT JOIN episodes e ON e.episode_id=m.episode_id
                  LEFT JOIN movies mv ON mv.movie_id=m.movie_id
                  JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id)
                  WHERE {location_sql} {filter_sql}
-                 GROUP BY t.title_id ORDER BY {order_by}""",
+                 GROUP BY t.title_id""",
             (*location_args, *filter_args),
         ).fetchall()
         result = []
@@ -757,8 +793,60 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
                 continue
             if favorites_only and not item["favorite"]:
                 continue
+            item["runtime_seconds"] = (float(item["runtime_seconds"])
+                                       if item["runtime_files"] and item["runtime_seconds"] is not None
+                                       else None)
+            item["_filter_resolutions"] = sorted(
+                (str(value) for value in str(item.pop("resolution_values") or "").split(",") if value),
+                key=lambda value: (_RESOLUTION_ORDER.index(value)
+                                   if value in _RESOLUTION_ORDER else len(_RESOLUTION_ORDER)),
+            )
             result.append(item)
+        if sort_by == "recently_watched":
+            progress_library = "anime" if location_id == "default" else location_id
+            timestamps = {str(row["title_key"]): str(row["last_watched"])
+                          for row in self.user_connection.execute(
+                              """SELECT alias.title_key,MAX(progress.updated_at) AS last_watched
+                                 FROM title_progress_aliases AS alias
+                                 JOIN title_progress AS progress USING(progress_id)
+                                 WHERE alias.library_type=? GROUP BY alias.title_key""",
+                              (progress_library,))}
+            for item in result:
+                item["_last_watched"] = timestamps.get(str(item["title_key"]))
+        direction = sort_direction or ("asc" if sort_by == "title" else "desc")
+        self._sort_library_rows(result, sort_by, direction)
         return result
+
+    @staticmethod
+    def _sort_library_rows(rows: list[dict[str, object]], sort_by: str,
+                           direction: str = "asc") -> None:
+        """Sort known values in either direction, always leaving unknowns at the end."""
+        descending = direction == "desc"
+        key_getters = {
+            "title": lambda row: str(row.get("title", "")).casefold(),
+            "recent": lambda row: row.get("latest_added"),
+            "episodes": lambda row: int(row.get("episode_count") or 0),
+            "size": lambda row: int(row.get("total_size") or 0),
+            "year": lambda row: getattr(row.get("release_year"), "value", None),
+            "rating": lambda row: row.get("_sort_rating"),
+            "runtime": lambda row: row.get("runtime_seconds"),
+            "recently_watched": lambda row: row.get("_last_watched"),
+        }
+        getter = key_getters.get(sort_by, key_getters["title"])
+        def title_order(row):
+            return (str(row.get("title", "")).casefold(),
+                    str(row.get("title_key", "")).casefold())
+        if sort_by == "title":
+            rows.sort(key=title_order)
+            rows.sort(key=getter, reverse=descending)
+            return
+        known, unknown = [], []
+        for row in rows:
+            (known if getter(row) is not None else unknown).append(row)
+        known.sort(key=title_order)
+        known.sort(key=lambda row: getter(row), reverse=descending)
+        unknown.sort(key=title_order)
+        rows[:] = [*known, *unknown]
 
     def card_files(self, title_ids: list[int]) -> dict[int, list[dict[str, object]]]:
         """Return every watched and unwatched file row needed by a title card."""
@@ -858,19 +946,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
                 if not isinstance(payload, dict):
                     continue
 
-                studios_data = payload.get("studios")
-                nodes = studios_data.get("nodes", []) if isinstance(studios_data, dict) else []
-                animation = [node for node in nodes if isinstance(node, dict)
-                             and node.get("isAnimationStudio") and node.get("name")]
-                if animation:
-                    organizations = animation
-                else:
-                    organizations = [node for node in nodes
-                                     if isinstance(node, dict) and node.get("name")]
-                    production = payload.get("production_companies") or payload.get("networks") or []
-                    if isinstance(production, list):
-                        organizations.extend(company for company in production
-                                              if isinstance(company, dict) and company.get("name"))
+                organizations = _metadata_studios(payload)
 
                 seen_for_title: set[str] = set()
                 for organization in organizations:
@@ -1140,6 +1216,17 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
                 item["release_year"] = resolve_release_year(
                     kind=str(item["kind"]), filename=f"({years.pop()})")
         item["artwork_path"] = match["artwork_path"] if match else None
+        payload = None
+        if match and match.get("payload_json"):
+            try:
+                decoded = json.loads(match["payload_json"])
+                payload = decoded if isinstance(decoded, dict) else None
+            except (TypeError, ValueError):
+                payload = None
+        item["_filter_genres"] = _metadata_genres(payload)
+        item["_filter_studios"] = [str(value.get("name", "")).strip()
+                                   for value in _metadata_studios(payload)]
+        item["_sort_rating"] = self._payload_rating(payload)
         item["title"] = self._external_display_title(match, str(item["title"]))
         item["watching"] = self.is_watching(*identity)
         item["favorite"] = int(self.is_favorite(str(item["library_type"]), str(item["title_key"])))

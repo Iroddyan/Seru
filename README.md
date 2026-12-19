@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.4** (Commit-044).
+Current version: **v4.5** (Commit-045).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -10,7 +10,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 19, 2026**.
 
-Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
+Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
 Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
@@ -66,7 +66,7 @@ Verification: 131 automated tests passed, including display-backed GTK tests usi
 
 ### D2 — Structure
 
-- The sidebar has one entry per library. Its page header provides Watched/Unwatched controls, Sort and a pressed-state Favorites toggle. Each library remembers its last side, older selections migrate, and opening a title selects its actual library and available side. Both sides retain their separate card layouts and scroll state.
+- The sidebar has one entry per library. Its page header provides Watched/Unwatched controls, Sort, direction, Filter and a pressed-state Favorites toggle. Each library remembers its last side and sort key/direction; filters apply to its current side and reset on restart or library change. Both sides retain their separate card layouts and scroll state.
 - Shared page headers identify destinations, including Settings and the Years placeholder. Search remains available throughout the app: library, Watching, Studios and Genres filter locally; other pages open title results across all libraries. Ctrl+F and `/` focus search, while `/` remains editable text inside fields. Search queries use a separate worker from optional artwork work, and stale results are ignored.
 - Title details offer Play or an item-labelled Resume action. Single-file movies use the hero action and a technical facts line; other files retain fully activatable tiles. Common specs appear once, outliers stay on tiles, and completion is not inferred for individual episodes.
 - Studios and Genres default to title-count order with a Name option. Hide Single-Title Studios starts on and can be switched off. Studios use cached luminance to choose logo plates or compact text-only cards; genre icons follow the theme without merging genre names.
@@ -181,6 +181,12 @@ Commit-042 verification: **256 tests total; 176 passed and 80 display-dependent 
 The detail hero now uses a fixed 216×324 poster beside a same-height information column, aligned to the episode grid margin. Header facts, tag links, watch state, and status use plain text with shared left alignment; a single diagonal scrim keeps text readable over light or dark backdrops. Genre and studio links remain clickable and underline on hover. Playback status and available actions come directly from the shared `next_action` result: a playing title has no Play/Resume control, an active paused session offers Resume, and secondary actions sit in a dropdown. The header's top-right actions, episode tiles, and season selector are unchanged.
 
 Handoff 04 verification: **259 tests total; 177 passed and 82 display-dependent GTK tests were skipped** because no usable display was available. Helper tests check the detail grid's existing 6-to-8 column limit, and display-backed tests cover plain tag links and shared playback action states; those GTK cases were skipped here. Manual review remains for poster/text alignment and contrast on Ace of the Diamond's light banner and Re:ZERO. At the same window width, Katanagatari selects 6 columns while Re:ZERO selects 8 because the existing layout targets about two rows, capped at 8; FlowBox can reduce columns when the window narrows. No episode grid or season-selector behavior was changed.
+
+### Handoff 05 — Library sorting and filters
+
+Anime, TV Shows, Movies and Cartoons now offer Title, Recently Added, Most Episodes, Largest, Release Year, Rating, Total Runtime and Recently Watched sorting with an ascending/descending control. The watched and Downloads & Unwatched pages share a Filter popover for Genre, resolved release-year range, Studio and the current side's available resolutions. Values combine with OR inside a facet and AND across facets; unknown years are excluded while a year range is active. Ratings use the Top Rated score, runtime sums known file durations on the current side, and Recently Watched uses the latest durable progress timestamp. Unknown year, rating, runtime and progress values stay last whichever direction is selected. Sort key and direction persist per library in settings; filters reset on restart and when switching libraries. Watching also has a direction control for its existing three sorts.
+
+Handoff 05 verification: **271 tests total; 189 passed and 82 display-dependent GTK tests were skipped** because this environment has no usable display. Automated tests cover ascending/descending unknown-last ordering, facet combination, per-library settings persistence, runtime/resolution aggregation, and progress aliases. Live display review is still needed for the new GTK popover and header controls.
 
 ## Install the Fedora RPM
 

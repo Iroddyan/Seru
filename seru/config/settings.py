@@ -10,6 +10,8 @@ from ..presentation.fonts import DEFAULT_FONT_KEY
 
 LIBRARY_TYPES = ("anime", "tv", "movies", "cartoons")
 LIBRARY_LABELS = {"anime": "Anime", "tv": "TV Shows", "movies": "Movies", "cartoons": "Cartoons"}
+LIBRARY_SORT_KEYS = {"title", "recent", "episodes", "size", "year", "rating", "runtime",
+                     "recently_watched"}
 # Subfolders of the "Unwatched folder" and the library each one belongs to.
 UNWATCHED_SUBFOLDERS = {
     "anime": ("Anime",),
@@ -45,6 +47,28 @@ class Settings:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         temporary.replace(self.path)
+
+    def library_sort(self, library_type: str) -> tuple[str, str]:
+        """Return a validated per-library sort preference, defaulting to title ascending."""
+        values = self.data.get("library_sorts", {})
+        value = values.get(library_type, {}) if isinstance(values, dict) else {}
+        if not isinstance(value, dict):
+            return "title", "asc"
+        key = str(value.get("key", "title"))
+        direction = str(value.get("direction", "asc"))
+        return (key if key in LIBRARY_SORT_KEYS else "title",
+                direction if direction in {"asc", "desc"} else "asc")
+
+    def set_library_sort(self, library_type: str, key: str, direction: str) -> None:
+        if library_type not in LIBRARY_TYPES or key not in LIBRARY_SORT_KEYS:
+            return
+        if direction not in {"asc", "desc"}:
+            return
+        values = self.data.setdefault("library_sorts", {})
+        if not isinstance(values, dict):
+            values = self.data["library_sorts"] = {}
+        values[library_type] = {"key": key, "direction": direction}
+        self.save()
 
     def library_path(self, library_type: str) -> Path | None:
         paths = self.library_paths(library_type)

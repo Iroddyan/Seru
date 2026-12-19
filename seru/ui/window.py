@@ -180,11 +180,11 @@ class SeruWindow(Adw.ApplicationWindow):
         self.setup_page = SetupPage(self.settings, self._setup_completed)
         self.watched_library_page = WatchedLibraryPage(
             self.database_path, self.show_title, self._library_favorites_changed,
-            self.show_personal_favorites,
+            self.show_personal_favorites, settings=self.settings,
         )
         self.downloads_library_page = DownloadsLibraryPage(
             self.database_path, self.show_title, self._library_favorites_changed,
-            self.show_personal_favorites,
+            self.show_personal_favorites, settings=self.settings,
         )
         self._syncing_side_switch = True
         for page in (self.watched_library_page, self.downloads_library_page):
