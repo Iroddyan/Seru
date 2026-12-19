@@ -8,6 +8,6 @@ gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 gi.require_version("Graphene", "1.0")
 
-from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Graphene, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
-__all__ = ["Adw", "GLib", "Gdk", "GdkPixbuf", "Graphene", "Gtk", "Pango"]
+__all__ = ["Adw", "GLib", "Gdk", "GdkPixbuf", "Gio", "GObject", "Graphene", "Gtk", "Pango"]

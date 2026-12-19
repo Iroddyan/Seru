@@ -27,25 +27,33 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; Commit-041 single-session Celluloid playback; Handoff 03's shared watch-state model in Commit-042 / v4.2, refined in Commit-048 / v4.8 to select the first unwatched file and expose Watched/Unwatched sides; Handoff 04's detail-page restyle in Commit-043 / v4.3 with hero refinements in Commit-047 / v4.7 and Commit-048 / v4.8; and Handoff 05 library sorting and filters in Commit-046 / v4.6. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; Commit-041 single-session Celluloid playback; Handoff 03's shared watch-state model in Commit-042 / v4.2, refined in Commit-048 / v4.8 to select the first unwatched file and expose Watched/Unwatched sides; Handoff 04's detail-page restyle in Commit-043 / v4.3 with hero refinements in Commit-047 / v4.7 and Commit-048 / v4.8; Handoff 05 library sorting and filters in Commit-046 / v4.6; and Handoff 06 storage statistics/history in Commit-049 / v4.9. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
-| Pending | Handoff 06 storage statistics/history and Handoff 07 Collections. Handoff 06 has a required cold-walk timing gate. A year-correction interface remains proposed and outside completed M7 scope. |
+| Pending | Handoff 07 Collections. A Settings control for the `theatre_root` override is a separate follow-up; a year-correction interface remains proposed and outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
 
 ### Follow-on handoff roadmap
 
-The earlier M1–M7 and D1–D3 cycles are complete. The current handoff pack continues from Commit-041, with one handoff per commit. Handoffs 01 and 02 are complete; Handoff 03 is complete in Commit-042, Handoff 04 in Commit-043, and Handoff 05 in Commit-046. The remaining sequence is:
+The earlier M1–M7 and D1–D3 cycles are complete. The current handoff pack continues from Commit-041, with one handoff per commit. Handoffs 01 and 02 are complete; Handoff 03 is complete in Commit-042, Handoff 04 in Commit-043, Handoff 05 in Commit-046, and Handoff 06 in Commit-049. The remaining sequence is:
 
 | Handoff | Focus | Dependency / gate | Status |
 | --- | --- | --- | --- |
 | 04 | Detail-page restyle and wording | Handoff 03 shared next action | Complete — Commit-043 / v4.3; hero refinement in Commit-047 / v4.7 |
 | 05 | Library sort options and filter popover | Handoff 03 effective watched state | Complete — Commit-046 / v4.6 |
-| 06 | Filesystem storage tree and daily history | Measure cold walk first; if it exceeds 30 seconds, propose an optimization before building | Pending |
+| 06 | Filesystem storage tree and daily history | Cold walk measured 25.9 seconds before implementation; completed walker measured 24.0 seconds and matched `du --apparent-size` on Main and Sub | Complete — Commit-049 / v4.9 |
 | 07 | Automatic and manual movie collections | Handoff 03 watch state and next action; verify expected cached TMDB groups without network calls | Pending |
 
-The handoff pack mentions a Settings UI for `theatre_root` in a later handoff, but none is assigned in this pack. Resolve that gap before Handoff 06 by adding a narrowly scoped Settings control there or defining a separate follow-up. Each numbered commit updates the app version using the established `Commit-NNN` mapping.
+The `theatre_root` setting is configurable in `settings.json` and otherwise inferred as the parent of the parent of `unwatched_folder`. Its Settings page control is intentionally a separate follow-up, as Handoff 06 defers that UI. Each numbered commit updates the app version using the established `Commit-NNN` mapping.
+
+### Handoff 06 — Storage statistics and daily history — Complete in Commit-049 / v4.9
+
+Statistics retains its existing indexed-media sections and adds a separate read-only, depth-limited tree for the full Theatre root. Hidden files and every extension count toward apparent bytes; symlinked directories are skipped; deeper descendants aggregate at the third visible level. Rows expand, show share of parent, size, file count, and a 7/30/90-day change for each direct Theatre child. Trash(Bin) is labeled Reclaimable. A worker reports scan progress and supports cancellation. Opening Statistics reuses cached history unless the last complete snapshot is more than 24 hours old; app startup does not launch a storage scan.
+
+Schema version 8 adds `storage_snapshots` to durable `user.db`, with one row per local calendar day and same-day replacement. Each payload records tree nodes, filesystem capacity/free bytes, and indexed title/episode counts by library. The Statistics view includes one Theatre-total sparkline and displays “Not enough history yet” until it has two samples. The `theatre_root` Settings control remains a separately tracked follow-up.
+
+**Verification:** 294 tests total; 212 passed and 82 display-dependent GTK tests were skipped without a display. The schema-7 migration was applied only to a temporary copy of the real `user.db`; all existing rows remained intact, and the live database stayed at schema 7. The full Theatre walk took 24.0 seconds for 849 directories and 7,759 files; `Main` and `Sub` byte totals exactly matched `du --apparent-size`. A display-backed check of row interaction, scan responsiveness, and Cancel remains outstanding.
 
 ### Canon episode coverage — Implemented in Commit-037 / v3.7
 

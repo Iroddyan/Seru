@@ -34,6 +34,7 @@ class Settings:
             "theme": "system", "font": DEFAULT_FONT_KEY,
             "watch_changes": True, "advanced_pin_hash": "",
             "scan_on_startup": True,
+            "theatre_root": "",
         }
         try:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
@@ -128,6 +129,18 @@ class Settings:
     def unwatched_folder(self) -> Path | None:
         value = str(self.data.get("unwatched_folder") or "").strip()
         return Path(value).expanduser() if value else None
+
+    def theatre_root(self) -> Path | None:
+        """Return the configured Theatre root, or infer it above Downloads/Unwatched."""
+        value = str(self.data.get("theatre_root") or "").strip()
+        if value:
+            return Path(value).expanduser()
+        unwatched = self.unwatched_folder()
+        return unwatched.parent.parent if unwatched is not None else None
+
+    def set_theatre_root(self, path: Path | None) -> None:
+        """Save an optional explicit root; None restores the inferred default."""
+        self.data["theatre_root"] = str(path.expanduser()) if path is not None else ""
 
     def unwatched_paths(self, library_type: str) -> list[Path]:
         """The unwatched roots that belong to one library, whether or not they exist yet.

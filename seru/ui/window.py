@@ -203,7 +203,8 @@ class SeruWindow(Adw.ApplicationWindow):
         )
         self.global_search_page = GlobalSearchPage(
             self.database_path, self.show_title, self.show_personal_favorites)
-        self.statistics_page = StatisticsPage(self.database_path, self.show_title, self.show_personal_favorites)
+        self.statistics_page = StatisticsPage(self.database_path, self.show_title,
+                                              self.show_personal_favorites, settings=self.settings)
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,

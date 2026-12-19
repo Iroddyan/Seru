@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.8** (Commit-048).
+Current version: **v4.9** (Commit-049).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -36,7 +36,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoffs 06–07 remain queued in the product plan.
+M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoff 06 storage statistics/history is implemented in Commit-049; Handoff 07 remains queued in the product plan.
 
 ### Milestones
 
@@ -199,6 +199,14 @@ Commit-047 verification: **277 tests total; 195 passed and 82 display-dependent 
 When no item can be resumed, Play now starts the first file that is not yet watched and names it when it is not the title's first file. If every file is already watched, Play falls back to the first file. The detail hero shows linked Watched and Unwatched file counts when a title exists on both sides, letting the user open the same title on the other side. A lone season is named above its episodes when needed, including a lone later season and Season 1 on the Downloads side.
 
 Commit-048 verification: **284 tests total; 202 passed and 82 display-dependent GTK tests were skipped** because no usable display was available. Tests cover first-unwatched selection and labels, the watched fallback, side counts, and season-heading visibility.
+
+### Commit-049 — Whole-Theatre storage statistics and history
+
+Statistics keeps the existing index-based figures clearly labeled as indexed media and adds a separate expandable storage tree for the configured Theatre root. The read-only walker includes hidden files and all file types, skips symlinked directories, aggregates paths below the visible depth, and reports each folder's apparent bytes, file count, and share of its parent. Trash(Bin) appears as Reclaimable. Statistics shows drive capacity and free space, last scan time, progress, Refresh and Cancel. It scans only when Statistics opens and the cached snapshot is missing or older than 24 hours.
+
+Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; a Settings page control for it remains a separate follow-up.
+
+Commit-049 verification: **294 tests total; 212 passed and 82 display-dependent GTK tests were skipped** because this environment has no display. The copied real `user.db` migrated from schema 7 to 8 with all existing rows preserved; the live database remained unchanged. The actual walker completed the full Theatre tree in **24.0 seconds** (849 directories, 7,759 files) and matched `du --apparent-size` exactly for Main and Sub. Live visual interaction, including Cancel during a scan, remains to be checked in a display session.
 
 ## Install the Fedora RPM
 

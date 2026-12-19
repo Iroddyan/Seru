@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 7
+USER_SCHEMA_VERSION = 8
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -258,4 +258,15 @@ CREATE TABLE IF NOT EXISTS metadata_backdrops (
     checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(library_type, title_key)
 );
-""" + USER_FILE_CORRECTIONS_SCHEMA_SQL
+""" + USER_FILE_CORRECTIONS_SCHEMA_SQL + """
+CREATE TABLE IF NOT EXISTS storage_snapshots (
+    id INTEGER PRIMARY KEY,
+    taken_at TEXT NOT NULL,
+    root TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS user_storage_snapshots_day_idx
+    ON storage_snapshots(substr(taken_at,1,10));
+CREATE INDEX IF NOT EXISTS user_storage_snapshots_root_time_idx
+    ON storage_snapshots(root,taken_at);
+"""

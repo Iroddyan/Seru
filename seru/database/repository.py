@@ -1632,6 +1632,58 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         }
         return insights
 
+    def storage_library_counts(self) -> dict[str, dict[str, int]]:
+        """Current indexed title and episode counts by library for a storage snapshot."""
+        counts = {kind: {"titles": 0, "episodes": 0} for kind in LIBRARY_TYPES}
+        for row in self.connection.execute(
+                f"""SELECT t.library_type,COUNT(DISTINCT t.title_id) AS titles,
+                           COUNT(DISTINCT m.episode_id) AS episodes
+                    {self._FILE_TITLE_JOIN} GROUP BY t.library_type"""):
+            kind = str(row["library_type"])
+            if kind in counts:
+                counts[kind] = {"titles": int(row["titles"]),
+                                "episodes": int(row["episodes"])}
+        return counts
+
+    def storage_snapshots(self, root: str | None = None) -> list[dict[str, object]]:
+        """Read durable storage history from user.db, optionally for one Theatre root."""
+        if root is None:
+            rows = self.user_connection.execute(
+                "SELECT taken_at,root,payload_json FROM storage_snapshots ORDER BY taken_at")
+        else:
+            rows = self.user_connection.execute(
+                "SELECT taken_at,root,payload_json FROM storage_snapshots WHERE root=? ORDER BY taken_at",
+                (str(root),))
+        result = []
+        for row in rows:
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(payload, dict):
+                result.append({"taken_at": str(row["taken_at"]), "root": str(row["root"]),
+                               "payload": payload})
+        return result
+
+    def save_storage_snapshot(self, root: str, payload: dict[str, object],
+                              taken_at: str | None = None) -> None:
+        """Replace today's snapshot atomically; snapshots remain independent of index rebuilds."""
+        timestamp = taken_at or datetime.now().astimezone().isoformat(timespec="seconds")
+        datetime.fromisoformat(timestamp)  # Reject invalid timestamps before opening a write txn.
+        snapshot_day = timestamp[:10]
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        self.user_connection.execute("BEGIN IMMEDIATE")
+        try:
+            self.user_connection.execute(
+                "DELETE FROM storage_snapshots WHERE substr(taken_at,1,10)=?", (snapshot_day,))
+            self.user_connection.execute(
+                "INSERT INTO storage_snapshots(taken_at,root,payload_json) VALUES(?,?,?)",
+                (timestamp, str(root), encoded))
+            self.user_connection.commit()
+        except Exception:
+            self.user_connection.rollback()
+            raise
+
     def home_largest_titles(self, limit: int = 12) -> list[dict[str, object]]:
         """Titles taking the most space, biggest first."""
         return self._title_cards(order="total_size DESC,t.title_id", limit=limit, side=None)
