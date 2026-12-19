@@ -598,6 +598,17 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
             return str(wanted)
         return "downloads" if sides == {"downloads"} else "watched"
 
+    def title_side_counts(self, title_id: int) -> dict[str, int]:
+        """File counts on each side of a title: "watched" and "downloads" (unwatched)."""
+        counts = {"watched": 0, "downloads": 0}
+        for unwatched, total in self.connection.execute(
+                f"""SELECT {_UNWATCHED_SQL} AS unwatched, COUNT(*) FROM media_files m
+                    LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                    LEFT JOIN movies mv ON mv.movie_id=m.movie_id
+                    WHERE COALESCE(e.title_id,mv.title_id)=? GROUP BY unwatched""", (title_id,)):
+            counts["downloads" if unwatched else "watched"] = int(total)
+        return counts
+
     def _favorite_keys(self, library_type: str, keys: list[str]) -> set[str]:
         if not keys:
             return set()

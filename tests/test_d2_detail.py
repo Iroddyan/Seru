@@ -4,13 +4,14 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from seru.database.repository import LibraryRepository
+from seru.database.repository import LibraryRepository, unwatched_location_id
 from seru.media.ffprobe import MediaMetadata
 from seru.ui.library_detail import (
     default_playback_episode, dominant_specs, duration_fact, episode_chips,
     dominant_specs_by_group, episode_column_limit, format_specs, resolution_fact,
-    summary_specs, technical_specs,
+    show_season_heading, summary_specs, technical_specs,
 )
+from seru.presentation.story_units import build_episode_layout
 
 
 def episode(height=1080, video="h264", audio="aac", duration=1440, width=None):
@@ -123,6 +124,52 @@ class EpisodeQueryResolutionTests(unittest.TestCase):
                 with self.subTest(library=library):
                     self.assertEqual(row["width"], 1920)
                     self.assertEqual(technical_specs(row)["height"], "1080p")
+
+
+class SideCountsTests(unittest.TestCase):
+    def test_counts_files_on_each_side_of_a_title(self):
+        with TemporaryDirectory() as temporary:
+            repo = LibraryRepository(Path(temporary) / "index.db")
+            self.addCleanup(repo.close)
+            unwatched = unwatched_location_id("anime", "downloads")
+            for location in ("anime", unwatched):
+                repo.begin_scan(location, Path(temporary) / location.replace(":", "_"), "anime")
+            for location, season, number in (("anime", 1, 1), ("anime", 1, 2),
+                                             (unwatched, 3, 1)):
+                repo.save_file(location, f"Show/S{season:02d}E{number:02d}.mkv", title="Show",
+                               title_key="show", season_number=season, episode_number=number,
+                               episode_end_number=None, is_movie=False, needs_review=False,
+                               review_reason=None, file_size=10, modified_ns=1, device_id=None,
+                               inode=None, metadata=MediaMetadata("hevc", "aac", 1920, 1080, 1440.0),
+                               probe_status="ok", probe_error=None, library_type="anime")
+            repo.commit()
+            title_id = repo.list_anime("anime")[0]["title_id"]
+            self.assertEqual(repo.title_side_counts(title_id), {"watched": 2, "downloads": 1})
+            self.assertEqual(repo.title_side_counts(title_id + 999), {"watched": 0, "downloads": 0})
+
+
+class SeasonHeadingTests(unittest.TestCase):
+    @staticmethod
+    def layout(*seasons):
+        return build_episode_layout([
+            {"season_number": season, "relative_path": f"Show/S{season:02d}E01.mkv",
+             "is_movie": False} for season in seasons])
+
+    def test_lone_later_season_is_named_on_either_side(self):
+        for side in ("downloads", None):
+            self.assertTrue(show_season_heading(self.layout(3, 3), side))
+
+    def test_lone_season_one_is_named_only_on_the_unwatched_side(self):
+        self.assertTrue(show_season_heading(self.layout(1), "downloads"))
+        self.assertFalse(show_season_heading(self.layout(1), None))
+
+    def test_several_seasons_always_use_the_selector(self):
+        self.assertTrue(show_season_heading(self.layout(1, 2), None))
+
+    def test_a_movie_page_has_no_season_heading(self):
+        movie = build_episode_layout([{"season_number": None, "relative_path": "Film.mkv",
+                                       "is_movie": True}])
+        self.assertFalse(show_season_heading(movie, "downloads"))
 
 
 class DefaultPlaybackTests(unittest.TestCase):

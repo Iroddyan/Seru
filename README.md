@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.7** (Commit-047).
+Current version: **v4.8** (Commit-048).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -36,7 +36,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and the detail-page restyle in Commit-043; Handoffs 05–07 remain queued in the product plan.
+M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoffs 06–07 remain queued in the product plan.
 
 ### Milestones
 
@@ -193,6 +193,12 @@ Handoff 05 verification: **271 tests total; 189 passed and 82 display-dependent 
 The detail hero now places Watched/Unwatched state, progress, or playback status beside its Play/Resume action. Hero spacing and metadata text size were increased. Single-movie details show a cleaned synopsis from cached AniList or TMDB metadata when available, clamped to three lines with the full text in a tooltip; series pages do not show a synopsis.
 
 Commit-047 verification: **277 tests total; 195 passed and 82 display-dependent GTK tests were skipped** because no usable display was available. Tests cover synopsis cleanup for AniList and TMDB text, spoiler/markup removal, trailing credits, and the existing detail-page behavior.
+
+### Commit-048 — Play target, season heading, and library-side switch
+
+When no item can be resumed, Play now starts the first file that is not yet watched and names it when it is not the title's first file. If every file is already watched, Play falls back to the first file. The detail hero shows linked Watched and Unwatched file counts when a title exists on both sides, letting the user open the same title on the other side. A lone season is named above its episodes when needed, including a lone later season and Season 1 on the Downloads side.
+
+Commit-048 verification: **284 tests total; 202 passed and 82 display-dependent GTK tests were skipped** because no usable display was available. Tests cover first-unwatched selection and labels, the watched fallback, side counts, and season-heading visibility.
 
 ## Install the Fedora RPM
 

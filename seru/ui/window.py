@@ -195,6 +195,7 @@ class SeruWindow(Adw.ApplicationWindow):
             player_backend=self.playback_backend,
             on_open_personal_favorites=self.show_personal_favorites,
             on_mark_watched=self._review_mark_watched,
+            on_switch_side=self.show_title,
         )
         self.tag_results_page = TagResultsPage(
             self.database_path, self.show_title, self._tag_page_back,

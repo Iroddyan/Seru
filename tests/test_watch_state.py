@@ -108,6 +108,29 @@ class WatchStateTests(unittest.TestCase):
         result = self.action([arc], progress(arc, position=120000, duration=120000, completed=True))
         self.assertEqual(result.status, "Finished Episode 2 of Entertainment District Arc")
 
+    def test_play_starts_the_first_unwatched_file_not_the_first_file(self):
+        watched_one = media(1, season=1, location="tv", relative="Example/Season 1/E1.mkv")
+        watched_two = media(2, season=1, location="tv", relative="Example/Season 1/E2.mkv")
+        new = media(3, season=2, relative="Example/Season 2/E3.mkv")
+        result = self.action([new, watched_two, watched_one])
+        self.assertEqual(result.watch_state, "Partially watched")
+        self.assertEqual(result.kind, "unplayed")
+        self.assertEqual(result.primary.label, "Play Episode 3 of Season 2")
+        self.assertIs(result.primary.file, new)
+        # A short saved position on the new episode is still "not watched yet".
+        result = self.action([watched_one, new], progress(new, position=4000, duration=120000))
+        self.assertEqual(result.primary.label, "Play Episode 3 of Season 2")
+        self.assertIs(result.primary.file, new)
+
+    def test_play_stays_plain_when_it_starts_the_first_file(self):
+        everything_watched = [media(1, season=1, location="tv", relative="Example/Season 1/E1.mkv"),
+                              media(2, season=1, location="tv", relative="Example/Season 1/E2.mkv")]
+        result = self.action(everything_watched)
+        self.assertEqual((result.primary.label, result.primary.file), ("Play", everything_watched[0]))
+        all_new = [media(1, season=1), media(2, season=1)]
+        result = self.action(all_new)
+        self.assertEqual((result.primary.label, result.primary.file), ("Play", all_new[0]))
+
     def test_short_position_is_not_resume_and_95_percent_is_complete(self):
         file = media()
         short = progress(file, position=4000, duration=120000)

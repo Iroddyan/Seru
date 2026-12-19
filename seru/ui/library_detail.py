@@ -223,6 +223,21 @@ def episode_chips(episode: Episode, kinds: Mapping[int, str], multiple_seasons: 
     return chips
 
 
+def show_season_heading(layout: EpisodeLayout, folder_filter: str | None) -> bool:
+    """Whether the page names the season it is showing above the episode grid.
+
+    Several groups always need the drop-down. A lone group is named too when it is not
+    the obvious Season 1, or when this is the Unwatched side, which often holds only a
+    later season and otherwise gives no hint which one.
+    """
+    if layout.needs_selector:
+        return True
+    if len(layout.choices) != 1:
+        return False
+    key = layout.choices[0][0]
+    return key != MOVIES_KEY and (key != 1 or folder_filter == "downloads")
+
+
 def backdrop_path(row: Mapping[str, object] | None) -> str | None:
     if row and row["status"] == "ok" and row["artwork_path"]:
         return str(row["artwork_path"])
@@ -345,6 +360,21 @@ class DetailHeroMixin:
                                        hexpand=True, halign=Gtk.Align.FILL)
         self.hero_action_row.append(self.playback_actions)
         self.hero_action_row.append(self.watch_line)
+        # A title can have files on both sides; the page shows one, so name both and let
+        # the reader switch. Hidden unless both sides have files.
+        self._syncing_side = False
+        self.side_switch = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, halign=Gtk.Align.END,
+                                   valign=Gtk.Align.CENTER)
+        self.side_switch.add_css_class("linked")
+        self.watched_side_button = Gtk.ToggleButton(label="Watched")
+        self.unwatched_side_button = Gtk.ToggleButton(label="Unwatched")
+        self.unwatched_side_button.set_group(self.watched_side_button)
+        for button, side in ((self.watched_side_button, "watched"),
+                             (self.unwatched_side_button, "downloads")):
+            button.connect("toggled", self._on_side_toggled, side)
+            self.side_switch.append(button)
+        self.side_switch.set_visible(False)
+        self.hero_action_row.append(self.side_switch)
         self.hero_info.append(self.hero_action_row)
 
     def _build_tag_bar(self) -> Gtk.Box:
@@ -442,6 +472,29 @@ class DetailHeroMixin:
             self._fact_summary = self._fact_size = ""
         self._set_metadata_links(show.year, show.score)
         self.hero.set_visible(True)
+
+    def _show_side_switch(self, counts: Mapping[str, int] | None, current: str | None) -> None:
+        """Show "Watched N | Unwatched M" when the title has files on both sides."""
+        watched = int((counts or {}).get("watched", 0))
+        unwatched = int((counts or {}).get("downloads", 0))
+        both = watched > 0 and unwatched > 0
+        self.side_switch.set_visible(both)
+        if not both:
+            return
+        self._syncing_side = True
+        try:
+            self.watched_side_button.set_label(f"Watched {watched}")
+            self.unwatched_side_button.set_label(f"Unwatched {unwatched}")
+            (self.unwatched_side_button if current == "downloads"
+             else self.watched_side_button).set_active(True)
+        finally:
+            self._syncing_side = False
+
+    def _on_side_toggled(self, button: Gtk.ToggleButton, side: str) -> None:
+        if self._syncing_side or not button.get_active():
+            return
+        if self.on_switch_side and self.anime_id is not None:
+            self.on_switch_side(self.anime_id, side)
 
     def _update_synopsis(self) -> None:
         """Show the cached synopsis on a single-movie page; a show's page never shows it."""
@@ -676,6 +729,7 @@ class _TitleData:
     progress: Mapping[str, object] | None = None
     resume_episode: Mapping[str, object] | None = None
     watch_files: Sequence[Mapping[str, object]] = ()
+    side_counts: Mapping[str, int] | None = None
 
 
 def _payload(metadata: Mapping[str, object] | None) -> dict[str, object] | None:
@@ -695,11 +749,13 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                  on_open_tag: Callable[..., None] | None = None,
                  player_backend: PlayerBackend | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
-                 on_mark_watched: Callable[[int], None] | None = None) -> None:
+                 on_mark_watched: Callable[[int], None] | None = None,
+                 on_switch_side: Callable[[int, str], None] | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         install_detail_css()
         self.database_path, self.library_root, self.on_back = database_path, library_root, on_back
         self.on_open_tag = on_open_tag
+        self.on_switch_side = on_switch_side
         self.on_open_personal_favorites = on_open_personal_favorites
         self.on_mark_watched = on_mark_watched
         self.location_id = "default"
@@ -843,6 +899,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.favorite = bool(data.anime["favorite"])
         self._update_favorite_button()
         self._populate_episodes(data.episodes, folder_filter)
+        self._show_side_switch(data.side_counts, folder_filter)
         self.mark_watched_button.set_visible(folder_filter == "downloads" and bool(data.episodes)
                                              and self.on_mark_watched is not None)
         self._default_episode = default_playback_episode(data.episodes)
@@ -873,6 +930,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._fact_year, self._fact_rating = None, None
         self._synopsis, self._single_movie = "", False
         self._update_synopsis()
+        self.side_switch.set_visible(False)
         self.personal_rank_tag.set_visible(False)
         self._set_metadata_links(None, None)
         self._show_saved_progress()
@@ -898,7 +956,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             if progress and progress.get("available") and progress.get("media_file_id") is not None:
                 resume_episode = next((episode for episode in watch_files
                                        if episode["media_file_id"] == progress["media_file_id"]), None)
-        return _TitleData(anime, episodes, backdrop, source, metadata, progress, resume_episode, watch_files)
+            side_counts = repository.title_side_counts(anime_id)
+        return _TitleData(anime, episodes, backdrop, source, metadata, progress, resume_episode,
+                          watch_files, side_counts)
 
     def _show_header(self, data: _TitleData) -> None:
         anime = data.anime
@@ -949,12 +1009,13 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         # Aim for two rows so a typical season fits without scrolling; FlowBox still
         # falls back to fewer columns when the window is too narrow.
         self.episodes.set_max_children_per_line(episode_column_limit(len(episodes)))
+        heading = show_season_heading(layout, folder_filter)
         for episode, group in zip(episodes, layout.groups, strict=True):
-            # When the drop-down already says "Season 1", the tiles need not repeat it.
-            named = layout.needs_selector and group == season_number(episode)
+            # When the heading already says "Season 3", the tiles need not repeat it.
+            named = heading and group == season_number(episode)
             self._add_episode_tile(episode, group, episode_chips(
                 episode, kinds, multiple_seasons, folder_filter, named, baselines[group]))
-        self.episodes_heading.set_visible(layout.needs_selector)
+        self.episodes_heading.set_visible(heading)
         self._apply_episode_selection()
 
     def _add_episode_tile(self, episode: Mapping[str, object], group: GroupKey,

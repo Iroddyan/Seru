@@ -142,6 +142,23 @@ def _watch_state(files: Sequence[Mapping[str, object]], progress: Mapping[str, o
     return "Unwatched", ""
 
 
+def _first_to_watch(files: Sequence[Mapping[str, object]],
+                    progress: Mapping[str, object] | None) -> Mapping[str, object] | None:
+    """The first file not yet watched, or the first file when everything is watched."""
+    for file in files:
+        if effective_file_state(file, progress) != "watched":
+            return file
+    return files[0] if files else None
+
+
+def _play_action(first: Mapping[str, object], target: Mapping[str, object] | None,
+                 units: Mapping[int, str]) -> Action:
+    """Plain "Play" when it starts the title's first file, else name what it will play."""
+    if target is None or target is first:
+        return Action("play", "Play", first)
+    return Action("play", f"Play {_episode_label(target, units.get(id(target)))}", target)
+
+
 def format_time(milliseconds: int | None) -> str:
     seconds = max(0, int(milliseconds or 0)) // 1000
     hours, remaining = divmod(seconds, 3600)
@@ -193,10 +210,13 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
 
     current = progress_file(files, progress)
     first = files[0] if files else None
+    # Play starts the first file still to watch, so a title with watched seasons and a new
+    # unwatched one starts at the new one instead of at Season 1 Episode 1.
+    target = _first_to_watch(files, progress)
     if current is None or progress is None:
-        primary = Action("play", "Play", first) if first else None
-        return NextAction("unplayed", watch_state, watch_detail, None, primary, (), first, None,
-                          _episode_label(first, units.get(id(first))) if first else None, False)
+        primary = _play_action(first, target, units) if first else None
+        return NextAction("unplayed", watch_state, watch_detail, None, primary, (), target, None,
+                          _episode_label(target, units.get(id(target))) if target else None, False)
 
     position = progress.get("position_ms")
     duration = progress.get("duration_ms")
@@ -234,7 +254,7 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
                           Action("resume" if movie else "continue", "Resume" if movie else "Continue", current),
                           tuple(secondary), current, following, current_label, True)
 
-    primary = Action("play", "Play", first) if first else None
+    primary = _play_action(first, target, units) if first else None
     current_label = _episode_label(current, units.get(id(current))) if current is not None else None
     return NextAction("unplayed", watch_state, watch_detail, None, primary, (), current,
                       None, current_label, current is not None)
