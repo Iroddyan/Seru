@@ -1,7 +1,7 @@
 """Asynchronously loaded, all-library recommendations and saved-item playback."""
 from __future__ import annotations
 
-from ..presentation.cards import TitleCardData, content_label as title_content_label
+from ..presentation.cards import TitleCardData
 
 import weakref
 from pathlib import Path
@@ -491,7 +491,8 @@ class HomePage(Gtk.ScrolledWindow):
         side.append(title)
         library_type = str(self._pick["library_type"])
         meta = [_PICK_LIBRARY_NAMES.get(library_type, LIBRARY_LABELS.get(library_type, library_type))]
-        meta.append(TitleCardData.from_record(self._pick).release_year.label)
+        card_data = TitleCardData.from_record(self._pick)
+        meta.append(card_data.release_year.label)
         label = Gtk.Label(label=" · ".join(meta), xalign=0)
         label.add_css_class("dim-label")
         label.add_css_class("home-pick-meta")
@@ -514,7 +515,7 @@ class HomePage(Gtk.ScrolledWindow):
         facts = self._pick_facts or {}
         contents: list[str] = []
         episodes = int(self._pick.get("episode_count") or 0)
-        contents.append(title_content_label(episodes, int(self._pick.get("movie_count") or 0)))
+        contents.append(card_data.content_summary)
         seasons = facts.get("seasons", [])
         season_names = facts.get("season_names", {})
         if seasons:

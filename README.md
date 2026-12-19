@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v3.6** (Commit-036).
+Current version: **v3.7** (Commit-037).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -13,6 +13,8 @@ Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequentl
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
 Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+
+Anime cards and title details recognize the canon episode runs for Naruto and Naruto: Shippuden. They show the canon total and mark the run complete only when all expected absolute episode numbers are indexed; filler files do not inflate that count.
 
 Years now groups indexed titles by the shared release-year value, including `Year Unknown`. Personal Favorites and its edit history migrate to the user's Seru data directory on first use while retaining the original files. Playback in Celluloid outside Seru, or after Seru closes, is not tracked. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far; any later issue can be handled as follow-up.
 

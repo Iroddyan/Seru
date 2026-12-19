@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 18, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 19, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -27,12 +27,18 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; and Commit-037 canon episode coverage for Naruto and Naruto: Shippuden. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
 | Pending | M6 workflows and reviewed live migration outcomes are complete. A year-correction interface remains proposed and is outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
+
+### Canon episode coverage — Implemented in Commit-037 / v3.7
+
+The Anime library recognizes the user's absolute-number canon sets for Naruto (**130 episodes**) and Naruto: Shippuden (**297 episodes**). Cards, Home, Personal Favorites and title details report the canon count and show **Complete canon run** only when every expected canon episode is indexed. Extra filler episodes remain indexed and playable but do not inflate the canon total; missing canon episodes are shown as a partial count. No media files or library folders are changed by this feature.
+
+Verification: the full suite passed **237 tests**, with **78 display-dependent GTK tests skipped** in the headless environment. Focused catalog and card checks cover both shows, filler exclusion, missing-episode reporting, and title-detail output.
 
 ## Decisions for this cycle
 

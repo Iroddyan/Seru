@@ -23,6 +23,7 @@ from .migrations import (
 )
 from .schema import INDEX_FILE_DATES_SCHEMA_SQL, INDEX_SCHEMA_VERSION, USER_SCHEMA_VERSION
 from ..metadata.titles import preferred_display_title
+from ..metadata.canon_runs import canon_run
 from ..favorites import rank_for
 from ..presentation.cards import resolve_release_year
 
@@ -930,6 +931,22 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
             return "Asobi Asobase"
         return candidate
 
+    def _add_canon_coverage(self, item: dict[str, object]) -> None:
+        """Attach the catalogued canon coverage without changing indexed totals."""
+        run = canon_run(str(item["library_type"]), str(item["title_key"]))
+        if run is None:
+            return
+        episode_rows = self.connection.execute(
+            """SELECT DISTINCT e.episode_number,e.episode_end_number
+               FROM episodes e JOIN media_files m ON m.episode_id=e.episode_id
+               WHERE e.title_id=?""", (item["title_id"],)
+        )
+        coverage = run.present(
+            (row["episode_number"], row["episode_end_number"]) for row in episode_rows
+        )
+        item["canon_episode_count"] = run.total
+        item["canon_episodes_present"] = coverage
+
     def anime_detail(self, anime_id: int, location_id: str,
                      folder_filter: str | None = None) -> dict[str, object] | None:
         location_sql, location_args = self._locations(location_id)
@@ -948,6 +965,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         if row is None:
             return None
         result = dict(row)
+        self._add_canon_coverage(result)
         result["favorite"] = int(self.is_favorite(row["library_type"], row["title_key"]))
         result["watching"] = self.is_watching(row["library_type"], row["title_key"])
         rank = rank_for(row["title"], row["title_key"])
@@ -1098,6 +1116,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
     def _decorate_title(self, item: dict[str, object]) -> dict[str, object]:
         """Resolve cached metadata once for every title-card producer."""
         identity = (str(item["library_type"]), str(item["title_key"]))
+        self._add_canon_coverage(item)
         source = self.metadata_override(*identity) or self.metadata_match(*identity)
         match = None
         if source is not None:

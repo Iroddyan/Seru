@@ -141,6 +141,8 @@ class TitleCardData:
     release_year: ReleaseYear
     episode_count: int = 0
     movie_count: int = 0
+    canon_episode_count: int | None = None
+    canon_episodes_present: int | None = None
     total_size: int = 0
     artwork_path: str | None = None
     backdrop_path: str | None = None
@@ -161,6 +163,13 @@ class TitleCardData:
             raise ValueError(f"Unsupported title kind: {self.kind}")
         for name in ("episode_count", "movie_count", "total_size"):
             _nonnegative(getattr(self, name), name)
+        if (self.canon_episode_count is None) != (self.canon_episodes_present is None):
+            raise ValueError("Canon totals and present counts must be supplied together")
+        if self.canon_episode_count is not None:
+            _nonnegative(self.canon_episode_count, "canon_episode_count")
+            _nonnegative(self.canon_episodes_present, "canon_episodes_present")
+            if self.canon_episodes_present > self.canon_episode_count:
+                raise ValueError("Present canon episodes cannot exceed the known canon total")
         if self.rating is not None and (isinstance(self.rating, bool)
                 or not isinstance(self.rating, (int, float))
                 or not math.isfinite(self.rating) or not 0 <= self.rating <= 10):
@@ -177,9 +186,19 @@ class TitleCardData:
         return self.library_type, self.title_key
 
     @property
+    def content_summary(self) -> str:
+        """Show curated canon coverage where known, otherwise indexed content counts."""
+        if self.canon_episode_count is not None:
+            if self.canon_episodes_present == self.canon_episode_count:
+                return f"{self.canon_episode_count} episodes | Complete canon run"
+            return (f"{self.canon_episodes_present} of {self.canon_episode_count} "
+                    "canon episodes")
+        return content_label(self.episode_count, self.movie_count)
+
+    @property
     def facts(self) -> str:
         return " · ".join(filter(None, (
-            self.release_year.label, content_label(self.episode_count, self.movie_count))))
+            self.release_year.label, self.content_summary)))
 
     @property
     def details(self) -> str:
@@ -209,6 +228,8 @@ class TitleCardData:
             release_year=release_year,
             episode_count=record.get("episode_count", 0),
             movie_count=record.get("movie_count", 0), total_size=record.get("total_size", 0),
+            canon_episode_count=record.get("canon_episode_count"),
+            canon_episodes_present=record.get("canon_episodes_present"),
             artwork_path=record.get("artwork_path"), backdrop_path=record.get("backdrop_path"),
             rating=record.get("rating"), favorite=bool(favorite),
             personal_rank=record.get("personal_rank"), collection=record.get("collection"),

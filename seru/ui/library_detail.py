@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..database.repository import is_unwatched_location
 from ..media.player import CelluloidBackend, PlayerBackend
+from ..presentation.cards import TitleCardData
 from ..presentation.wording import ACTIONS
 from .library_background import (
     fetch_and_cache_details,
@@ -461,7 +462,8 @@ class DetailHeroMixin:
         if anime is not None:
             self.counts_label.set_label(count_line(
                 int(anime["episode_count"] or 0), int(anime["movie_count"] or 0),
-                format_size(int(anime["total_size"] or 0))))
+                format_size(int(anime["total_size"] or 0)),
+                summary=TitleCardData.from_record(anime).content_summary))
         self.counts_label.set_visible(anime is not None)
         self.hero.set_visible(True)
 

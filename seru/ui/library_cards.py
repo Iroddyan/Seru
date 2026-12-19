@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from ..presentation.cards import ARTWORK_VARIANTS, TitleCardData, content_label
-from .library_format import count_line, format_size
+from ..presentation.cards import ARTWORK_VARIANTS, TitleCardData
+from .library_format import format_size
 from .library_gi import Gdk, GLib, Gtk, Pango
 from .library_images import posters
 from .library_style import GRID_POSTER_H, GRID_POSTER_W, install_detail_css
@@ -158,7 +158,8 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
     install_detail_css()
     data = TitleCardData.from_record(anime)
     title = data.title
-    details_line = count_line(data.episode_count, data.movie_count, format_size(data.total_size) if include_size else "")
+    details_line = " · ".join(filter(None, (
+        data.content_summary, format_size(data.total_size) if include_size else "")))
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     if fill:
         art = Gtk.AspectFrame(ratio=2 / 3, obey_child=False, overflow=Gtk.Overflow.HIDDEN)
@@ -282,7 +283,7 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     name.add_css_class("studio-name")
     rank = personal_rank_link(anime.get("personal_rank"), on_open_personal_favorites)
     data = TitleCardData.from_record(anime)
-    details = content_label(data.episode_count, data.movie_count)
+    details = data.content_summary
     shown = details
     detail_label = Gtk.Label(
         label=shown, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
