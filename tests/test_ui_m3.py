@@ -82,7 +82,7 @@ class M3CardTests(unittest.TestCase):
     def test_naruto_canon_cards_show_title_year_summary_and_size_separately(self):
         cases = (
             ("Naruto", "naruto", 2002, 130, 49.9),
-            ("Naruto: Shippuden", "naruto: shippuden", 2007, 297, 64.0),
+            ("Naruto: Shippuden", "naruto shippuden", 2007, 297, 64.0),
         )
         files = [dict(unwatched=True, relative_path="Naruto/Season 01/Episode 001.mkv",
                       episode_id=1, season_number=1, episode_number=1,
