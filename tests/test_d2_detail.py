@@ -8,7 +8,8 @@ from seru.database.repository import LibraryRepository
 from seru.media.ffprobe import MediaMetadata
 from seru.ui.library_detail import (
     default_playback_episode, dominant_specs, duration_fact, episode_chips,
-    episode_column_limit, resolution_fact, technical_specs,
+    dominant_specs_by_group, episode_column_limit, format_specs, resolution_fact,
+    summary_specs, technical_specs,
 )
 
 
@@ -41,6 +42,36 @@ class DetailSpecificationTests(unittest.TestCase):
         self.assertNotIn("height", dominant)
         self.assertEqual(episode_chips(rows[0], {}, False, None, dominant=dominant), ["720p", "24m"])
         self.assertEqual(duration_fact(8580), "2h 23m")
+
+    def test_hero_line_shows_every_tied_value_instead_of_hiding_the_field(self):
+        mixed = [episode(video="hevc"), episode(video="hevc"), episode(video="avc"), episode(video="avc")]
+        self.assertNotIn("video_codec", dominant_specs(mixed))
+        self.assertEqual(summary_specs(mixed)["video_codec"], "H.264 / HEVC")
+        self.assertEqual(format_specs(summary_specs(mixed)), "1080p (H.264 / HEVC) AAC")
+        resolutions = [episode(height=720), episode(height=1080)]
+        self.assertEqual(summary_specs(resolutions)["height"], "1080p / 720p")
+
+    def test_hero_line_shows_a_clear_majority_alone(self):
+        rows = [episode(video="hevc"), episode(video="hevc"), episode(video="avc")]
+        self.assertEqual(format_specs(summary_specs(rows)), "1080p HEVC AAC")
+        self.assertEqual(format_specs(summary_specs([])), "")
+        self.assertEqual(format_specs(summary_specs([episode(height=None, video=None, audio="aac")])), "AAC")
+
+    def test_each_season_dedupes_against_its_own_baseline(self):
+        rows = [episode(video="hevc")] * 3 + [episode(video="avc")] * 3
+        baselines = dominant_specs_by_group(rows, [1, 1, 1, 2, 2, 2])
+        self.assertEqual(baselines[1]["video_codec"], "HEVC")
+        self.assertEqual(baselines[2]["video_codec"], "H.264")
+        self.assertEqual(episode_chips(rows[0], {}, False, None, dominant=baselines[1]), ["24m"])
+        self.assertEqual(episode_chips(rows[3], {}, False, None, dominant=baselines[2]), ["24m"])
+        # Against the whole title the codecs tie, so every card repeated its codec.
+        self.assertIn("HEVC", episode_chips(rows[0], {}, False, None, dominant=dominant_specs(rows)))
+
+    def test_a_season_of_one_file_uses_the_title_baseline_so_differences_still_show(self):
+        rows = [episode(video="hevc")] * 3 + [episode(video="avc")]
+        baselines = dominant_specs_by_group(rows, [1, 1, 1, 2])
+        self.assertEqual(baselines[2], dominant_specs(rows))
+        self.assertIn("H.264", episode_chips(rows[3], {}, False, None, dominant=baselines[2]))
 
     def test_cropped_encodes_keep_their_standard_resolution_name(self):
         self.assertEqual(resolution_fact(1920, 1040), "1080p")

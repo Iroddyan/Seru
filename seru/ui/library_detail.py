@@ -128,6 +128,51 @@ def dominant_specs(episodes: Sequence[Episode]) -> dict[str, str]:
     return result
 
 
+def _spec_order(value: str) -> tuple[int, int | str]:
+    """Order tied values: resolutions from highest down, anything else alphabetically."""
+    digits = value[:-1] if value.endswith("p") else ""
+    return (0, -int(digits)) if digits.isdigit() else (1, value.casefold())
+
+
+def summary_specs(episodes: Sequence[Episode]) -> dict[str, str]:
+    """The hero line's value per field: the most common one, or every tied one ("H.264 / HEVC").
+
+    Unlike dominant_specs, a tie is shown rather than omitted: a half-and-half library is
+    exactly the case where the reader should see that the files differ.
+    """
+    values = [technical_specs(episode) for episode in episodes]
+    result = {}
+    for field in ("height", "video_codec", "audio_codec"):
+        counts = Counter(spec[field] for spec in values if field in spec)
+        if counts:
+            top = max(counts.values())
+            leaders = sorted((value for value, count in counts.items() if count == top),
+                             key=_spec_order)
+            result[field] = " / ".join(leaders)
+    return result
+
+
+def format_specs(specs: Mapping[str, str]) -> str:
+    """'720p H.264 AAC', with a tied field in brackets: '720p (H.264 / HEVC) AAC'."""
+    return " ".join(f"({specs[field]})" if " / " in specs[field] else specs[field]
+                    for field in ("height", "video_codec", "audio_codec") if field in specs)
+
+
+def dominant_specs_by_group(episodes: Sequence[Episode],
+                            groups: Sequence[GroupKey]) -> dict[GroupKey, dict[str, str]]:
+    """Each season's own baseline for hiding repeated facts on its episode cards.
+
+    A group of one file has no norm of its own, so it uses the whole title's baseline and
+    its card still shows what differs from the rest.
+    """
+    overall = dominant_specs(episodes)
+    members: dict[GroupKey, list[Episode]] = {}
+    for episode, group in zip(episodes, groups, strict=True):
+        members.setdefault(group, []).append(episode)
+    return {group: dominant_specs(items) if len(items) > 1 else overall
+            for group, items in members.items()}
+
+
 def duration_fact(seconds: object) -> str | None:
     if not seconds:
         return None
@@ -853,19 +898,22 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
     def _populate_episodes(self, episodes: Sequence[Mapping[str, object]],
                            folder_filter: str | None) -> None:
-        dominant = dominant_specs(episodes)
-        facts = [dominant[field] for field in ("height", "video_codec", "audio_codec")
-                 if field in dominant]
         single_movie = len(episodes) == 1 and bool(episodes[0]["is_movie"])
+        layout = None if single_movie else build_episode_layout(episodes)
+        facts = [format_specs(summary_specs(episodes))]
         if single_movie and (duration := duration_fact(episodes[0].get("duration_seconds"))):
             facts.append(duration)
-        self._fact_specs = " ".join(facts)
+        spec_line = " ".join(fact for fact in facts if fact)
+        if spec_line and layout is not None and len(set(layout.groups)) > 1:
+            # The line covers every season on this page, not just the one in the selector.
+            spec_line = f"All seasons: {spec_line}"
+        self._fact_specs = spec_line
         self._set_metadata_links(self._fact_year, self._fact_rating)
-        if single_movie:
+        if layout is None:
             self._configure_episode_selector([], 0)
             self.episodes_heading.set_visible(False)
             return
-        layout = build_episode_layout(episodes)
+        baselines = dominant_specs_by_group(episodes, layout.groups)
         self._configure_episode_selector(layout.choices, layout.default_index(
             self._episode_selection_by_title.get(self.anime_id)))
         kinds = season_kinds(episodes)
@@ -878,7 +926,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             # When the drop-down already says "Season 1", the tiles need not repeat it.
             named = layout.needs_selector and group == season_number(episode)
             self._add_episode_tile(episode, group, episode_chips(
-                episode, kinds, multiple_seasons, folder_filter, named, dominant))
+                episode, kinds, multiple_seasons, folder_filter, named, baselines[group]))
         self.episodes_heading.set_visible(layout.needs_selector)
         self._apply_episode_selection()
 
