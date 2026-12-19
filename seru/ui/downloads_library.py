@@ -55,6 +55,9 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     line = movie_line(None, files) if data.kind == "movie" else show_line(files, displayed_count=data.episode_count)
     in_library = len(unwatched) < len(files)
     size = format_size(int(anime["total_size"]))
+    canon_naruto = data.library_type == "anime" and data.title_key in {
+        "naruto", "naruto: shippuden",
+    }
 
     content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
     content.set_size_request(WIDE_CARD_WIDTH, -1)
@@ -72,7 +75,9 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
 
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                    hexpand=True, valign=Gtk.Align.CENTER, margin_top=8, margin_bottom=8, margin_end=8)
-    for value, style in ((title, "wide-title"), (data.facts, "wide-line"), (line, "wide-line")):
+    details = ((data.release_year.label, data.content_summary)
+               if canon_naruto else (data.facts, line))
+    for value, style in ((title, "wide-title"), *((item, "wide-line") for item in details)):
         if not value:
             continue
         char_width = 20 if style == "wide-title" else 1

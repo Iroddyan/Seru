@@ -79,6 +79,30 @@ class M3CardTests(unittest.TestCase):
         self.assertIn("Also in Watched", labels)
         self.assertNotIn("1999", " ".join(labels))
 
+    def test_naruto_canon_cards_show_title_year_summary_and_size_separately(self):
+        cases = (
+            ("Naruto", "naruto", 2002, 130, 49.9),
+            ("Naruto: Shippuden", "naruto: shippuden", 2007, 297, 64.0),
+        )
+        files = [dict(unwatched=True, relative_path="Naruto/Season 01/Episode 001.mkv",
+                      episode_id=1, season_number=1, episode_number=1,
+                      episode_end_number=None, movie_id=None, width=None, height=None)]
+        for title, key, year, canon_count, size_gib in cases:
+            with self.subTest(title=title):
+                record = self.record(
+                    library_type="anime", title=title, title_key=key, kind="series",
+                    year=year, episode_count=canon_count, movie_count=0,
+                    canon_episode_count=canon_count,
+                    canon_episodes_present=canon_count,
+                    total_size=int(size_gib * 1024 ** 3),
+                )
+                card = wide_card(record, files, lambda _: None)
+                self.assertEqual(self.labels(card), [
+                    title, str(year),
+                    f"{canon_count} episodes | Complete canon run",
+                    f"{size_gib:.1f} GiB",
+                ])
+
     def test_comparisons_and_unavailable_faces_have_years(self):
         page = SimpleNamespace(_card_faces={}, _available_cards=[self.record()])
         face = PersonalFavoritesPage._face_for_title(page, "sample")

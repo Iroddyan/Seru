@@ -1,5 +1,5 @@
 # Built by scripts/build-rpm.sh, which passes the version from seru/__init__.py:
-#   rpmbuild -ba --define "seru_version 3.7" packaging/seru.spec
+#   rpmbuild -ba --define "seru_version 3.8" packaging/seru.spec
 Name:           seru
 Version:        %{seru_version}
 Release:        1%{?dist}
