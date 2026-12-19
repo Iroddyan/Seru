@@ -10,9 +10,11 @@ from ..media.player import CelluloidBackend, PlayerBackend
 from ..metadata.titles import preferred_display_title
 from .library_background import METADATA_DETAIL_WORKERS as _METADATA_DETAIL_WORKERS
 from .library_cards import poster_card, subtitle_markup
-from .library_detail import (AnimeDetailPage,
-                             episode_story_group as _episode_story_group,
-                             season_kinds as _season_kinds)
+from .library_detail import AnimeDetailPage
+from ..presentation.story_units import (
+    episode_story_group as _episode_story_group,
+    season_kinds as _season_kinds,
+)
 from .library_format import count_line as _count_line
 from .library_format import format_size
 from .library_images import EPISODE_THUMBNAIL_DIR as _EPISODE_THUMBNAIL_DIR

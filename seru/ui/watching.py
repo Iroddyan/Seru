@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from ..presentation.cards import TitleCardData
+from ..presentation.watch_state import next_action
 from ..presentation.wording import ACTIONS
-from .library_background import run_in_pool
+from .library_gi import Adw, GLib, Gtk, Pango
 from .library_cards import poster_card, unavailable_title_card
 from .library_data import open_repository
-from .library_gi import Adw, Gtk, Pango
 from .playback_progress import progress_caption, in_progress
 from .page_header import PageHeader
+
+
+WATCHING_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="SeruWatching")
 
 
 def _recent_progress_key(entry):
@@ -22,14 +26,20 @@ def _recent_progress_key(entry):
 
 
 def watching_task(database_path: Path, work: Callable, done: Callable) -> None:
-    """Keep database/stat work off GTK; return expected failures to the controls."""
+    """Run Watching database reads on a pool separate from metadata and artwork."""
     def run():
         try:
             with open_repository(database_path) as repository:
-                return work(repository), None
-        except Exception as error:
-            return None, str(error)
-    run_in_pool(run, lambda outcome: done(*outcome), "Watching update")
+                result, error = work(repository), None
+        except Exception as exc:
+            result = None
+            error = str(exc)
+        try:
+            GLib.idle_add(lambda: (done(result, error), GLib.SOURCE_REMOVE)[1])
+        except Exception:
+            # A closing GTK main loop must not strand the dedicated worker.
+            return
+    return WATCHING_WORKERS.submit(run)
 
 
 def _clear(box):
@@ -138,6 +148,9 @@ class WatchingPage(Gtk.Box):
         self._generation = 0
         self._closed = False
         self._busy_ids = set()
+        self._loading_timeout = 0
+        self._session_state = None
+        self._window_active = True
         self.header = PageHeader("Watching", "Titles you’re watching.")
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Watching")
         refresh.connect("clicked", lambda *_: self.reload())
@@ -167,7 +180,13 @@ class WatchingPage(Gtk.Box):
         self.append(controls)
         self.status = Gtk.Label(xalign=0, wrap=True, margin_start=18, margin_end=18)
         self.status.add_css_class("dim-label")
-        self.append(self.status)
+        status_row = Gtk.Box(spacing=8, margin_start=18, margin_end=18)
+        status_row.append(self.status)
+        self.retry_button = Gtk.Button(label="Retry", valign=Gtk.Align.CENTER)
+        self.retry_button.set_visible(False)
+        self.retry_button.connect("clicked", lambda *_: self.reload())
+        status_row.append(self.retry_button)
+        self.append(status_row)
         self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                 min_children_per_line=1, max_children_per_line=30,
                                 row_spacing=18, column_spacing=18, valign=Gtk.Align.START,
@@ -190,8 +209,24 @@ class WatchingPage(Gtk.Box):
     def stop(self):
         self._closed = True
         self._generation += 1
+        if self._loading_timeout:
+            GLib.source_remove(self._loading_timeout)
+            self._loading_timeout = 0
         if hasattr(self, "picker"):
             self.picker.close()
+
+    def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None) -> None:
+        self._session_state = snapshot
+        if window_active is not None:
+            self._window_active = bool(window_active)
+        if self.records and not self._closed:
+            for entry in self.records:
+                data = entry["snapshot"]
+                entry["next_action"] = next_action(data, entry.get("watch_files", ()),
+                                                   entry.get("progress"), self._session_state,
+                                                   window_active=self._window_active)
+            if self.status.get_text() != "Loading Watching…":
+                self._fill()
 
     def reload(self):
         if self._closed:
@@ -199,21 +234,56 @@ class WatchingPage(Gtk.Box):
         self._generation += 1
         generation = self._generation
         self.status.set_label("Loading Watching…")
+        self.retry_button.set_visible(False)
+        if self._loading_timeout:
+            GLib.source_remove(self._loading_timeout)
+        self._loading_timeout = GLib.timeout_add_seconds(10, self._watching_timed_out, generation)
         def done(records, error):
             if generation != self._generation:
                 return
-            if error:
-                self.status.set_label(f"Could not load Watching: {error}. Choose Refresh to try again.")
-                return
-            self.records = records
-            self._fill()
+            try:
+                if error:
+                    self.status.set_label(f"Could not load Watching: {error}")
+                    self.retry_button.set_visible(True)
+                    return
+                self.records = records or []
+                if self._session_state is not session_state or self._window_active != window_active:
+                    for entry in self.records:
+                        data = entry["snapshot"]
+                        entry["next_action"] = next_action(data, entry.get("watch_files", ()),
+                                                           entry.get("progress"), self._session_state,
+                                                           window_active=self._window_active)
+                self.retry_button.set_visible(False)
+                self._fill()
+            except Exception as exc:
+                self.status.set_label(f"Could not load Watching: {exc}")
+                self.retry_button.set_visible(True)
+            finally:
+                if self._loading_timeout:
+                    GLib.source_remove(self._loading_timeout)
+                    self._loading_timeout = 0
+                if self.status.get_text() == "Loading Watching…":
+                    self.status.set_label("Could not load Watching")
+                    self.retry_button.set_visible(True)
+        session_state, window_active = self._session_state, self._window_active
         def read_entries(repo):
             entries = repo.watching_entries()
             for entry in entries:
                 snapshot = entry["snapshot"]
-                entry["progress"] = repo.title_progress(snapshot["library_type"], snapshot["title_key"])
+                files, progress = repo.watch_state_data(snapshot["library_type"], snapshot["title_key"])
+                entry["progress"] = progress
+                entry["watch_files"] = files
+                entry["next_action"] = next_action(snapshot, files, progress, session_state,
+                                                   window_active=window_active)
             return entries
         watching_task(self.database_path, read_entries, done)
+
+    def _watching_timed_out(self, generation: int) -> bool:
+        if generation == self._generation and self.status.get_text() == "Loading Watching…":
+            self.status.set_label("Could not load Watching")
+            self.retry_button.set_visible(True)
+        self._loading_timeout = 0
+        return GLib.SOURCE_REMOVE
 
     def _fill(self):
         _clear(self.grid)
@@ -244,10 +314,19 @@ class WatchingPage(Gtk.Box):
         for entry in records:
             card = entry["card"]
             progress = entry.get("progress")
+            action = entry.get("next_action")
             fraction = None
-            if progress and progress.get("position_ms") is not None and progress.get("duration_ms"):
+            progress_matches = bool(progress and (action is None or action.progress_matches_current))
+            progress_needs_caption = bool(progress and (progress_matches or not progress.get("available", True)))
+            if progress_matches and progress.get("position_ms") is not None and progress.get("duration_ms"):
                 fraction = int(progress["position_ms"]) / int(progress["duration_ms"])
-            captions = (LIBRARY_LABELS[entry["snapshot"]["library_type"]], progress_caption(progress))
+            action_status = action.status if action is not None else None
+            captions = [LIBRARY_LABELS[entry["snapshot"]["library_type"]]]
+            if progress_needs_caption and not (action is not None and action.kind.startswith("finished")):
+                label = action.current_label if action and progress_matches else None
+                captions.append(progress_caption(progress, label))
+            if action_status:
+                captions.append(action_status)
             if card:
                 poster = poster_card(card, lambda title_id, side=card.get("collection"): self.on_open(title_id, side),
                                      self.on_open_personal_favorites, progress=fraction, captions=captions)
@@ -271,7 +350,14 @@ class WatchingPage(Gtk.Box):
                               halign=Gtk.Align.START, valign=Gtk.Align.START)
                 box.add_css_class("card")
                 box.append(unavailable_title_card(entry["snapshot"], entry["reason"]))
-                for text in captions:
+                unavailable_captions = [LIBRARY_LABELS[entry["snapshot"]["library_type"]]]
+                if progress_needs_caption \
+                        and not (action is not None and action.kind.startswith("finished")):
+                    label = action.current_label if action and progress_matches else None
+                    unavailable_captions.append(progress_caption(progress, label))
+                if action_status:
+                    unavailable_captions.append(action_status)
+                for text in unavailable_captions:
                     label = Gtk.Label(label=text, xalign=0, wrap=True, margin_start=6, margin_end=6)
                     label.add_css_class("dim-label")
                     label.add_css_class("caption")

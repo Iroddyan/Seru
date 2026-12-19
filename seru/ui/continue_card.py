@@ -71,20 +71,28 @@ class ContinueCard(Gtk.Box):
         title.add_css_class('title-1' if hero else 'heading')
         title.set_tooltip_text(str(card['title']))
         text.append(title)
-        caption = Gtk.Label(label=progress_caption(card['progress']), xalign=0, wrap=True,
+        action = card.get('next_action')
+        progress = card.get('progress')
+        display_progress = progress if action is None or action.progress_matches_current else None
+        status = action.status if action is not None else None
+        caption = Gtk.Label(label=status or progress_caption(display_progress, action.current_label if action else None), xalign=0, wrap=True,
                             width_chars=1, max_width_chars=36 if hero else 18)
         caption.set_halign(Gtk.Align.START)
-        caption.set_tooltip_text(progress_description(card['progress']))
+        caption.set_tooltip_text(progress_description(display_progress))
         text.append(caption)
-        self.resume = Gtk.Button(label='Resume', halign=Gtk.Align.START)
+        primary = action.primary if action is not None else None
+        self.resume = Gtk.Button(label=primary.label if primary is not None else 'Play', halign=Gtk.Align.START)
+        self.resume.set_visible(primary is not None)
+        self.resume.set_sensitive(primary is not None and primary.file is not None)
         self.resume.add_css_class('suggested-action')
-        self.resume.update_property([Gtk.AccessibleProperty.LABEL], [f"Resume {card['title']}"])
+        self.resume.update_property([Gtk.AccessibleProperty.LABEL],
+                                    [f"{primary.label} {card['title']}" if primary is not None else str(card['title'])])
         self.resume.connect('clicked', lambda *_: on_resume(card))
         text.append(self.resume)
         body.append(text)
         surface.append(body)
         self.append(art)
-        progress = card['progress']
+        progress = display_progress or {}
         self.bar = Gtk.ProgressBar()
         self.bar.add_css_class('episode-progress')
         duration = progress.get('duration_ms')

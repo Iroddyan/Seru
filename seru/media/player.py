@@ -430,7 +430,7 @@ class _SessionWorker:
 
     def _replace(self, request: _PlaybackRequest, resume_ms: int) -> None:
         same_file = self._path_matches(self.active_path, request)
-        if same_file and resume_ms > 0:
+        if same_file and (resume_ms > 0 or self.paused):
             self._capture_current()
             self.current = request
             self.tracker.callback = request.on_progress or (lambda *_args: None)

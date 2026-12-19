@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..presentation.watch_state import COMPLETE_FRACTION, RESUME_MIN_SECONDS
+
 
 def format_time(milliseconds: int) -> str:
     seconds = max(0, milliseconds) // 1000
@@ -36,19 +38,21 @@ def progress_description(progress: Mapping[str, object] | None) -> str:
         if duration:
             state += f" / {format_time(int(duration))}"
     if not progress.get("available"):
-        state += " · File unavailable"
+        state += " · Files moved or archived"
     return f"{item} · {state}"
 
 
-def progress_caption(progress: Mapping[str, object] | None) -> str:
+def progress_caption(progress: Mapping[str, object] | None, item_label: str | None = None) -> str:
     """Compact Watching caption without implying episode completion history."""
     if not progress:
         return "No saved progress"
-    if progress.get('item_kind') == 'movie':
+    if item_label:
+        item = item_label
+    elif progress.get('item_kind') == 'movie':
         item = 'Movie'
     else:
-        season, episode = progress.get('season_number'), progress.get('episode_number')
-        item = (f'S{season} ' if season is not None else '') + (f'E{episode}' if episode is not None else 'Episode')
+        episode = progress.get('episode_number')
+        item = f'Episode {episode}' if episode is not None else 'Episode'
         end = progress.get('episode_end_number')
         if end is not None and end != episode:
             item += f'–{end}'
@@ -61,9 +65,14 @@ def progress_caption(progress: Mapping[str, object] | None) -> str:
         if progress.get('duration_ms'):
             state += ' of ' + format_time(int(progress['duration_ms']))
     if not progress.get('available'):
-        state += ' · File unavailable'
+        state += ' · Files moved or archived'
     return f'{item} · {state}'
 
 
 def in_progress(progress: Mapping[str, object] | None) -> bool:
-    return bool(progress and not progress.get('completed') and (progress.get('position_ms') or 0) > 0)
+    if not progress or progress.get('completed'):
+        return False
+    position, duration = progress.get('position_ms'), progress.get('duration_ms')
+    if position is None or int(position) < RESUME_MIN_SECONDS * 1000:
+        return False
+    return not (duration and int(duration) > 0 and int(position) / int(duration) >= COMPLETE_FRACTION)

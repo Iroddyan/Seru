@@ -27,12 +27,25 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; and Commit-041 single-session Celluloid playback. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; Commit-041 single-session Celluloid playback; and Handoff 03's shared watch-state model in Commit-042 / v4.2. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
-| Pending | M6 workflows and reviewed live migration outcomes are complete. A year-correction interface remains proposed and is outside completed M7 scope. |
+| Pending | Handoff 04 detail-page restyle; Handoff 05 sort and filter; Handoff 06 storage statistics/history; and Handoff 07 Collections. Handoff 06 has a required cold-walk timing gate. A year-correction interface remains proposed and outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
+
+### Follow-on handoff roadmap
+
+The earlier M1–M7 and D1–D3 cycles are complete. The current handoff pack continues from Commit-041, with one handoff per commit. Handoffs 01 and 02 are complete; Handoff 03 is complete in Commit-042. The remaining sequence is:
+
+| Handoff | Focus | Dependency / gate | Status |
+| --- | --- | --- | --- |
+| 04 | Detail-page restyle and wording | Handoff 03 shared next action | Pending |
+| 05 | Library sort options and filter popover | Handoff 03 effective watched state | Pending |
+| 06 | Filesystem storage tree and daily history | Measure cold walk first; if it exceeds 30 seconds, propose an optimization before building | Pending |
+| 07 | Automatic and manual movie collections | Handoff 03 watch state and next action; verify expected cached TMDB groups without network calls | Pending |
+
+The handoff pack mentions a Settings UI for `theatre_root` in a later handoff, but none is assigned in this pack. Resolve that gap before Handoff 06 by adding a narrowly scoped Settings control there or defining a separate follow-up. Each numbered commit updates the app version using the established `Commit-NNN` mapping.
 
 ### Canon episode coverage — Implemented in Commit-037 / v3.7
 
@@ -58,11 +71,15 @@ Implemented first version in M4:
 - Retain unavailable titles with a clear availability message and a way to remove them.
 - Use recorded launches only for explicitly labeled recently opened items or playback shortcuts. Do not fabricate progress or resume positions.
 
-**Progress, requested December 16:** Seru observes actual playback from the Celluloid session it opens, saves the current episode or movie and its position, and shows that record in Watching and title details. A known duration enables a progress bar; **Resume** opens an available incomplete item at its saved position. Verified end-of-file marks that item finished but does not advance to another item, alter Watching membership, or move media. Launch history alone is not progress. Progress is captured only while Seru is open, and other player sessions are not observed. Failure to connect or save is reported. Missing and ambiguous files are not guessed.
+**Progress, requested December 16:** Seru observes actual playback from the Celluloid session it opens, saves the current episode or movie and its position, and shows that record in Watching and title details. A known duration enables a progress bar. Handoff 03 sets the resume threshold to 30 seconds and effective completion threshold to 95%; see the implementation below. Verified end-of-file still records durable completion but does not automatically advance, alter Watching membership, or move media. Launch history alone is not progress. Progress is captured only while Seru is open, and other player sessions are not observed. Failure to connect or save is reported. Missing and ambiguous files are not guessed.
 
 **Single-session implementation, Commit-041 / v4.1:** The application owns one long-lived Celluloid session and private mpv IPC connection. Later Play requests flush the current position before `loadfile ... replace`, then track the new media path and title/episode references. Resume on the paused current file raises the running player and unpauses it through IPC. Only `end-file` reason `eof` records completion; `stop` and `quit` do not. The snapshot exposes path, references, position, duration, and the `none`, `playing`, `paused`, or `ended` state, and state notifications are dispatched on GTK's main thread. On process exit or socket close, Seru flushes the last known position and ends the session; the next Play starts a fresh one. Closing Seru flushes and detaches monitoring while leaving Celluloid running. Playback launched elsewhere or after Seru closes remains untracked.
 
 **Commit-041 verification:** 243 tests total; 164 passed and 79 display-dependent GTK tests were skipped headlessly. Four fake-IPC session tests cover replacement and progress re-keying, resume of a paused current item without reload, stop versus EOF completion, process-exit flush, fresh-session restart, IPC-failure fallback, and GTK-thread state dispatch. The earlier live test used Celluloid 0.30 with synthetic media; this phase did not repeat live playback or test older Celluloid versions. Real-library playback and the resume timing acceptance remain for manual verification.
+
+**Handoff 03 implementation, Commit-042 / v4.2:** Added a pure effective per-file watch-state function and a single `next_action` function. Home's Continue data, Watching cards and title details use the shared result for status and primary actions. Watched-folder placement is authoritative for effective watch state; saved progress is joined to one file by fingerprint, so a Watched file still resumes when rewatched. A 30-second minimum suppresses tiny saved positions, and positions at or above 95% count as finished at read time without a schema migration. The title state names watched seasons, cours or arcs when only part is watched. A paused session offers Resume only while Seru is the active window; resuming it unpauses the existing Celluloid session, including at position zero. Watching reads use a dedicated worker and show a Retry action after ten seconds; unavailable captions say “Files moved or archived.”
+
+**Commit-042 verification:** 256 tests total; 176 passed and 80 display-dependent GTK tests were skipped because no usable display was available. Table-driven rules cover the 30-second and 95% thresholds, Watched-folder rewatch positions, mixed sides and units, next-action states, movies, numbering gaps, arc ordering, repeated arcs across seasons, and misleading filenames. Fake IPC checks that a paused item at position zero resumes without reloading. The display-backed Watching timeout and retry interaction was added but skipped with the other GTK checks. No live library, user database or media file was modified.
 
 **Mark as Watched contract:** Current watched status is folder placement. The recommended action previews any necessary move to the configured watched root, confirms it, and removes membership only after success. Cancellation/failure leaves membership intact. Titles already on the watched side need no move. Mixed-location series require file-level selection; launching an episode never completes an entire series. `Remove from Watching` always works without file changes.
 
@@ -200,7 +217,7 @@ The user requested playback progress on December 16, 2026, replacing the earlier
 
 ## Milestones
 
-M1–M7 implementations and D1–D3 were delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far. Single-session Celluloid playback was implemented in Commit-041 / v4.1, with live playback and resume-timing checks still outstanding. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M7 implementations and D1–D3 were delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far. Single-session Celluloid playback was implemented in Commit-041 / v4.1, and shared watch-state behavior followed in Commit-042 / v4.2. Live playback and resume-timing checks remain outstanding. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 

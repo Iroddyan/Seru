@@ -285,7 +285,8 @@ class HomePage(Gtk.ScrolledWindow):
     def __init__(self, database_path: Path, *,
                  on_open_title: Callable[..., None] | None = None,
                  on_resume_title: Callable[[dict], None] | None = None,
-                 on_open_personal_favorites: Callable[[], None] | None = None) -> None:
+                 on_open_personal_favorites: Callable[[], None] | None = None,
+                 session_state: object | None = None, window_active: bool = True) -> None:
         super().__init__(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         _install_home_css()
         self.database_path = database_path
@@ -294,6 +295,8 @@ class HomePage(Gtk.ScrolledWindow):
         self.display_name = ""
         self._on_open_title = on_open_title
         self._on_resume_title = on_resume_title
+        self._session_state = session_state
+        self._window_active = bool(window_active)
         self._generation = 0
         self._requests = {}
         self._jobs = {}
@@ -625,7 +628,9 @@ class HomePage(Gtk.ScrolledWindow):
             if cards:
                 self._slots['continue'].append(self._continue_section(cards))
                 self._slots['continue'].set_visible(True)
-        self._load("continue", lambda repo: repo.continue_titles(7), continue_ready, self._slots['continue'])
+        self._load("continue", lambda repo: repo.continue_titles(
+            7, session_state=self._session_state, window_active=self._window_active),
+            continue_ready, self._slots['continue'])
         recent = self._recent_section(list(LIBRARY_TYPES), [])
         self._slots['recent'].append(recent)
         self._slots['recent'].set_visible(True)
@@ -645,3 +650,8 @@ class HomePage(Gtk.ScrolledWindow):
                 self._slots['rated'].append(row)
                 self._slots['rated'].set_visible(True)
         self._load("rated", lambda repo: repo.home_top_rated(TOP_RATED_LIMIT), rated_ready, self._slots['rated'])
+
+    def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None) -> None:
+        self._session_state = snapshot
+        if window_active is not None:
+            self._window_active = bool(window_active)

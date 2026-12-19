@@ -206,7 +206,8 @@ class SeruWindow(Adw.ApplicationWindow):
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
-            on_open_personal_favorites=self.show_personal_favorites)
+            on_open_personal_favorites=self.show_personal_favorites,
+            session_state=self.playback_backend.snapshot, window_active=self.is_active())
         self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
         self.genres_page = GenresPage(self.show_tag_page, self.database_path)
         self.personal_favorites_page = PersonalFavoritesPage(
@@ -217,6 +218,9 @@ class SeruWindow(Adw.ApplicationWindow):
         )
         self.years_page = YearsPage(self.database_path, self.show_tag_page)
         self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
+        self.watching_page.set_playback_snapshot(self.playback_backend.snapshot, window_active=self.is_active())
+        self.detail_page.set_window_active(self.is_active())
+        self.connect("notify::is-active", self._window_active_changed)
         self._watching_busy = set()
         self._closing = False
         self.home_page.display_name = self.settings.data.get("display_name", "")
@@ -753,8 +757,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
             self.home_page.reload()
             return
-        if self.detail_page._can_resume_playback():
-            self.detail_page._resume_playback(None)
+        if self.detail_page._next_action and self.detail_page._next_action.primary:
+            self.detail_page._primary_playback(None)
 
     def show_title(self, title_id: int, collection: str | None = None) -> None:
         """Open a title page showing one side of it: "watched" or "downloads" (unwatched).
@@ -1944,7 +1948,35 @@ class SeruWindow(Adw.ApplicationWindow):
         return wait_for_playback
 
     def _playback_state_changed(self, snapshot: PlaybackSnapshot) -> None:
-        """Receive player state on GTK's main thread and update the detail page."""
+        """Receive player state and refresh active title surfaces on GTK's main thread."""
         detail = getattr(self, "detail_page", None)
         if detail is not None:
             detail.playback_state_changed(snapshot)
+        active = self.is_active()
+        home = getattr(self, "home_page", None)
+        if home is not None:
+            home.set_playback_snapshot(snapshot, window_active=active)
+            if self.active_view == "home":
+                home.reload()
+        watching = getattr(self, "watching_page", None)
+        if watching is not None:
+            watching.set_playback_snapshot(snapshot, window_active=active)
+            if self.active_view == "watching":
+                watching.reload()
+
+    def _window_active_changed(self, *_args: object) -> None:
+        active = self.is_active()
+        snapshot = self.playback_backend.snapshot
+        detail = getattr(self, "detail_page", None)
+        if detail is not None:
+            detail.set_window_active(active)
+        home = getattr(self, "home_page", None)
+        if home is not None:
+            home.set_playback_snapshot(snapshot, window_active=active)
+            if self.active_view == "home":
+                home.reload()
+        watching = getattr(self, "watching_page", None)
+        if watching is not None:
+            watching.set_playback_snapshot(snapshot, window_active=active)
+            if self.active_view == "watching":
+                watching.reload()

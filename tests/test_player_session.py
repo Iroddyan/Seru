@@ -247,6 +247,20 @@ class CelluloidSessionTest(unittest.TestCase):
         self.assertIn((25000, 100000, False), saved)
         self.assertIn(["set_property", "pause", False], server.commands)
 
+    def test_resume_of_paused_item_at_zero_unpauses_without_reloading(self) -> None:
+        item = self.root / "episode-at-start.mkv"
+        self.backend.launch(item, title_ref=("anime", "show"), episode_ref=1)
+        self.wait_snapshot("playing", item)
+        server = self.servers[0]
+        server.set_properties(**{"time-pos": 0.0, "pause": True})
+        self.wait_snapshot("paused", item)
+
+        self.backend.launch(item, resume_ms=0, title_ref=("anime", "show"), episode_ref=1)
+        self.wait_snapshot("playing", item)
+        self.assertEqual(len(self.servers), 1)
+        self.assertEqual(server.loadfiles, [])
+        self.assertIn(["set_property", "pause", False], server.commands)
+
     def test_process_exit_flushes_last_position_and_next_launch_is_fresh(self) -> None:
         first, second = self.root / "first.mkv", self.root / "second.mkv"
         saved: list[tuple[int, int | None, bool]] = []

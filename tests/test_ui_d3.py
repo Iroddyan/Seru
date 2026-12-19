@@ -46,7 +46,7 @@ class D3InterfaceTests(unittest.TestCase):
         self.pump()
         self.assertTrue(condition())
 
-    def index(self, name='Example', position=20000, **kwargs):
+    def index(self, name='Example', position=30000, **kwargs):
         title, media, path = self.f.index(name, name=f'{name}.mkv')
         if position is not None:
             self.f.repo.set_title_progress(title, media, position_ms=position, duration_ms=120000, **kwargs)
@@ -131,7 +131,7 @@ class D3InterfaceTests(unittest.TestCase):
     def test_watching_progress_filter_sort_and_missing_entries(self):
         entries = {}
         for name, position in [('No Progress', None), ('Selected Only', None), ('Zero Position', 0),
-                               ('Older', 10000), ('Newest Missing', 20000)]:
+                               ('Older', 30000), ('Newest Missing', 30000)]:
             title, media, path = self.index(name, position)
             entries[name] = (title, media)
             self.f.repo.set_watching(title, True)
@@ -153,12 +153,12 @@ class D3InterfaceTests(unittest.TestCase):
         self.assertTrue(page.status.get_text().startswith('2 titles'))
         page.availability_filter.set_selected(2)
         self.assertTrue(page.status.get_text().startswith('1 title'))
-        self.assertIn('S1 E1 · 0:20 of 2:00 · File unavailable', [w.get_text() for w in children(page.grid) if isinstance(w, Gtk.Label)])
+        self.assertIn('Episode 1 · 0:30 of 2:00 · Files moved or archived', [w.get_text() for w in children(page.grid) if isinstance(w, Gtk.Label)])
         page.set_search('Older')
         self.assertEqual(page.content.get_visible_child_name(), 'empty')
 
     def test_home_resume_reloads_position_and_never_launches_replaced_file(self):
-        title, media, path = self.index()
+        title, media, path = self.index(position=30000)
         settings = Settings(self.f.root / 'settings.json')
         settings.data.update(display_name="Tester", watch_changes=False, scan_on_startup=False, probe_metadata=False,
                              libraries={'tv': str(self.f.root / 'tv')})
@@ -187,7 +187,7 @@ class D3InterfaceTests(unittest.TestCase):
                 window.destroy()
 
     def test_home_resume_rejects_detail_identity_mismatch(self):
-        self.index()
+        self.index(position=30000)
         settings = Settings(self.f.root / 'settings.json')
         settings.data.update(display_name="Tester", watch_changes=False, scan_on_startup=False, probe_metadata=False,
                              libraries={'tv': str(self.f.root / 'tv')})
@@ -197,8 +197,7 @@ class D3InterfaceTests(unittest.TestCase):
             card = self.f.repo.continue_titles()[0]
             with patch.object(window, 'show_title',
                               side_effect=lambda *_: setattr(window.detail_page, 'watching_identity', ('movies', 'replacement'))), \
-                    patch.object(window.detail_page, '_can_resume_playback', return_value=True), \
-                    patch.object(window.detail_page, '_resume_playback') as resume:
+                    patch.object(window.detail_page, '_primary_playback') as resume:
                 window._resume_home_title(card)
                 resume.assert_not_called()
             window.global_search_page.cancel()

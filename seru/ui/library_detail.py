@@ -14,7 +14,16 @@ from pathlib import Path
 from ..database.repository import is_unwatched_location
 from ..media.player import CelluloidBackend, PlaybackSnapshot, PlayerBackend
 from ..presentation.cards import TitleCardData
+from ..presentation.story_units import (
+    EpisodeLayout,
+    GroupKey,
+    MOVIES_KEY,
+    build_episode_layout,
+    season_kinds,
+    season_number,
+)
 from ..presentation.wording import ACTIONS
+from ..presentation.watch_state import NextAction, next_action
 from .library_background import (
     fetch_and_cache_details,
     fetch_episode_titles,
@@ -34,144 +43,19 @@ from .library_style import (
     install_detail_css,
 )
 from .library_widgets import HeroBackdrop
-from .playback_progress import progress_description
 
 logger = logging.getLogger(__name__)
 
 
 Episode = Mapping[str, object]
-GroupKey = int | str  # a season number, a "story:..." key, or "movies"
-
-MOVIES_KEY = "movies"
 # The thumbnail stretches to fill its tile, so this is only a floor. It must stay small enough
 # for eight tiles per row: at the 1536px grid width each tile gets 172px.
 _THUMB_MIN_WIDTH = min(EPISODE_THUMB_WIDTH, 160)
 _CODEC_NAMES = {"h264": "H.264", "avc": "H.264", "hevc": "HEVC", "h265": "HEVC",
                 "av1": "AV1", "vp9": "VP9", "mpeg4": "MPEG-4"}
-# A hyphen joined to a letter makes a compound word ("The Part-Timer"), not a part folder.
-_STORY_WORD = re.compile(r"(?<![A-Za-z]-)\b(?:arc|cour|part)\b(?!-[A-Za-z])", re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class EpisodeLayout:
-    """Drop-down choices, plus the choice each episode belongs to (same order as the input)."""
-
-    choices: list[tuple[GroupKey, str]]
-    groups: list[GroupKey]
-
-    @property
-    def keys(self) -> list[GroupKey]:
-        return [key for key, _label in self.choices]
-
-    @property
-    def needs_selector(self) -> bool:
-        """False when every choice would show every episode."""
-        return any(group != key for key in self.keys for group in self.groups)
-
-    def default_index(self, previous: GroupKey | None = None) -> int:
-        keys = self.keys
-        for wanted in (previous, 1):
-            if wanted in keys:
-                return keys.index(wanted)
-        return 0
-
-
-def season_number(episode: Episode) -> int:
-    return int(episode["season_number"] or 0)
-
-
-def _find_story_folder(relative_path: str) -> tuple[str, tuple[str, ...]] | None:
-    """The deepest arc/cour/part folder as (label, path of its parent folder)."""
-    folders = Path(relative_path).parts[:-1]
-    for index in range(len(folders) - 1, -1, -1):
-        label = re.sub(r"^\d+\s*[-_.]+\s*", "", folders[index]).strip()
-        label = re.sub(r"\s*\(?S\d+\)?\s*$", "", label, flags=re.IGNORECASE).strip()
-        if _STORY_WORD.search(label):
-            return label, folders[:index]
-    return None
-
-
-def episode_story_group(relative_path: str) -> tuple[str, str] | None:
-    """Return a named arc, cour, or part folder when the path includes one."""
-    found = _find_story_folder(relative_path)
-    if found is None:
-        return None
-    label = found[0]
-    return f"story:{label.casefold()}", label
-
-
-def season_kinds(episodes: Sequence[Episode]) -> dict[int, str]:
-    """Name each numbered group the way its folder does (Season, Cour), default Season."""
-    kinds: dict[int, str] = {}
-    for episode in episodes:
-        season = season_number(episode)
-        if episode["is_movie"] or season <= 0 or season in kinds:
-            continue
-        for component in Path(str(episode["relative_path"])).parts[:-1]:
-            match = re.search(r"\b(season|cours?)\s*0*(\d+)\b", component, flags=re.IGNORECASE)
-            if match and int(match.group(2)) == season:
-                kinds[season] = "Cour" if match.group(1).casefold().startswith("cour") else "Season"
-                break
-    return kinds
-
-
-def _repeated_story_keys(episodes: Sequence[Episode]) -> set[str]:
-    """Story names reused by different seasons, e.g. a "Part 1" folder under two of them."""
-    seasons_by_parent: dict[str, dict[tuple[str, ...], set[int]]] = {}
-    for episode in episodes:
-        if episode["is_movie"]:
-            continue
-        found = _find_story_folder(str(episode["relative_path"]))
-        if found is None:
-            continue
-        label, parent = found
-        parents = seasons_by_parent.setdefault(f"story:{label.casefold()}", {})
-        parents.setdefault(parent, set()).add(season_number(episode))
-    # The same seasons under two parents is one story indexed twice, so it stays merged.
-    return {key for key, parents in seasons_by_parent.items()
-            if len({frozenset(seasons) for seasons in parents.values()}) > 1}
-
-
 def title_season(episode: Episode) -> int:
     """The season episode titles are requested under; an unnumbered season counts as 1."""
     return int(episode["season_number"]) if episode["season_number"] is not None else 1
-
-
-def build_episode_layout(episodes: Sequence[Episode]) -> EpisodeLayout:
-    kinds = season_kinds(episodes)
-    repeated = _repeated_story_keys(episodes)
-    plain_seasons: set[int] = set()
-    stories: dict[str, str] = {}  # insertion order follows folder order, usually arc chronology
-    groups: list[GroupKey] = []
-    has_movies = False
-
-    for episode in episodes:
-        if episode["is_movie"]:
-            has_movies = True
-            groups.append(MOVIES_KEY)
-            continue
-        season = season_number(episode)
-        story = episode_story_group(str(episode["relative_path"]))
-        if story is None:
-            plain_seasons.add(season)
-            groups.append(season)
-            continue
-        key, label = story
-        if key in repeated:
-            prefix = f"{kinds.get(season, 'Season')} {season}" if season else "Specials / Unsorted"
-            key, label = f"{key}:{season}", f"{prefix} · {label}"
-        stories[key] = label
-        groups.append(key)
-
-    # A season whose episodes all sit in arc folders gets no entry of its own.
-    choices: list[tuple[GroupKey, str]] = [
-        (season, f"{kinds.get(season, 'Season')} {season}" if season else "Specials / Unsorted")
-        for season in sorted(plain_seasons)
-    ]
-    choices.extend(stories.items())
-    if has_movies:
-        choices.append((MOVIES_KEY, "Movies"))
-    return EpisodeLayout(choices, groups)
 
 
 def episode_title(episode: Episode) -> str:
@@ -659,6 +543,7 @@ class _TitleData:
     metadata: Mapping[str, object] | None = None
     progress: Mapping[str, object] | None = None
     resume_episode: Mapping[str, object] | None = None
+    watch_files: Sequence[Mapping[str, object]] = ()
 
 
 def _payload(metadata: Mapping[str, object] | None) -> dict[str, object] | None:
@@ -698,6 +583,10 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._saved_progress = None
         self._resume_episode = None
         self._default_episode = None
+        self._watch_files = ()
+        self._next_action: NextAction | None = None
+        self._playback_snapshot = getattr(self.player_backend, "snapshot", PlaybackSnapshot())
+        self._window_active = True
         self._episode_metadata_generation = 0
         self._metadata_detail_generation = 0
         self._episode_title_labels: dict[tuple[int, int], list[Gtk.Label]] = {}
@@ -834,6 +723,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                                              and self.on_mark_watched is not None)
         self._default_episode = default_playback_episode(data.episodes)
         self._saved_progress, self._resume_episode = data.progress, data.resume_episode
+        self._watch_files = data.watch_files
         self._show_saved_progress()
         self.playback_state_changed(getattr(self.player_backend, "snapshot", PlaybackSnapshot()))
         self._request_episode_titles(data, anime_id)
@@ -851,6 +741,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._set_playback_status("")
         self._saved_progress = self._resume_episode = None
         self._default_episode = None
+        self._watch_files = ()
+        self._next_action = None
+        self.watching_identity = None
         self.mark_watched_button.set_visible(False)
         self.specs_label.set_visible(False)
         self._show_saved_progress()
@@ -871,13 +764,12 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                 source = {"provider": "tmdb", "provider_id": str(backdrop["tmdb_id"])}
             metadata = (repository.cached_metadata(source["provider"], source["provider_id"])
                         if source is not None else None)
-            progress = repository.title_progress(*identity)
+            watch_files, progress = repository.watch_state_data(*identity, verify_files=False)
             resume_episode = None
             if progress and progress.get("available") and progress.get("media_file_id") is not None:
-                candidates = repository.anime_episodes(anime_id, self.location_id, None)
-                resume_episode = next((episode for episode in candidates
+                resume_episode = next((episode for episode in watch_files
                                        if episode["media_file_id"] == progress["media_file_id"]), None)
-        return _TitleData(anime, episodes, backdrop, source, metadata, progress, resume_episode)
+        return _TitleData(anime, episodes, backdrop, source, metadata, progress, resume_episode, watch_files)
 
     def _show_header(self, data: _TitleData) -> None:
         anime = data.anime
@@ -1060,53 +952,76 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.playback_status.set_label(message)
         self.playback_status.set_visible(bool(message))
 
+    def set_window_active(self, active: bool) -> None:
+        self._window_active = bool(active)
+        self._show_saved_progress()
+
     def playback_state_changed(self, snapshot: PlaybackSnapshot) -> None:
-        """Reflect the shared player's current state when this title is on screen."""
-        if snapshot.title_ref != self.watching_identity or snapshot.state not in {"playing", "paused", "ended"}:
-            return
-        labels = {"playing": "Playing", "paused": "Paused", "ended": "Playback ended"}
-        media_name = snapshot.media_path.name if snapshot.media_path else "media"
-        self._set_playback_status(f"{labels[snapshot.state]} {media_name} in Celluloid")
+        """Reflect the shared session through the same pure action used by other pages."""
+        self._playback_snapshot = snapshot
+        self._show_saved_progress()
 
     def _show_saved_progress(self) -> None:
-        self.progress_label.set_label(progress_description(self._saved_progress))
-        progress = self._saved_progress
-        can_resume = self._can_resume_playback()
-        if can_resume:
-            item = ""
-            if progress.get("item_kind") == "episode":
-                season = progress.get("season_number")
-                number = progress.get("episode_number")
-                if number is not None:
-                    item = f" S{season if season is not None else 1} E{number}"
-            self.resume_button.set_label(f"Resume{item}")
+        if self.watching_identity and self.anime_id is not None:
+            title = {"library_type": self.watching_identity[0], "title_key": self.watching_identity[1]}
+            while True:
+                action = next_action(title, self._watch_files, self._saved_progress,
+                                     self._playback_snapshot, window_active=self._window_active)
+                candidate = action.primary.file if action.primary is not None else None
+                if candidate is None or candidate.get("available") is False:
+                    self._next_action = action
+                    break
+                path = Path(str(candidate["root_path"])) / str(candidate["relative_path"])
+                try:
+                    available = path.is_file()
+                except OSError:
+                    available = False
+                if available:
+                    self._next_action = action
+                    break
+                self._watch_files = tuple(
+                    {**file, "available": False} if file is candidate else file
+                    for file in self._watch_files
+                )
         else:
-            self.resume_button.set_label("Play")
-        self.resume_button.set_sensitive(bool(can_resume or self._default_episode))
+            self._next_action = None
+        action = self._next_action
+        if action is None:
+            self.progress_label.set_label("")
+            self.progress_label.set_visible(False)
+            self.resume_button.set_visible(False)
+            self._set_playback_status("")
+            return
+        self.watch_tag.set_label(action.watch_state)
+        self.progress_label.set_label(action.watch_detail)
+        self.progress_label.set_visible(bool(action.watch_detail))
+        self._set_playback_status(action.status or "")
+        self.resume_button.set_visible(action.primary is not None)
+        if action.primary is not None:
+            self.resume_button.set_label(action.primary.label)
+        self.resume_button.set_sensitive(action.primary is not None and action.primary.file is not None)
 
     def _can_resume_playback(self) -> bool:
-        progress = self._saved_progress
-        return bool(progress and progress.get("available") and self._resume_episode
-                    and progress.get("position_ms") is not None
-                    and int(progress["position_ms"]) > 0 and not progress.get("completed"))
+        return bool(self._next_action and self._next_action.primary
+                    and self._next_action.primary.kind in {"continue", "resume"})
 
     def _primary_playback(self, button: Gtk.Button) -> None:
-        if self._can_resume_playback():
-            self._resume_playback(button)
-            return
-        episode = self._default_episode
+        action = self._next_action.primary if self._next_action else None
+        episode = action.file if action else None
         if episode:
-            self._play_episode(None, int(episode["episode_id"]), str(episode["relative_path"]),
-                               str(episode["location_id"]), str(episode["root_path"]),
-                               int(episode["media_file_id"]))
+            resume_ms = 0
+            if action.kind in {"continue", "resume"}:
+                progress = self._saved_progress or {}
+                resume_ms = int(self._playback_snapshot.position_ms or progress.get("position_ms") or 0)
+            self._play_file(episode, resume_ms=resume_ms)
 
     def _resume_playback(self, _button: Gtk.Button) -> None:
-        episode, progress = self._resume_episode, self._saved_progress
-        if not episode or not progress or progress.get("position_ms") is None:
-            return
+        self._primary_playback(self.resume_button)
+
+    def _play_file(self, episode: Mapping[str, object], *, resume_ms: int = 0) -> None:
         self._play_episode(None, int(episode["episode_id"]), str(episode["relative_path"]),
                            str(episode["location_id"]), str(episode["root_path"]),
-                           int(episode["media_file_id"]), resume_ms=int(progress["position_ms"]))
+                           int(episode["media_file_id"]), resume_ms=resume_ms)
 
     def _play_episode(self, _button: Gtk.Button | None, episode_id: int, relative_path: str,
                       media_location_id: str, root_path: str, media_file_id: int,

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import uuid
 
+from ..presentation.watch_state import next_action
+
 
 class ProgressRepositoryMixin:
     def _progress_index_files(self, identity: tuple[str, str] | None = None) -> list[dict]:
@@ -170,6 +172,22 @@ class ProgressRepositoryMixin:
         result['completed'] = bool(result['completed'])
         return result
 
+    def watch_state_data(self, library_type: str, title_key: str, *,
+                         verify_files: bool = True) -> tuple[list[dict], dict | None]:
+        """Return watch-state inputs; verify each path when called from a worker thread."""
+        files = self._progress_index_files((library_type, title_key))
+        for file in files:
+            file['is_movie'] = file['item_kind'] == 'movie'
+            if verify_files:
+                token = self._watching_token(file)
+                indexed = tuple(file[name] for name in ('device_id', 'inode', 'file_size', 'modified_ns'))
+                file['available'] = token is not None and token == indexed
+            else:
+                # Detail pages already verify the selected item at launch. Avoid walking
+                # every episode on GTK's main thread just to draw the title header.
+                file['available'] = True
+        return files, self.title_progress(library_type, title_key)
+
     def clear_title_progress(self, library_type: str, title_key: str) -> None:
         files = self._progress_index_files((library_type, title_key))
         progress_id = self._progress_resolve((library_type, title_key), files)
@@ -177,38 +195,46 @@ class ProgressRepositoryMixin:
             with self.user_connection:
                 self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
 
-    def continue_titles(self, limit: int = 7) -> list[dict]:
-        """Available incomplete observed items, newest first; independent of Watching.
-
-        Selection without an observed positive position is not resumable. Resolve
-        the saved file through the same identity checks used by title details.
-        """
+    def continue_titles(self, limit: int = 7, *, session_state: object | None = None,
+                        window_active: bool = True) -> list[dict]:
+        """Return saved or active titles with their shared next-action interpretation."""
         result = []
         if limit <= 0:
             return result
         rows = self.user_connection.execute(
-            """SELECT library_type,title_key FROM title_progress
-               WHERE completed=0 AND position_ms>0
+            """SELECT library_type,title_key,updated_at FROM title_progress
+               WHERE completed=1 OR position_ms>=30000
+                  OR (duration_ms>0 AND position_ms>=duration_ms*0.95)
                ORDER BY updated_at DESC,progress_id""").fetchall()
-        for row in rows:
-            progress = self.title_progress(row['library_type'], row['title_key'])
-            if not progress or not progress['available'] or progress['completed']:
-                continue
-            file = self.connection.execute(
-                "SELECT location_id FROM media_files WHERE media_file_id=?",
-                (progress['media_file_id'],)).fetchone()
+        session_identity = getattr(session_state, 'title_ref', None)
+        candidates = [(row['library_type'], row['title_key'], row['updated_at']) for row in rows]
+        if isinstance(session_identity, (tuple, list)) and len(session_identity) == 2:
+            identity = (str(session_identity[0]), str(session_identity[1]))
+            candidates = [candidate for candidate in candidates if candidate[:2] != identity]
+            candidates.insert(0, (*identity, ''))
+        for library_type, title_key, _updated_at in candidates:
             title = self.connection.execute(
-                "SELECT title_id FROM titles WHERE library_type=? AND title_key=?",
-                (progress['library_type'], progress['title_key'])).fetchone()
-            if file is None or title is None:
+                "SELECT title_id,display_title FROM titles WHERE library_type=? AND title_key=?",
+                (library_type, title_key)).fetchone()
+            if title is None:
                 continue
-            side = 'downloads' if file['location_id'].startswith('unwatched:') else 'watched'
-            card = self.home_title_card(title[0], side)
+            files, progress = self.watch_state_data(library_type, title_key)
+            card = self.home_title_card(int(title['title_id']), 'preferred')
             if card is None:
                 continue
-            backdrop = self.metadata_backdrop(progress['library_type'], progress['title_key'])
+            action = next_action(card, files, progress, session_state, window_active=window_active)
+            active = (isinstance(session_identity, (tuple, list)) and
+                      tuple(session_identity) == (library_type, title_key) and
+                      action.kind in {'playing', 'paused'})
+            if not active and action.kind not in {'continue', 'finished_next', 'finished'}:
+                continue
+            backdrop = self.metadata_backdrop(library_type, title_key)
             card['backdrop_path'] = backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None
             card['progress'] = progress
+            card['watch_files'] = files
+            card['next_action'] = action
+            card['watch_state'] = action.watch_state
+            card['watch_detail'] = action.watch_detail
             result.append(card)
             if len(result) >= limit:
                 break

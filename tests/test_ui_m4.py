@@ -179,6 +179,28 @@ class M4InterfaceTests(unittest.TestCase):
         self.loaded()
         self.assertEqual(self.page.empty.get_title(), "Nothing in Watching")
 
+    def test_watching_read_timeout_shows_retry_and_ignores_stale_result(self):
+        callbacks, timers = [], []
+        with patch("seru.ui.watching.watching_task",
+                   side_effect=lambda _path, _work, done: callbacks.append(done)), \
+             patch("seru.ui.watching.GLib.timeout_add_seconds",
+                   side_effect=lambda seconds, callback, generation: (timers.append((callback, generation)), 101)[1]), \
+             patch("seru.ui.watching.GLib.source_remove"):
+            self.page.reload()
+            first_generation = self.page._generation
+            self.assertEqual(self.page.status.get_text(), "Loading Watching…")
+            self.page._watching_timed_out(first_generation)
+            self.assertEqual(self.page.status.get_text(), "Could not load Watching")
+            self.assertTrue(self.page.retry_button.get_visible())
+
+            self.page.retry_button.emit("clicked")
+            self.assertEqual(len(callbacks), 2)
+            callbacks[0]([], None)
+            self.assertEqual(self.page.status.get_text(), "Loading Watching…")
+            callbacks[1]([], None)
+            self.assertTrue(self.page.status.get_text().startswith("0 titles"))
+            self.assertFalse(self.page.retry_button.get_visible())
+
     def test_unavailable_entry_can_be_relinked_and_removed(self):
         _title_id, old_path = self.add_fixture()
         original = self.fixture.entry()
@@ -273,14 +295,15 @@ class M4InterfaceTests(unittest.TestCase):
         episode = detail._read_title(title_id, None).episodes[0]
         args = (None, int(episode["episode_id"]), str(episode["relative_path"]),
                 str(episode["location_id"]), str(episode["root_path"]), int(episode["media_file_id"]))
-        self.assertEqual(detail.progress_label.get_text(), "No saved progress")
+        self.assertEqual(detail.progress_label.get_text(), "")
+        self.assertFalse(detail.progress_label.get_visible())
         self.assertEqual(detail.resume_button.get_label(), "Play")
         self.assertTrue(detail.resume_button.get_sensitive())
         detail._play_episode(*args)
         self.assertIsNone(self.fixture.repo.title_progress("tv", "example"))
         calls[0][1]["on_progress"](83000, 120000, False)
-        self.wait_for(lambda: detail.resume_button.get_label() == "Resume S1 E1")
-        self.assertIn("Season 1 · Episode 1 · 1:23 / 2:00", detail.progress_label.get_text())
+        self.wait_for(lambda: detail.resume_button.get_label() == "Continue")
+        self.assertEqual(detail.playback_status.get_text(), "Last played was Episode 1 of Season 1")
         detail.resume_button.emit("clicked")
         self.assertEqual(calls[-1][1]["resume_ms"], 83000)
         # Old players cannot overwrite a more recently launched session.
@@ -289,7 +312,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertEqual(self.fixture.repo.title_progress("tv", "example")["position_ms"], 90000)
         self.window.show_watching()
         self.loaded()
-        self.assertIn("S1 E1 · 1:30 of 2:00", self.labels(self.page.grid))
+        self.assertIn("Episode 1 of Season 1 · 1:30 of 2:00", self.labels(self.page.grid))
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
         self.assertTrue(detail.resume_button.has_css_class("hero-watch-button"))
 
@@ -312,7 +335,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertTrue(tile.flow_child.activate())
         self.assertEqual(len(calls), 2)
 
-    def test_special_resume_label_and_completed_progress_returns_to_play(self):
+    def test_special_continue_label_and_completed_progress_returns_to_replay(self):
         title_id, path = self.add_fixture()
         self.fixture.repo.connection.execute(
             "UPDATE episodes SET season_number=0 WHERE title_id=?", (title_id,))
@@ -323,16 +346,16 @@ class M4InterfaceTests(unittest.TestCase):
                                               position_ms=30000, duration_ms=120000)
         self.window.show_title(title_id)
         detail = self.window.detail_page
-        self.assertEqual(detail.resume_button.get_label(), "Resume S0 E1")
+        self.assertEqual(detail.resume_button.get_label(), "Continue")
         self.fixture.repo.set_title_progress(title_id, int(episode["media_file_id"]),
                                               position_ms=120000, duration_ms=120000,
                                               completed=True)
         self.window.show_title(title_id)
-        self.assertEqual(detail.resume_button.get_label(), "Play")
+        self.assertEqual(detail.resume_button.get_label(), "Replay from start")
         self.assertTrue(detail.resume_button.get_sensitive())
         path.unlink()
         self.window.show_title(title_id)
-        self.assertEqual(detail.resume_button.get_label(), "Play")
+        self.assertFalse(detail.resume_button.get_visible())
         self.assertFalse(detail.resume_button.get_sensitive())
 
     def test_single_movie_uses_hero_play_without_a_tile(self):
@@ -376,4 +399,4 @@ class M4InterfaceTests(unittest.TestCase):
         path.unlink()
         self.window.show_watching()
         self.loaded()
-        self.assertIn("S1 E1 · 0:20 of 2:00 · File unavailable", self.labels(self.page.grid))
+        self.assertIn("Episode 1 · 0:20 of 2:00 · Files moved or archived", self.labels(self.page.grid))
