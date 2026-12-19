@@ -27,7 +27,7 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; Commit-041 single-session Celluloid playback; Handoff 03's shared watch-state model in Commit-042 / v4.2; Handoff 04's detail-page restyle in Commit-043 / v4.3; and Handoff 05 library sorting and filters in Commit-046 / v4.6. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; Commit-041 single-session Celluloid playback; Handoff 03's shared watch-state model in Commit-042 / v4.2; Handoff 04's detail-page restyle in Commit-043 / v4.3 with the hero status/synopsis refinement in Commit-047 / v4.7; and Handoff 05 library sorting and filters in Commit-046 / v4.6. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
 | Pending | Handoff 06 storage statistics/history and Handoff 07 Collections. Handoff 06 has a required cold-walk timing gate. A year-correction interface remains proposed and outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
@@ -40,7 +40,7 @@ The earlier M1–M7 and D1–D3 cycles are complete. The current handoff pack co
 
 | Handoff | Focus | Dependency / gate | Status |
 | --- | --- | --- | --- |
-| 04 | Detail-page restyle and wording | Handoff 03 shared next action | Complete — Commit-043 / v4.3 |
+| 04 | Detail-page restyle and wording | Handoff 03 shared next action | Complete — Commit-043 / v4.3; hero refinement in Commit-047 / v4.7 |
 | 05 | Library sort options and filter popover | Handoff 03 effective watched state | Complete — Commit-046 / v4.6 |
 | 06 | Filesystem storage tree and daily history | Measure cold walk first; if it exceeds 30 seconds, propose an optimization before building | Pending |
 | 07 | Automatic and manual movie collections | Handoff 03 watch state and next action; verify expected cached TMDB groups without network calls | Pending |

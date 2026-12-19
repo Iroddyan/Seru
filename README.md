@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.6** (Commit-046).
+Current version: **v4.7** (Commit-047).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -10,7 +10,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 19, 2026**.
 
-Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
+Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
 
 Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
@@ -187,6 +187,12 @@ Handoff 04 verification: **259 tests total; 177 passed and 82 display-dependent 
 Anime, TV Shows, Movies and Cartoons now offer Title, Recently Added, Most Episodes, Largest, Release Year, Rating, Total Runtime and Recently Watched sorting with an ascending/descending control. The watched and Downloads & Unwatched pages share a Filter popover for Genre, resolved release-year range, Studio and the current side's available resolutions. Values combine with OR inside a facet and AND across facets; unknown years are excluded while a year range is active. Ratings use the Top Rated score, runtime sums known file durations on the current side, and Recently Watched uses the latest durable progress timestamp. Unknown year, rating, runtime and progress values stay last whichever direction is selected. Sort key and direction persist per library in settings; filters reset on restart and when switching libraries. Watching also has a direction control for its existing three sorts.
 
 Handoff 05 verification: **271 tests total; 189 passed and 82 display-dependent GTK tests were skipped** because this environment has no usable display. Automated tests cover ascending/descending unknown-last ordering, facet combination, per-library settings persistence, runtime/resolution aggregation, and progress aliases. Live display review is still needed for the new GTK popover and header controls.
+
+### Commit-047 — Detail hero refinement
+
+The detail hero now places Watched/Unwatched state, progress, or playback status beside its Play/Resume action. Hero spacing and metadata text size were increased. Single-movie details show a cleaned synopsis from cached AniList or TMDB metadata when available, clamped to three lines with the full text in a tooltip; series pages do not show a synopsis.
+
+Commit-047 verification: **277 tests total; 195 passed and 82 display-dependent GTK tests were skipped** because no usable display was available. Tests cover synopsis cleanup for AniList and TMDB text, spoiler/markup removal, trailing credits, and the existing detail-page behavior.
 
 ## Install the Fedora RPM
 

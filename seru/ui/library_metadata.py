@@ -1,6 +1,8 @@
 """Turns a cached AniList or TMDB payload into what the hero shows (no GTK)."""
 from __future__ import annotations
 
+import html
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -15,6 +17,7 @@ class ShowMetadata:
     score: float | None  # out of 10
     genres: list[str]
     studios: list[str]
+    description: str = ""  # plain, single-line synopsis, or ""
 
 
 def _named_entries(value: object) -> list[dict]:
@@ -66,6 +69,19 @@ def _score(payload: Mapping[str, object]) -> float | None:
     return float(vote) if isinstance(vote, (int, float)) else None
 
 
+def _description(payload: Mapping[str, object]) -> str:
+    """The synopsis as one plain line: AniList `description`, or TMDB `overview`."""
+    raw = payload.get("description") or payload.get("overview")
+    if not isinstance(raw, str):
+        return ""
+    text = re.sub(r"~!.*?!~", " ", raw, flags=re.DOTALL)  # AniList spoiler spans
+    text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    text = " ".join(text.split())
+    # AniList often ends with a credit such as "(Source: MAL Rewrite)" or "[Written by ...]".
+    return re.sub(r"\s*[(\[](?:Source|Written by)[^)\]]*[)\]]$", "", text).strip()
+
+
 def parse_show_metadata(payload: Mapping[str, object] | None, fallback_title: str,
                         fallback_year: object = None) -> ShowMetadata:
     payload = payload or {}
@@ -73,4 +89,4 @@ def parse_show_metadata(payload: Mapping[str, object] | None, fallback_title: st
     date = payload.get("first_air_date") or payload.get("release_date") or ""
     year = payload.get("seasonYear") or (str(date)[:4] if date else None) or fallback_year
     return ShowMetadata(english, original, str(year) if year else None, _score(payload),
-                        _genres(payload), _studios(payload))
+                        _genres(payload), _studios(payload), _description(payload))

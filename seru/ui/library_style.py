@@ -22,7 +22,9 @@ button.show-more-link:active { padding: 0; min-height: 0; background: transparen
 .hero-poster { border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); background-color: alpha(@headerbar_bg_color, 0.75); }
 .hero-title { font-size: 34px; font-weight: 800; color: @window_fg_color; }
 .hero-meta, .hero-secondary, .hero-watch-state, .hero-status { color: @window_fg_color; }
-.hero-meta, .hero-secondary, .hero-watch-state, .hero-status { font-size: 15px; }
+.hero-meta, .hero-secondary, .hero-watch-state, .hero-status { font-size: 16px; }
+.hero-synopsis { font-size: 15px; color: alpha(@window_fg_color, 0.86); }
+.hero-on-art .hero-synopsis { color: alpha(white, 0.90); text-shadow: 0 1px 5px rgba(0, 0, 0, 0.90); }
 .hero-watch-state { font-weight: 700; }
 .hero-status { font-weight: 600; }
 .hero-fact-separator, .hero-tag-separator { color: alpha(@window_fg_color, 0.68); }

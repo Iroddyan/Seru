@@ -269,7 +269,7 @@ class DetailHeroMixin:
         return self.hero
 
     def _build_hero_info(self) -> None:
-        self.hero_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+        self.hero_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                                  hexpand=True, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
         self.hero_info.add_css_class("hero-info")
         self.detail_title = Gtk.Label(xalign=0, wrap=True, hexpand=True)
@@ -299,8 +299,18 @@ class DetailHeroMixin:
         self._tag_bar_values: dict[str, list[str]] = {"genre": [], "studio": []}
         self.genre_chips = self._build_tag_bar()
         self.studio_chips = self._build_tag_bar()
+        # Movies only: a show's page keeps its height for the episode cards.
+        self._synopsis = ""
+        self._single_movie = False
+        self.synopsis_label = Gtk.Label(xalign=0, halign=Gtk.Align.START, wrap=True, lines=3,
+                                        ellipsize=Pango.EllipsizeMode.END, max_width_chars=90,
+                                        margin_top=4)
+        self.synopsis_label.add_css_class("hero-synopsis")
+        self.synopsis_label.set_visible(False)
+        self.hero_info.append(self.synopsis_label)
         self.watch_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
-                                  hexpand=True, halign=Gtk.Align.START)
+                                  hexpand=True, halign=Gtk.Align.START,
+                                  valign=Gtk.Align.CENTER)
         self.watch_tag = Gtk.Label(halign=Gtk.Align.START)
         self.watch_tag.add_css_class("hero-watch-state")
         self.progress_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
@@ -311,11 +321,10 @@ class DetailHeroMixin:
         self.watch_line.append(self.watch_tag)
         self.watch_line.append(self.progress_label)
         self.watch_line.append(self.playback_status)
-        self.hero_info.append(self.watch_line)
         self.hero_spacer = Gtk.Box(vexpand=True)
         self.hero_info.append(self.hero_spacer)
         self.playback_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0,
-                                        halign=Gtk.Align.START)
+                                        halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
         self.playback_actions.add_css_class("hero-playback-actions")
         self.resume_button = Gtk.Button(label="Play", halign=Gtk.Align.START)
         self.resume_button.add_css_class("hero-watch-button")
@@ -331,7 +340,12 @@ class DetailHeroMixin:
         self.secondary_popover.set_child(self.secondary_menu)
         self.secondary_button.set_popover(self.secondary_popover)
         self.playback_actions.append(self.secondary_button)
-        self.hero_info.append(self.playback_actions)
+        # The watch state sits beside the action it describes, at the foot of the hero.
+        self.hero_action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14,
+                                       hexpand=True, halign=Gtk.Align.FILL)
+        self.hero_action_row.append(self.playback_actions)
+        self.hero_action_row.append(self.watch_line)
+        self.hero_info.append(self.hero_action_row)
 
     def _build_tag_bar(self) -> Gtk.Box:
         links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
@@ -419,6 +433,8 @@ class DetailHeroMixin:
         self.original_title.set_visible(bool(original_title) and not same_title(original_title, show.english_title))
         self._set_tag_bar(self.genre_chips, "genre", show.genres)
         self._set_tag_bar(self.studio_chips, "studio", show.studios)
+        self._synopsis = show.description
+        self._update_synopsis()
         if anime is not None:
             self._fact_summary = TitleCardData.from_record(anime).content_summary
             self._fact_size = format_size(int(anime["total_size"] or 0))
@@ -426,6 +442,13 @@ class DetailHeroMixin:
             self._fact_summary = self._fact_size = ""
         self._set_metadata_links(show.year, show.score)
         self.hero.set_visible(True)
+
+    def _update_synopsis(self) -> None:
+        """Show the cached synopsis on a single-movie page; a show's page never shows it."""
+        text = self._synopsis if self._single_movie else ""
+        self.synopsis_label.set_label(text)
+        self.synopsis_label.set_tooltip_text(text or None)
+        self.synopsis_label.set_visible(bool(text))
 
     def _set_metadata_links(self, year: str | None, score: float | None) -> None:
         while child := self.metadata_links.get_first_child():
@@ -848,6 +871,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.mark_watched_button.set_visible(False)
         self._fact_summary = self._fact_size = self._fact_specs = ""
         self._fact_year, self._fact_rating = None, None
+        self._synopsis, self._single_movie = "", False
+        self._update_synopsis()
         self.personal_rank_tag.set_visible(False)
         self._set_metadata_links(None, None)
         self._show_saved_progress()
@@ -899,6 +924,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def _populate_episodes(self, episodes: Sequence[Mapping[str, object]],
                            folder_filter: str | None) -> None:
         single_movie = len(episodes) == 1 and bool(episodes[0]["is_movie"])
+        self._single_movie = single_movie
+        self._update_synopsis()
         layout = None if single_movie else build_episode_layout(episodes)
         facts = [format_specs(summary_specs(episodes))]
         if single_movie and (duration := duration_fact(episodes[0].get("duration_seconds"))):
