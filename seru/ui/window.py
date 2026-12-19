@@ -16,6 +16,7 @@ from ..library.scan import default_database_path
 from ..library.scanner import LibraryScanner
 from ..library.availability import path_available
 from ..library.watcher import LibraryWatcher
+from ..media.player import CelluloidBackend, PlaybackSnapshot
 from ..metadata.backdrops import sync_backdrops_library
 from ..metadata.detail_backfill import backfill_details
 from ..metadata.sync import BackgroundSync, build_providers, default_artwork_dir, load_tmdb_credential
@@ -60,6 +61,11 @@ class SeruWindow(Adw.ApplicationWindow):
         self.add_controller(self._key_controller)
         self.database_path = database_path or default_database_path()
         self.settings = settings or Settings()
+        self.playback_backend = CelluloidBackend(
+            dispatch=lambda callback: GLib.idle_add(
+                lambda: (callback(), GLib.SOURCE_REMOVE)[1]),
+            on_state=self._playback_state_changed,
+        )
         install_theme()
         self._font_errors = apply_appearance(self.settings.data)
         self.settings_page: SettingsPage | None = None
@@ -186,6 +192,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self._syncing_side_switch = False
         self.detail_page = AnimeDetailPage(
             self.database_path, Path("/"), self.show_active_view, self.show_tag_page,
+            player_backend=self.playback_backend,
             on_open_personal_favorites=self.show_personal_favorites,
             on_mark_watched=self._review_mark_watched,
         )
@@ -1914,7 +1921,12 @@ class SeruWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def do_close_request(self) -> bool:
+        if self._closing:
+            return False
         self._closing = True
+        wait_for_playback = self.playback_backend.has_session
+        if wait_for_playback:
+            self.playback_backend.shutdown(on_done=lambda: GLib.idle_add(self.close))
         if self._root_probe_source:
             GLib.source_remove(self._root_probe_source)
             self._root_probe_source = 0
@@ -1929,4 +1941,10 @@ class SeruWindow(Adw.ApplicationWindow):
         for watcher in self._watchers.values():
             watcher.close()
         self._watchers.clear()
-        return False
+        return wait_for_playback
+
+    def _playback_state_changed(self, snapshot: PlaybackSnapshot) -> None:
+        """Receive player state on GTK's main thread and update the detail page."""
+        detail = getattr(self, "detail_page", None)
+        if detail is not None:
+            detail.playback_state_changed(snapshot)

@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.0** (Commit-040).
+Current version: **v4.1** (Commit-041).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,11 +8,11 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 18, 2026**.
+Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 19, 2026**.
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, sorting, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page.
 
-Seru launches Celluloid, records launches, and captures playback progress for monitored sessions while Seru remains open. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
 Anime cards and title details recognize the canon episode runs for Naruto and Naruto: Shippuden. They show the canon total and mark the run complete only when all expected absolute episode numbers are indexed; filler files do not inflate that count.
 
@@ -166,11 +166,13 @@ M5 verification: **162 tests passed** with display-backed GTK checks and tempora
 
 ### Playback progress
 
-For playback started in Seru, a private Celluloid/mpv connection observes the actual item and playback position while Seru is open. Watching displays the last recorded item and, when duration is known, a progress bar. The title detail page offers **Resume** for an available incomplete item with a saved position. Completion is recorded only when the player reports the file finished; it does not advance to another episode, change Watching membership, or move files. A launch alone is not progress.
+For playback started in Seru, one long-lived Celluloid session owns a private mpv connection and reports the actual item, position, duration, and `none` / `playing` / `paused` / `ended` state. Playing another episode flushes the outgoing position before `loadfile ... replace`; it keeps the same player window and associates later progress with the new file. Resume on the paused current item raises the existing player and unpauses it over IPC. UI state changes are dispatched on GTK's main thread.
 
-The saved item and position live in the durable user database, separately from the rebuildable index. Unambiguous moves on the same filesystem can reconnect by file identity; missing, replaced, cross-filesystem, or ambiguous files are not guessed. A tracking or save failure is reported in the detail page. Progress stops updating when Seru closes, and playback launched elsewhere is not tracked.
+Watching displays the last recorded item and, when duration is known, a progress bar. The title detail page offers **Resume** for an available incomplete item with a saved position. Completion is recorded only when Celluloid reports `end-file` reason `eof`; `stop` and `quit` do not complete an item. Playback does not advance automatically, change Watching membership, or move files. A launch alone is not progress.
 
-Verification on December 16: **122 automated tests passed**, including display-backed GTK tests. An isolated Celluloid 0.30 test with a synthetic file confirmed real position reporting and resume in two simultaneous windows. It did not exercise the user's media or full library. Celluloid's instance-isolation option was tested on 0.30; compatibility with older versions is unverified. An abrupt shutdown can lose the most recent unsaved interval.
+The saved item and position live in the durable user database, separately from the rebuildable index. Unambiguous moves on the same filesystem can reconnect by file identity; missing, replaced, cross-filesystem, or ambiguous files are not guessed. A tracking or save failure is reported in the detail page. When Celluloid exits or its socket closes, Seru flushes the last known position and marks that session ended; the next Play starts a fresh session. Closing Seru flushes and detaches monitoring while leaving Celluloid running. Playback launched outside Seru, or after Seru closes, is not tracked.
+
+Commit-041 verification: **243 tests total; 164 passed and 79 display-dependent GTK tests were skipped** in the headless environment. Four fake-IPC session tests cover one-window replacement and progress re-keying, paused current-item resume, stop versus EOF completion, process-exit flush, fresh-session restart, IPC-failure fallback, and GTK-thread state dispatch. Existing progress and persistence tests also pass. This phase did not re-run the live Celluloid spike; no real media was opened during automated verification. The prior December 16 live test used Celluloid 0.30 and synthetic media; compatibility with older versions remains unverified.
 
 ## Install the Fedora RPM
 

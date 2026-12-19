@@ -14,7 +14,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Setup | Local display name, location selection, optional starter folders, saved settings |
 | Browsing | Home, user-managed Watching, shared library/title cards, search, sorting, details, genres, studios, rankings, statistics |
 | Favorites | Starred favorites and a separate ranked Personal Favorites list with comparison/edit history |
-| Playback | Celluloid launch, launch history, observed current-item progress while Seru is open, and resume for an available incomplete item |
+| Playback | One monitored Celluloid session, launch history, current-item progress, IPC episode switching, and resume for an available incomplete item |
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
@@ -27,7 +27,7 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 
 | Status | Scope |
 | --- | --- |
-| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; and Commit-037 canon episode coverage for Naruto and Naruto: Shippuden. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
+| Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; and Commit-041 single-session Celluloid playback. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
 | Pending | M6 workflows and reviewed live migration outcomes are complete. A year-correction interface remains proposed and is outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
@@ -58,9 +58,11 @@ Implemented first version in M4:
 - Retain unavailable titles with a clear availability message and a way to remove them.
 - Use recorded launches only for explicitly labeled recently opened items or playback shortcuts. Do not fabricate progress or resume positions.
 
-**Progress, requested December 16:** Seru observes actual playback from the Celluloid window it opens, saves the current episode or movie and its position, and shows that record in Watching and title details. A known duration enables a progress bar; **Resume** opens an available incomplete item at its saved position. Verified end-of-file marks that item finished but does not advance to another item, alter Watching membership, or move media. Launch history alone is not progress. Progress is captured only while Seru is open, and other player sessions are not observed. Failure to connect or save is reported. Missing and ambiguous files are not guessed. Celluloid 0.30 was tested; compatibility of its instance-isolation option with older versions remains unverified.
+**Progress, requested December 16:** Seru observes actual playback from the Celluloid session it opens, saves the current episode or movie and its position, and shows that record in Watching and title details. A known duration enables a progress bar; **Resume** opens an available incomplete item at its saved position. Verified end-of-file marks that item finished but does not advance to another item, alter Watching membership, or move media. Launch history alone is not progress. Progress is captured only while Seru is open, and other player sessions are not observed. Failure to connect or save is reported. Missing and ambiguous files are not guessed.
 
-**Progress verification:** 122 automated tests passed with display-backed GTK tests enabled. An isolated live test with a synthetic 18-second file confirmed resume and position reporting in two simultaneous Celluloid 0.30 windows. Real library playback was not exercised. An abrupt shutdown can lose the latest unsaved interval.
+**Single-session implementation, Commit-041 / v4.1:** The application owns one long-lived Celluloid session and private mpv IPC connection. Later Play requests flush the current position before `loadfile ... replace`, then track the new media path and title/episode references. Resume on the paused current file raises the running player and unpauses it through IPC. Only `end-file` reason `eof` records completion; `stop` and `quit` do not. The snapshot exposes path, references, position, duration, and the `none`, `playing`, `paused`, or `ended` state, and state notifications are dispatched on GTK's main thread. On process exit or socket close, Seru flushes the last known position and ends the session; the next Play starts a fresh one. Closing Seru flushes and detaches monitoring while leaving Celluloid running. Playback launched elsewhere or after Seru closes remains untracked.
+
+**Commit-041 verification:** 243 tests total; 164 passed and 79 display-dependent GTK tests were skipped headlessly. Four fake-IPC session tests cover replacement and progress re-keying, resume of a paused current item without reload, stop versus EOF completion, process-exit flush, fresh-session restart, IPC-failure fallback, and GTK-thread state dispatch. The earlier live test used Celluloid 0.30 with synthetic media; this phase did not repeat live playback or test older Celluloid versions. Real-library playback and the resume timing acceptance remain for manual verification.
 
 **Mark as Watched contract:** Current watched status is folder placement. The recommended action previews any necessary move to the configured watched root, confirms it, and removes membership only after success. Cancellation/failure leaves membership intact. Titles already on the watched side need no move. Mixed-location series require file-level selection; launching an episode never completes an entire series. `Remove from Watching` always works without file changes.
 
@@ -198,7 +200,7 @@ The user requested playback progress on December 16, 2026, replacing the earlier
 
 ## Milestones
 
-M1–M7 implementations and D1–D3 were delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far. The separately requested playback-progress feature is implemented with the limits recorded above. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
+M1–M7 implementations and D1–D3 were delivered through Commit-033; the live M6 review and selected move outcomes were completed in Commit-032. The owner closed M7's visual review on December 18, 2026, reporting no issues encountered so far. Single-session Celluloid playback was implemented in Commit-041 / v4.1, with live playback and resume-timing checks still outstanding. Other suggested additions remain recommendations until agreed; assigning them a milestone does not mark them approved or implemented.
 
 ### M1 — Design Foundations
 

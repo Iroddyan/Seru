@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from ..database.repository import is_unwatched_location
-from ..media.player import CelluloidBackend, PlayerBackend
+from ..media.player import CelluloidBackend, PlaybackSnapshot, PlayerBackend
 from ..presentation.cards import TitleCardData
 from ..presentation.wording import ACTIONS
 from .library_background import (
@@ -693,7 +693,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.watching = False
         self.watching_identity = None
         self._playback_lock = threading.Lock()
-        self._playback_sessions: dict[tuple[str, str], object] = {}
+        self._playback_sessions: dict[tuple[tuple[str, str], int], object] = {}
+        self._active_playback_key: tuple[tuple[str, str], int] | None = None
         self._saved_progress = None
         self._resume_episode = None
         self._default_episode = None
@@ -834,6 +835,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._default_episode = default_playback_episode(data.episodes)
         self._saved_progress, self._resume_episode = data.progress, data.resume_episode
         self._show_saved_progress()
+        self.playback_state_changed(getattr(self.player_backend, "snapshot", PlaybackSnapshot()))
         self._request_episode_titles(data, anime_id)
 
     def _reset_view(self) -> None:
@@ -1058,6 +1060,14 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.playback_status.set_label(message)
         self.playback_status.set_visible(bool(message))
 
+    def playback_state_changed(self, snapshot: PlaybackSnapshot) -> None:
+        """Reflect the shared player's current state when this title is on screen."""
+        if snapshot.title_ref != self.watching_identity or snapshot.state not in {"playing", "paused", "ended"}:
+            return
+        labels = {"playing": "Playing", "paused": "Paused", "ended": "Playback ended"}
+        media_name = snapshot.media_path.name if snapshot.media_path else "media"
+        self._set_playback_status(f"{labels[snapshot.state]} {media_name} in Celluloid")
+
     def _show_saved_progress(self) -> None:
         self.progress_label.set_label(progress_description(self._saved_progress))
         progress = self._saved_progress
@@ -1112,15 +1122,19 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         except OSError as error:
             self._set_playback_status(f"Could not open the media file: {error}")
             return
-        session = object()
+        playback_key = (identity, media_file_id)
         with self._playback_lock:
-            previous_session = self._playback_sessions.get(identity)
-            self._playback_sessions[identity] = session
+            previous_session = self._playback_sessions.get(playback_key)
+            previous_active_key = self._active_playback_key
+            session = object()
+            self._playback_sessions[playback_key] = session
+            self._active_playback_key = playback_key
 
         def show_error(message: str) -> None:
             def apply():
                 with self._playback_lock:
-                    current = self._playback_sessions.get(identity) is session
+                    current = (self._playback_sessions.get(playback_key) is session
+                               and self._active_playback_key == playback_key)
                 if current and self.watching_identity == identity:
                     self._set_playback_status(message)
                 return GLib.SOURCE_REMOVE
@@ -1128,9 +1142,11 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
         def save_progress(position_ms: int, duration_ms: int | None, completed: bool) -> None:
             try:
-                # Serialize the guard and write with newer launches for this title.
+                # CelluloidBackend serializes the outgoing flush before swapping callbacks.
+                # Simpler test/legacy backends need the per-item generation guard instead.
                 with self._playback_lock:
-                    if self._playback_sessions.get(identity) is not session:
+                    if (self._playback_sessions.get(playback_key) is not session
+                            and not getattr(self.player_backend, "serializes_progress_callbacks", False)):
                         return
                     with open_repository(self.database_path) as repository:
                         repository.set_title_progress(title_id, media_file_id, position_ms=position_ms,
@@ -1146,7 +1162,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
             def apply():
                 with self._playback_lock:
-                    current = self._playback_sessions.get(identity) is session
+                    current = (self._playback_sessions.get(playback_key) is session
+                               and self._active_playback_key == playback_key)
                 if current and self.watching_identity == identity:
                     self._saved_progress = progress
                     self._resume_episode = {"episode_id": episode_id, "relative_path": relative_path,
@@ -1158,14 +1175,16 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
         try:
             self.player_backend.launch(media_path, resume_ms=resume_ms, on_progress=save_progress,
-                                       on_error=lambda message: show_error(f"Playback progress unavailable: {message}"))
+                                       on_error=lambda message: show_error(f"Playback progress unavailable: {message}"),
+                                       title_ref=identity, episode_ref=episode_id)
         except OSError as error:
             with self._playback_lock:
-                if self._playback_sessions.get(identity) is session:
+                if self._playback_sessions.get(playback_key) is session:
                     if previous_session is None:
-                        self._playback_sessions.pop(identity, None)
+                        self._playback_sessions.pop(playback_key, None)
                     else:
-                        self._playback_sessions[identity] = previous_session
+                        self._playback_sessions[playback_key] = previous_session
+                    self._active_playback_key = previous_active_key
             self._set_playback_status(f"Could not start Celluloid: {error}")
             return
         try:
