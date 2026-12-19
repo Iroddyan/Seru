@@ -21,8 +21,7 @@ WATCHING_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="SeruWat
 
 def _recent_progress_key(entry):
     progress = entry.get("progress") or {}
-    observed = bool(progress.get("completed") or (progress.get("position_ms") or 0) > 0)
-    return observed, progress.get("updated_at", "") if observed else ""
+    return bool(entry.get("progress")), progress.get("updated_at", "")
 
 
 def watching_task(database_path: Path, work: Callable, done: Callable) -> None:
@@ -151,6 +150,7 @@ class WatchingPage(Gtk.Box):
         self._loading_timeout = 0
         self._session_state = None
         self._window_active = True
+        self.sort_direction = "desc"
         self.header = PageHeader("Watching", "Titles you’re watching.")
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Watching")
         refresh.connect("clicked", lambda *_: self.reload())
@@ -166,13 +166,24 @@ class WatchingPage(Gtk.Box):
         self.library_filter = Gtk.DropDown.new_from_strings(["All Libraries", *[LIBRARY_LABELS[key] for key in LIBRARY_TYPES]])
         self.availability_filter = Gtk.DropDown.new_from_strings(["All Titles", "Available", "Unavailable"])
         self.sort = Gtk.DropDown.new_from_strings(["Recently Added", "Title", "Recently Watched"])
-        for label, widget in (("Library", self.library_filter), ("Availability", self.availability_filter), ("Sort", self.sort)):
+        for label, widget in (("Library", self.library_filter), ("Availability", self.availability_filter)):
             box = Gtk.Box(spacing=8)
             box.append(Gtk.Label(label=label))
             box.append(widget)
             widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
             controls.append(box)
             widget.connect("notify::selected", lambda *_: self._fill())
+        sort_box = Gtk.Box(spacing=8)
+        sort_box.append(Gtk.Label(label="Sort"))
+        sort_box.append(self.sort)
+        self.sort.update_property([Gtk.AccessibleProperty.LABEL], ["Sort titles"])
+        self.sort.connect("notify::selected", self._on_sort_changed)
+        self.direction_button = Gtk.Button(icon_name="view-sort-descending-symbolic")
+        self.direction_button.set_tooltip_text("Sort descending")
+        self.direction_button.update_property([Gtk.AccessibleProperty.LABEL], ["Sort descending"])
+        self.direction_button.connect("clicked", self._on_direction_clicked)
+        sort_box.append(self.direction_button)
+        controls.append(sort_box)
         self.progress_filter = Gtk.ToggleButton(label="In Progress")
         self.progress_filter.set_tooltip_text("Titles with an incomplete saved playback position, including unavailable files")
         self.progress_filter.connect("toggled", lambda *_: self._fill())
@@ -297,11 +308,22 @@ class WatchingPage(Gtk.Box):
                    and (not self.progress_filter.get_active() or in_progress(entry.get("progress")))
                    and (not needle or needle in entry["snapshot"]["title"].casefold()
                         or needle in entry["snapshot"]["title_key"].casefold())]
-        if self.sort.get_selected() == 1:
-            records.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
-        elif self.sort.get_selected() == 2:
-            records.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
-            records.sort(key=_recent_progress_key, reverse=True)
+        sort_key = self.sort.get_selected()
+        if sort_key == 1:
+            records.sort(key=lambda entry: entry["snapshot"]["title"].casefold(),
+                         reverse=self.sort_direction == "desc")
+        elif sort_key == 2:
+            known = [entry for entry in records if _recent_progress_key(entry)[0]]
+            unknown = [entry for entry in records if not _recent_progress_key(entry)[0]]
+            known.sort(key=lambda entry: (_recent_progress_key(entry)[1],
+                                          entry["snapshot"]["title"].casefold()),
+                       reverse=self.sort_direction == "desc")
+            unknown.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
+            records = [*known, *unknown]
+        else:
+            records.sort(key=lambda entry: (entry.get("created_at") or "",
+                                            entry["snapshot"]["title"].casefold()),
+                         reverse=self.sort_direction == "desc")
         self.status.set_label(f"{len(records)} title{'s' if len(records) != 1 else ''}" +
                               (f" · {len(self.records)} in Watching" if len(records) != len(self.records) else ""))
         if not records:
@@ -374,6 +396,25 @@ class WatchingPage(Gtk.Box):
                 remove.connect("clicked", lambda _button, item=entry: self.remove(item))
                 box.append(remove)
                 self.grid.append(box)
+
+    def _on_sort_changed(self, *_args) -> None:
+        self.sort_direction = "asc" if self.sort.get_selected() == 1 else "desc"
+        self._sync_direction_button()
+        self._fill()
+
+    def _on_direction_clicked(self, _button) -> None:
+        self.sort_direction = "desc" if self.sort_direction == "asc" else "asc"
+        self._sync_direction_button()
+        self._fill()
+
+    def _sync_direction_button(self) -> None:
+        ascending = self.sort_direction == "asc"
+        label = "Sort ascending" if ascending else "Sort descending"
+        self.direction_button.set_icon_name(
+            "view-sort-ascending-symbolic" if ascending else "view-sort-descending-symbolic"
+        )
+        self.direction_button.set_tooltip_text(label)
+        self.direction_button.update_property([Gtk.AccessibleProperty.LABEL], [label])
 
     def remove(self, entry):
         watching_id = entry["watching_id"]
