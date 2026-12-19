@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from ..database.repository import is_unwatched_location
+from ..library.summary import resolution_label
 from ..media.player import CelluloidBackend, PlaybackSnapshot, PlayerBackend
 from ..presentation.cards import TitleCardData
 from ..presentation.story_units import (
@@ -81,12 +82,16 @@ def codec_badge(codec: str) -> str:
     return _CODEC_NAMES.get(codec.strip().casefold(), codec.upper())
 
 
-def resolution_badge(height: int) -> str:
-    """'1080p' for a file a few lines off a standard height (e.g. 1078), else the real height."""
-    for standard in (360, 480, 576, 720, 1080, 1440, 2160):
-        if abs(height - standard) <= 8:
-            return f"{standard}p"
-    return f"{height}p"
+def resolution_fact(width: object, height: object) -> str | None:
+    """The usual name for a video size, so a cropped 1920x1040 file reads '1080p'.
+
+    A file with only one dimension is treated as 16:9, as the index queries do.
+    """
+    if not width and not height:
+        return None
+    wide = int(width) if width else round(int(height) * 16 / 9)
+    high = int(height) if height else round(int(width) * 9 / 16)
+    return resolution_label(wide, high)
 
 
 def collapse_repeated_title(text: str) -> str:
@@ -103,8 +108,8 @@ def collapse_repeated_title(text: str) -> str:
 def technical_specs(episode: Episode) -> dict[str, str]:
     """Normalize known media facts before comparing files with one another."""
     specs = {}
-    if episode.get("height"):
-        specs["height"] = resolution_badge(int(episode["height"]))
+    if resolution := resolution_fact(episode.get("width"), episode.get("height")):
+        specs["height"] = resolution
     for field in ("video_codec", "audio_codec"):
         if episode.get(field):
             specs[field] = codec_badge(str(episode[field]))

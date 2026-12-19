@@ -984,7 +984,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         filter_sql, filter_args = self._collection_filter(folder_filter)
         episodes = self.connection.execute(
             f"""SELECT e.episode_id,e.season_number,e.episode_number,e.episode_end_number,
-                 0 AS is_movie,e.needs_review,e.review_reason,m.relative_path,m.duration_seconds,m.height,
+                 0 AS is_movie,e.needs_review,e.review_reason,m.relative_path,m.duration_seconds,m.width,m.height,
                  m.video_codec,m.audio_codec,m.media_file_id,m.movie_id,m.location_id,l.root_path
                  FROM episodes e JOIN media_files m ON m.episode_id=e.episode_id
                  JOIN library_locations l ON l.location_id=m.location_id
@@ -995,7 +995,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
             f"""SELECT mv.movie_id AS episode_id,NULL AS season_number,NULL AS episode_number,
                  NULL AS episode_end_number,1 AS is_movie,mv.needs_review,
                  CASE WHEN mv.needs_review=1 THEN 'Needs review' ELSE NULL END AS review_reason,
-                 m.relative_path,m.duration_seconds,m.height,m.video_codec,m.audio_codec,
+                 m.relative_path,m.duration_seconds,m.width,m.height,m.video_codec,m.audio_codec,
                  m.media_file_id,m.movie_id,m.location_id,l.root_path
                  FROM movies mv JOIN media_files m ON m.movie_id=mv.movie_id
                  JOIN library_locations l ON l.location_id=m.location_id

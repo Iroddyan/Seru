@@ -4,14 +4,16 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from seru.database.repository import LibraryRepository
+from seru.media.ffprobe import MediaMetadata
 from seru.ui.library_detail import (
     default_playback_episode, dominant_specs, duration_fact, episode_chips,
-    episode_column_limit,
+    episode_column_limit, resolution_fact, technical_specs,
 )
 
 
-def episode(height=1080, video="h264", audio="aac", duration=1440):
-    return {"height": height, "video_codec": video, "audio_codec": audio,
+def episode(height=1080, video="h264", audio="aac", duration=1440, width=None):
+    return {"width": width, "height": height, "video_codec": video, "audio_codec": audio,
             "duration_seconds": duration, "season_number": 1}
 
 
@@ -40,10 +42,56 @@ class DetailSpecificationTests(unittest.TestCase):
         self.assertEqual(episode_chips(rows[0], {}, False, None, dominant=dominant), ["720p", "24m"])
         self.assertEqual(duration_fact(8580), "2h 23m")
 
+    def test_cropped_encodes_keep_their_standard_resolution_name(self):
+        self.assertEqual(resolution_fact(1920, 1040), "1080p")
+        self.assertEqual(resolution_fact(1920, 800), "1080p")
+        self.assertEqual(resolution_fact(1280, 720), "720p")
+        self.assertEqual(resolution_fact(1280, 544), "720p")
+        self.assertEqual(resolution_fact(3840, 1600), "2160p")
+        self.assertEqual(resolution_fact(None, 1080), "1080p")
+        self.assertEqual(resolution_fact(1920, None), "1080p")
+        self.assertIsNone(resolution_fact(None, None))
+
+    def test_specs_use_width_so_a_1040_line_file_is_not_an_outlier(self):
+        rows = [episode(width=1920, height=1040), episode(width=1920, height=1080)]
+        self.assertEqual(technical_specs(rows[0])["height"], "1080p")
+        self.assertEqual(dominant_specs(rows)["height"], "1080p")
+        self.assertEqual(episode_chips(rows[0], {}, False, None, dominant=dominant_specs(rows)), ["24m"])
+
     def test_unknown_facts_do_not_hide_known_outliers(self):
         self.assertEqual(dominant_specs([episode(height=None, video=None, audio=None)]), {})
         self.assertEqual(episode_chips(episode(), {}, False, None, dominant={}),
                          ["1080p", "H.264", "AAC", "24m"])
+
+
+class EpisodeQueryResolutionTests(unittest.TestCase):
+    """The index query hands the detail page both dimensions, so cropped files label correctly."""
+
+    def test_episode_and_movie_rows_carry_width_and_label_as_1080p(self):
+        with TemporaryDirectory() as temporary:
+            repo = LibraryRepository(Path(temporary) / "index.db")
+            self.addCleanup(repo.close)
+            for library in ("anime", "movies"):
+                repo.begin_scan(library, Path(temporary) / library, library)
+            repo.save_file("anime", "Show/S01E01.mkv", title="Show", title_key="show",
+                           season_number=1, episode_number=1, episode_end_number=None,
+                           is_movie=False, needs_review=False, review_reason=None,
+                           file_size=10, modified_ns=1, device_id=None, inode=None,
+                           metadata=MediaMetadata("hevc", "aac", 1920, 1040, 1440.0),
+                           probe_status="ok", probe_error=None, library_type="anime")
+            repo.save_file("movies", "Film.mkv", title="Film", title_key="film",
+                           season_number=None, episode_number=None, episode_end_number=None,
+                           is_movie=True, needs_review=False, review_reason=None,
+                           file_size=10, modified_ns=1, device_id=None, inode=None,
+                           metadata=MediaMetadata("hevc", "aac", 1920, 800, 5400.0),
+                           probe_status="ok", probe_error=None, library_type="movies")
+            repo.commit()
+            for library in ("anime", "movies"):
+                title_id = repo.list_anime(library)[0]["title_id"]
+                (row,) = repo.anime_episodes(title_id, library)
+                with self.subTest(library=library):
+                    self.assertEqual(row["width"], 1920)
+                    self.assertEqual(technical_specs(row)["height"], "1080p")
 
 
 class DefaultPlaybackTests(unittest.TestCase):
