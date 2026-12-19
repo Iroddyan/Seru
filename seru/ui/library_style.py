@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from .library_gi import Gdk, Gtk
 
-POSTER_W, POSTER_H = 168, 252  # cached texture size (also used by the hero poster)
-# Library grid posters and the detail-page hero poster share one size (2:3).
+POSTER_W, POSTER_H = 168, 252  # cached texture size
+# Library grid posters share a compact size; the detail hero uses a taller 2:3 frame.
 GRID_POSTER_W, GRID_POSTER_H = 160, 240
-HERO_POSTER_W, HERO_POSTER_H = GRID_POSTER_W, GRID_POSTER_H
+HERO_POSTER_W, HERO_POSTER_H = 216, 324
 EPISODE_THUMB_WIDTH, EPISODE_THUMB_HEIGHT = 120, 104
 WIDE_POSTER_W, WIDE_POSTER_H = 100, 150
 WIDE_CARD_WIDTH = 364
@@ -17,35 +17,56 @@ button.show-more-link,
 button.show-more-link:hover,
 button.show-more-link:active { padding: 0; min-height: 0; background: transparent; box-shadow: none; }
 .detail-page { background-color: @window_bg_color; }
-.hero-left-scrim { background-image: linear-gradient(to right, @seru_scrim_dark 0%, @seru_scrim_mid 24%, rgba(16, 19, 24, 0) 45%); }
-.hero-bottom-scrim { background-image: linear-gradient(to bottom, alpha(@window_bg_color, 0) 0%, alpha(@window_bg_color, 0) 55%, alpha(@window_bg_color, 0.78) 78%, @window_bg_color 100%); }
-.hero-info { padding: 20px 32px 20px 24px; }
+.hero-left-scrim { background-image: linear-gradient(45deg, rgba(10, 12, 16, 0.92) 0%, rgba(10, 12, 16, 0.82) 32%, rgba(10, 12, 16, 0.48) 68%, rgba(10, 12, 16, 0.08) 100%); }
+.hero-info { padding: 18px 32px 18px 0; }
 .hero-poster { border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); background-color: alpha(@headerbar_bg_color, 0.75); }
-.hero-title { font-size: 32px; font-weight: 800; }
-.hero-meta { opacity: 0.92; }
-.hero-on-art .hero-title { color: white; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); }
-.hero-on-art label.hero-meta { color: white; background-color: alpha(black, 0.65); border-radius: 5px; padding: 2px 6px; }
+.hero-title { font-size: 34px; font-weight: 800; color: @window_fg_color; }
+.hero-meta, .hero-secondary, .hero-watch-state, .hero-status { color: @window_fg_color; }
+.hero-meta, .hero-secondary, .hero-watch-state, .hero-status { font-size: 15px; }
+.hero-watch-state { font-weight: 700; }
+.hero-status { font-weight: 600; }
+.hero-fact-separator, .hero-tag-separator { color: alpha(@window_fg_color, 0.68); }
+.hero-info label { min-width: 0; }
+.hero-info .personal-rank { font-size: 15px; font-weight: 700; }
+.hero-tag-row { min-height: 0; }
+button.show-tag-link,
+button.show-tag-link:hover,
+button.show-tag-link:active { min-height: 0; padding: 0; border-radius: 0; color: @window_fg_color; background: transparent; box-shadow: none; }
+.hero-on-art button.show-tag-link,
+.hero-on-art button.show-tag-link:hover,
+.hero-on-art button.show-tag-link:active { color: white; }
+.hero-on-art .hero-title,
+.hero-on-art .hero-meta,
+.hero-on-art .hero-secondary,
+.hero-on-art .hero-watch-state,
+.hero-on-art .hero-status,
+.hero-on-art .hero-fact-separator,
+.hero-on-art .hero-tag-separator { color: white; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.90); }
+.hero-on-art .hero-fact-separator,
+.hero-on-art .hero-tag-separator { color: alpha(white, 0.72); }
 .hero-watch-button { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: 700; }
 .hero-watch-button:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
+.hero-playback-actions.linked { margin-top: 0; }
+.hero-playback-more { min-width: 38px; }
+.hero-playback-menu { padding: 6px; }
 .show-detail-control,
 .show-detail-control:hover,
 .show-detail-control:active { background-color: alpha(@window_bg_color, 0.86); color: @window_fg_color; }
 .show-title-label { font-size: 30px; font-weight: 700; }
-.show-original-title { font-size: 17px; }
+.show-original-title { font-size: 15px; }
 .show-meta-line { font-size: 17px; }
-.watch-tag { background-color: alpha(@headerbar_bg_color, 0.9); border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 700; }
-.show-tag-bar { background-color: @headerbar_bg_color; border-radius: 999px; padding: 6px 12px; }
-.show-tag-bar > link { color: @window_fg_color; text-decoration: none; }
-.show-tag-bar > link:hover { color: @accent_color; }
 button.metadata-link,
 button.metadata-link:hover,
 button.metadata-link:active { min-height: 0; padding: 0; background: transparent; box-shadow: none; }
-button.metadata-link { color: @accent_color; }
+button.metadata-link,
+button.metadata-link:hover,
+button.metadata-link:active { color: @window_fg_color; }
+button.metadata-link.rating-link { color: @seru_gold; }
 .hero-on-art button.metadata-link,
 .hero-on-art button.metadata-link:hover,
-.hero-on-art button.metadata-link:active { color: white; background-color: alpha(black, 0.65); border-radius: 5px; padding: 2px 6px; }
-button.metadata-link.rating-link { color: @seru_gold; }
-.hero-on-art button.metadata-link.rating-link { color: @seru_gold_fill; }
+.hero-on-art button.metadata-link:active { color: white; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.90); }
+.hero-on-art button.metadata-link.rating-link,
+.hero-on-art button.metadata-link.rating-link:hover { color: @seru_gold_fill; }
 .poster-card.rating-highlight { border: 3px solid @accent_bg_color; box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.45); }
 .rating-selected-label { color: @accent_color; font-size: 12px; font-weight: 700; }
 .tag-results-title { font-size: 24px; font-weight: 700; }

@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.2** (Commit-042).
+Current version: **v4.3** (Commit-043).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -36,7 +36,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042; Handoffs 04–07 remain queued in the product plan.
+M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and the detail-page restyle in Commit-043; Handoffs 05–07 remain queued in the product plan.
 
 ### Milestones
 
@@ -175,6 +175,12 @@ The saved item and position live in the durable user database, separately from t
 Commit-041 verification: **243 tests total; 164 passed and 79 display-dependent GTK tests were skipped** in the headless environment. Four fake-IPC session tests cover one-window replacement and progress re-keying, paused current-item resume, stop versus EOF completion, process-exit flush, fresh-session restart, IPC-failure fallback, and GTK-thread state dispatch. Existing progress and persistence tests also pass. This phase did not re-run the live Celluloid spike; no real media was opened during automated verification. The prior December 16 live test used Celluloid 0.30 and synthetic media; compatibility with older versions remains unverified.
 
 Commit-042 verification: **256 tests total; 176 passed and 80 display-dependent GTK tests were skipped** because no usable display was available. Table-driven tests cover the shared action cases, Watched/Unwatched splits, the 30-second and 95% thresholds, movies, gaps, arc ordering, repeated arcs across seasons, and misleading filenames. Fake IPC checks that a paused item at position zero resumes without replacement. The display-backed Watching timeout and retry check was added but skipped in this headless run.
+
+### Handoff 04 — Detail page
+
+The detail hero now uses a fixed 216×324 poster beside a same-height information column, aligned to the episode grid margin. Header facts, tag links, watch state, and status use plain text with shared left alignment; a single diagonal scrim keeps text readable over light or dark backdrops. Genre and studio links remain clickable and underline on hover. Playback status and available actions come directly from the shared `next_action` result: a playing title has no Play/Resume control, an active paused session offers Resume, and secondary actions sit in a dropdown. The header's top-right actions, episode tiles, and season selector are unchanged.
+
+Handoff 04 verification: **259 tests total; 177 passed and 82 display-dependent GTK tests were skipped** because no usable display was available. Helper tests check the detail grid's existing 6-to-8 column limit, and display-backed tests cover plain tag links and shared playback action states; those GTK cases were skipped here. Manual review remains for poster/text alignment and contrast on Ace of the Diamond's light banner and Re:ZERO. At the same window width, Katanagatari selects 6 columns while Re:ZERO selects 8 because the existing layout targets about two rows, capped at 8; FlowBox can reduce columns when the window narrows. No episode grid or season-selector behavior was changed.
 
 ## Install the Fedora RPM
 

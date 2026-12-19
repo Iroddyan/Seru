@@ -11,6 +11,7 @@ import test_watching as watching_fixture
 if HAS_DISPLAY:
     from gi.repository import Gdk, GLib, Gtk
     from seru.config.settings import Settings
+    from seru.media.player import PlaybackSnapshot
     from seru.ui.window import SeruWindow
     from seru.ui.library_cards import poster_card
     from test_ui_m3 import children
@@ -148,7 +149,7 @@ class M4InterfaceTests(unittest.TestCase):
         labels = self.labels(self.page.grid)
         self.assertLess(labels.index("Alpha"), labels.index("Zebra"))
 
-    def test_detail_chips_are_separate_and_duplicate_original_hidden(self):
+    def test_detail_metadata_uses_plain_links_and_hides_duplicate_original(self):
         title_id, _ = self.add_fixture()
         self.window.show_title(title_id)
         detail = self.window.detail_page
@@ -158,11 +159,63 @@ class M4InterfaceTests(unittest.TestCase):
                                    "genres": [{"name": "Drama"}, {"name": "Comedy"}],
                                    "production_companies": [{"name": "Studio"}]}, "A Film")
         self.assertFalse(detail.original_title.get_visible())
-        chips = [node for node in children(detail.genre_chips) if isinstance(node, Gtk.Button)]
-        self.assertEqual([chip.get_label() for chip in chips], ["Drama", "Comedy"])
-        chips[1].emit("clicked")
+        links = [node for node in children(detail.genre_chips) if isinstance(node, Gtk.Button)]
+        self.assertEqual([link.get_label() for link in links], ["Drama", "Comedy"])
+        self.assertTrue(all(link.has_css_class("show-tag-link") for link in links))
+        self.assertFalse(any(link.has_css_class("show-tag-bar") for link in links))
+        links[1].emit("clicked")
         self.assertEqual(calls, [("genre", "Comedy")])
+        detail._set_show_metadata({"title": "A Film", "genres": [
+            {"name": name} for name in ("Drama", "Comedy", "Action", "Mystery", "Sci-Fi", "Fantasy")
+        ]}, "A Film")
+        self.assertEqual(sum(isinstance(node, Gtk.Button)
+                             for node in children(detail.genre_chips)), 6)
         self.assertTrue(detail.watching_button.has_css_class("show-detail-control"))
+
+    def test_playback_header_hides_actions_while_playing_and_resumes_when_paused(self):
+        title_id, path = self.add_fixture()
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        episode = detail._read_title(title_id, None).episodes[0]
+        identity = detail.watching_identity
+        episode_id = int(episode["episode_id"])
+        detail.playback_state_changed(PlaybackSnapshot("playing", path, identity, episode_id))
+        self.assertFalse(detail.resume_button.get_visible())
+        self.assertFalse(detail.secondary_button.get_visible())
+        self.assertEqual(detail.playback_status.get_text(), "Playing Episode 1 of Season 1")
+        self.assertNotIn(":", detail.playback_status.get_text())
+        detail.playback_state_changed(PlaybackSnapshot(
+            "paused", path, identity, episode_id, 1_231_000, 1_450_000))
+        self.assertTrue(detail.resume_button.get_visible())
+        self.assertEqual(detail.resume_button.get_label(), "Resume")
+        self.assertEqual(detail.playback_status.get_text(),
+                         "Paused, Episode 1 of Season 1, 20:31 / 24:10")
+
+    def test_closed_progress_actions_are_attached_to_the_primary_button(self):
+        title_id, first_path = self.add_fixture(relative="Example/Example S01E01.mkv")
+        self.fixture.index("Example", relative="Example/Example S01E02.mkv")
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        episode = detail._read_title(title_id, None).episodes[0]
+        self.fixture.repo.set_title_progress(title_id, int(episode["media_file_id"]),
+                                              position_ms=60_000, duration_ms=120_000)
+        self.window.show_title(title_id)
+        detail = self.window.detail_page
+        self.assertEqual(detail.resume_button.get_label(), "Continue")
+        self.assertTrue(detail.secondary_button.get_visible())
+        actions = [node.get_label() for node in children(detail.secondary_menu)
+                   if isinstance(node, Gtk.Button)]
+        self.assertEqual(actions, ["Start Over", "Jump to next episode"])
+        calls = []
+
+        class Player:
+            def launch(self, path, **kwargs):
+                calls.append((path, kwargs))
+
+        detail.player_backend = Player()
+        children(detail.secondary_menu)[0].emit("clicked")
+        self.assertEqual(calls[-1][0], first_path)
+        self.assertEqual(calls[-1][1]["resume_ms"], 0)
 
     def test_available_card_actions_remove_without_persistent_button(self):
         self.add_fixture()
@@ -301,6 +354,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertTrue(detail.resume_button.get_sensitive())
         detail._play_episode(*args)
         self.assertIsNone(self.fixture.repo.title_progress("tv", "example"))
+        detail.playback_state_changed(PlaybackSnapshot())  # fake player has no live session state
         calls[0][1]["on_progress"](83000, 120000, False)
         self.wait_for(lambda: detail.resume_button.get_label() == "Continue")
         self.assertEqual(detail.playback_status.get_text(), "Last played was Episode 1 of Season 1")

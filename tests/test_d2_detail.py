@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from seru.ui.library_detail import (
     default_playback_episode, dominant_specs, duration_fact, episode_chips,
+    episode_column_limit,
 )
 
 
@@ -15,6 +16,11 @@ def episode(height=1080, video="h264", audio="aac", duration=1440):
 
 
 class DetailSpecificationTests(unittest.TestCase):
+    def test_detail_grid_targets_two_rows_without_changing_six_to_eight_column_bounds(self):
+        self.assertEqual(episode_column_limit(12), 6)
+        self.assertEqual(episode_column_limit(13), 7)
+        self.assertEqual(episode_column_limit(24), 8)
+
     def test_identical_facts_show_once_and_duration_remains(self):
         rows = [episode(), episode(video="avc")]
         dominant = dominant_specs(rows)

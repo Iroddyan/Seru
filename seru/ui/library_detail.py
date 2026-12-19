@@ -23,7 +23,7 @@ from ..presentation.story_units import (
     season_number,
 )
 from ..presentation.wording import ACTIONS
-from ..presentation.watch_state import NextAction, next_action
+from ..presentation.watch_state import Action, NextAction, next_action
 from .library_background import (
     fetch_and_cache_details,
     fetch_episode_titles,
@@ -31,7 +31,7 @@ from .library_background import (
     run_in_pool,
 )
 from .library_data import open_repository
-from .library_format import count_line, format_size
+from .library_format import format_size
 from .library_gi import Adw, Gdk, GdkPixbuf, GLib, Gtk, Pango
 from .library_images import ThumbnailBatch, backdrops, posters
 from .library_metadata import parse_show_metadata
@@ -131,6 +131,11 @@ def duration_fact(seconds: object) -> str | None:
     return f"{hours}h {remaining}m" if hours else f"{minutes}m"
 
 
+def episode_column_limit(count: int) -> int:
+    """Keep the existing detail grid target: roughly two rows, between six and eight cols."""
+    return min(8, max(6, (max(0, count) + 1) // 2))
+
+
 def default_playback_episode(episodes: Sequence[Episode]) -> Episode | None:
     """Select the first existing file, preferring the Unwatched folder side.
 
@@ -191,13 +196,11 @@ class DetailHeroMixin:
         self.hero_left_scrim = Gtk.Box(hexpand=True, vexpand=True)
         self.hero_left_scrim.add_css_class("hero-left-scrim")
         self.hero.add_overlay(self.hero_left_scrim)
-        self.hero_bottom_scrim = Gtk.Box(hexpand=True, vexpand=True)
-        self.hero_bottom_scrim.add_css_class("hero-bottom-scrim")
-        self.hero.add_overlay(self.hero_bottom_scrim)
-        # Poster card sits beside the title block, over the wide backdrop ("dual banner").
+        # Poster and text share a fixed-height block, independent of wrapped metadata.
         self.hero_poster = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, overflow=Gtk.Overflow.HIDDEN,
-                                       halign=Gtk.Align.START, valign=Gtk.Align.CENTER,
-                                       margin_start=32, margin_top=20, margin_bottom=20)
+                                       halign=Gtk.Align.START, valign=Gtk.Align.START,
+                                       margin_end=24,
+                                       margin_top=18, margin_bottom=18)
         self.hero_poster.set_size_request(HERO_POSTER_W, HERO_POSTER_H)
         self.hero_poster.add_css_class("hero-poster")
         self.hero_poster.set_visible(False)
@@ -205,7 +208,9 @@ class DetailHeroMixin:
         self.hero_info_clamp = Adw.Clamp(maximum_size=1600, tightening_threshold=1600)
         self.hero_info_clamp.set_hexpand(True)
         self.hero_info_clamp.set_valign(Gtk.Align.END)
-        self.hero_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, hexpand=True)
+        self.hero_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, hexpand=True,
+                                margin_start=32)
+        self.hero_row.set_size_request(-1, 360)
         self.hero_row.append(self.hero_poster)
         self.hero_row.append(self.hero_info)
         self.hero_info_clamp.set_child(self.hero_row)
@@ -214,12 +219,25 @@ class DetailHeroMixin:
         return self.hero
 
     def _build_hero_info(self) -> None:
-        self.hero_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                                 hexpand=True, halign=Gtk.Align.FILL, valign=Gtk.Align.END)
+        self.hero_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                 hexpand=True, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
         self.hero_info.add_css_class("hero-info")
         self.detail_title = Gtk.Label(xalign=0, wrap=True, hexpand=True)
         self.detail_title.add_css_class("hero-title")
         self.hero_info.append(self.detail_title)
+        self._fact_summary = ""
+        self._fact_size = ""
+        self._fact_specs = ""
+        self._fact_year: str | None = None
+        self._fact_rating: float | None = None
+        self.original_title = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
+        self.original_title.add_css_class("show-original-title")
+        self.original_title.add_css_class("hero-secondary")
+        self.original_title.set_visible(False)
+        self.hero_info.append(self.original_title)
+        self.metadata_links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
+                                      halign=Gtk.Align.START)
+        self.hero_info.append(self.metadata_links)
         self.personal_rank_tag = Gtk.Label(xalign=0, halign=Gtk.Align.START)
         self.personal_rank_tag.add_css_class("personal-rank")
         self.personal_rank_tag.set_visible(False)
@@ -228,38 +246,49 @@ class DetailHeroMixin:
             lambda *_args: ((self.on_open_personal_favorites()
                              if self.on_open_personal_favorites else None), True)[1],
         )
-        self.hero_info.append(self.personal_rank_tag)
-        self.original_title = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
-        self.original_title.add_css_class("show-original-title")
-        self.original_title.add_css_class("hero-meta")
-        self.original_title.set_visible(False)
-        self.hero_info.append(self.original_title)
-        self.metadata_links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8,
-                                      halign=Gtk.Align.START)
-        self.hero_info.append(self.metadata_links)
         self._tag_bar_values: dict[str, list[str]] = {"genre": [], "studio": []}
         self.genre_chips = self._build_tag_bar()
         self.studio_chips = self._build_tag_bar()
+        self.watch_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
+                                  hexpand=True, halign=Gtk.Align.START)
         self.watch_tag = Gtk.Label(halign=Gtk.Align.START)
-        self.watch_tag.add_css_class("watch-tag")
-        self.hero_info.append(self.watch_tag)
-        self.counts_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
-        self.counts_label.add_css_class("hero-meta")
-        self.hero_info.append(self.counts_label)
-        self.specs_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
-        self.specs_label.add_css_class("hero-meta")
-        self.hero_info.append(self.specs_label)
+        self.watch_tag.add_css_class("hero-watch-state")
+        self.progress_label = Gtk.Label(xalign=0, wrap=True, halign=Gtk.Align.START)
+        self.progress_label.add_css_class("hero-secondary")
+        self.playback_status = Gtk.Label(xalign=0, wrap=True, hexpand=True,
+                                         halign=Gtk.Align.START)
+        self.playback_status.add_css_class("hero-status")
+        self.watch_line.append(self.watch_tag)
+        self.watch_line.append(self.progress_label)
+        self.watch_line.append(self.playback_status)
+        self.hero_info.append(self.watch_line)
+        self.hero_spacer = Gtk.Box(vexpand=True)
+        self.hero_info.append(self.hero_spacer)
+        self.playback_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0,
+                                        halign=Gtk.Align.START)
+        self.playback_actions.add_css_class("hero-playback-actions")
         self.resume_button = Gtk.Button(label="Play", halign=Gtk.Align.START)
         self.resume_button.add_css_class("hero-watch-button")
         self.resume_button.connect("clicked", self._primary_playback)
-        self.hero_info.append(self.resume_button)
+        self.playback_actions.append(self.resume_button)
+        self.secondary_button = Gtk.MenuButton(icon_name="pan-down-symbolic",
+                                               tooltip_text="More playback actions")
+        self.secondary_button.add_css_class("hero-playback-more")
+        self.secondary_button.set_visible(False)
+        self.secondary_popover = Gtk.Popover(autohide=True)
+        self.secondary_menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.secondary_menu.add_css_class("hero-playback-menu")
+        self.secondary_popover.set_child(self.secondary_menu)
+        self.secondary_button.set_popover(self.secondary_popover)
+        self.playback_actions.append(self.secondary_button)
+        self.hero_info.append(self.playback_actions)
 
-    def _build_tag_bar(self) -> Gtk.FlowBox:
-        chips = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
-                            halign=Gtk.Align.START, min_children_per_line=1,
-                            max_children_per_line=12, column_spacing=6, row_spacing=6)
-        self.hero_info.append(chips)
-        return chips
+    def _build_tag_bar(self) -> Gtk.Box:
+        links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
+                        halign=Gtk.Align.START)
+        links.add_css_class("hero-tag-row")
+        self.hero_info.append(links)
+        return links
 
     # Artwork
 
@@ -315,7 +344,6 @@ class DetailHeroMixin:
     def _set_hero_on_art(self, on_art: bool) -> None:
         """Scrims and white text apply only while a backdrop is behind the hero."""
         self.hero_left_scrim.set_visible(on_art)
-        self.hero_bottom_scrim.set_visible(on_art)
         if on_art:
             self.hero_info.add_css_class("hero-on-art")
         else:
@@ -339,33 +367,45 @@ class DetailHeroMixin:
         original_title = collapse_repeated_title(show.original_title or "")
         self.original_title.set_label(original_title)
         self.original_title.set_visible(bool(original_title) and not same_title(original_title, show.english_title))
-        self._set_metadata_links(show.year, show.score)
         self._set_tag_bar(self.genre_chips, "genre", show.genres)
         self._set_tag_bar(self.studio_chips, "studio", show.studios)
-        self.watch_tag.set_label("Unwatched" if unwatched else "Watched")
         if anime is not None:
-            self.counts_label.set_label(count_line(
-                int(anime["episode_count"] or 0), int(anime["movie_count"] or 0),
-                format_size(int(anime["total_size"] or 0)),
-                summary=TitleCardData.from_record(anime).content_summary))
-        self.counts_label.set_visible(anime is not None)
+            self._fact_summary = TitleCardData.from_record(anime).content_summary
+            self._fact_size = format_size(int(anime["total_size"] or 0))
+        else:
+            self._fact_summary = self._fact_size = ""
+        self._set_metadata_links(show.year, show.score)
         self.hero.set_visible(True)
 
     def _set_metadata_links(self, year: str | None, score: float | None) -> None:
         while child := self.metadata_links.get_first_child():
             self.metadata_links.remove(child)
         rating = f"{score:.1f}" if score is not None else None
+        self._fact_year, self._fact_rating = year, score
         if year:
             self._append_metadata_link(year, f"Show all titles from {year}", ("year", year))
         if year and rating:
-            separator = Gtk.Label(label="·")
-            separator.add_css_class("hero-meta")
-            self.metadata_links.append(separator)
+            self._append_fact_separator()
         if rating:
             # The rating page also receives this title, to highlight it among the results.
             self._append_metadata_link(f"★ {rating}", f"Show all titles rated {rating}",
                                        ("rating", rating, self.anime_id))
-        self.metadata_links.set_visible(bool(year or rating))
+        for fact in (self._fact_summary, self._fact_size, self._fact_specs):
+            if fact:
+                self._append_fact_separator()
+                label = Gtk.Label(label=fact, xalign=0, halign=Gtk.Align.START,
+                                  ellipsize=Pango.EllipsizeMode.END)
+                label.add_css_class("hero-meta")
+                self.metadata_links.append(label)
+        if self.personal_rank_tag.get_visible():
+            self._append_fact_separator()
+            self.metadata_links.append(self.personal_rank_tag)
+        self.metadata_links.set_visible(bool(self.metadata_links.get_first_child()))
+
+    def _append_fact_separator(self) -> None:
+        separator = Gtk.Label(label="|")
+        separator.add_css_class("hero-fact-separator")
+        self.metadata_links.append(separator)
 
     def _append_metadata_link(self, label: str, tooltip: str,
                               tag_arguments: tuple[object, ...]) -> None:
@@ -381,14 +421,33 @@ class DetailHeroMixin:
             button.set_sensitive(False)
         self.metadata_links.append(button)
 
-    def _set_tag_bar(self, label: Gtk.FlowBox, tag_type: str, names: list[str]) -> None:
+    def _set_tag_bar(self, label: Gtk.Box, tag_type: str, names: list[str]) -> None:
         self._tag_bar_values[tag_type] = names
         while child := label.get_first_child():
             label.remove(child)
-        for name in names:
+        for index, name in enumerate(names):
+            if index:
+                separator = Gtk.Label(label="|")
+                separator.add_css_class("hero-tag-separator")
+                label.append(separator)
             button = Gtk.Button(label=name)
-            button.add_css_class("show-tag-bar")
+            button.add_css_class("show-tag-link")
+            button.add_css_class("flat")
             button.set_tooltip_text(f"Show {tag_type}: {name}")
+            link_label = button.get_child()
+            motion = Gtk.EventControllerMotion()
+
+            def underline(_controller, _x, _y, *, item=button, child=link_label, text=name):
+                item.set_cursor(Gdk.Cursor.new_from_name("pointer", None))
+                child.set_markup(f"<u>{GLib.markup_escape_text(text, -1)}</u>")
+
+            def clear_underline(_controller, *, item=button, child=link_label, text=name):
+                item.set_cursor(None)
+                child.set_text(text)
+
+            motion.connect("enter", underline)
+            motion.connect("leave", clear_underline)
+            button.add_controller(motion)
             if self.on_open_tag:
                 button.connect("clicked", lambda _button, value=name: self.on_open_tag(tag_type, value))
             else:
@@ -580,6 +639,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._playback_lock = threading.Lock()
         self._playback_sessions: dict[tuple[tuple[str, str], int], object] = {}
         self._active_playback_key: tuple[tuple[str, str], int] | None = None
+        self._pending_launch: tuple[tuple[str, str], str] | None = None
         self._saved_progress = None
         self._resume_episode = None
         self._default_episode = None
@@ -659,15 +719,6 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                        margin_top=12, margin_start=32, margin_end=32, margin_bottom=16)
         self.detail_body = body
-        self.playback_status = Gtk.Label(xalign=0, wrap=True)
-        self.playback_status.add_css_class("dim-label")
-        self.playback_status.set_visible(False)
-        body.append(self.playback_status)
-        progress_row = Gtk.Box(spacing=12)
-        self.progress_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
-        self.progress_label.add_css_class("dim-label")
-        progress_row.append(self.progress_label)
-        body.append(progress_row)
         self.episodes_heading = Gtk.DropDown(model=Gtk.StringList.new([]))
         self.episodes_heading.add_css_class("episode-season-selector")
         self.episodes_heading.set_halign(Gtk.Align.START)
@@ -745,7 +796,10 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._next_action = None
         self.watching_identity = None
         self.mark_watched_button.set_visible(False)
-        self.specs_label.set_visible(False)
+        self._fact_summary = self._fact_size = self._fact_specs = ""
+        self._fact_year, self._fact_rating = None, None
+        self.personal_rank_tag.set_visible(False)
+        self._set_metadata_links(None, None)
         self._show_saved_progress()
         while child := self.episodes.get_first_child():
             self.episodes.remove(child)
@@ -800,8 +854,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         single_movie = len(episodes) == 1 and bool(episodes[0]["is_movie"])
         if single_movie and (duration := duration_fact(episodes[0].get("duration_seconds"))):
             facts.append(duration)
-        self.specs_label.set_label(" · ".join(facts))
-        self.specs_label.set_visible(bool(facts))
+        self._fact_specs = " ".join(facts)
+        self._set_metadata_links(self._fact_year, self._fact_rating)
         if single_movie:
             self._configure_episode_selector([], 0)
             self.episodes_heading.set_visible(False)
@@ -814,7 +868,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                                 for episode in episodes if not episode["is_movie"]}) > 1
         # Aim for two rows so a typical season fits without scrolling; FlowBox still
         # falls back to fewer columns when the window is too narrow.
-        self.episodes.set_max_children_per_line(min(8, max(6, (len(episodes) + 1) // 2)))
+        self.episodes.set_max_children_per_line(episode_column_limit(len(episodes)))
         for episode, group in zip(episodes, layout.groups, strict=True):
             # When the drop-down already says "Season 1", the tiles need not repeat it.
             named = layout.needs_selector and group == season_number(episode)
@@ -951,6 +1005,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def _set_playback_status(self, message: str) -> None:
         self.playback_status.set_label(message)
         self.playback_status.set_visible(bool(message))
+        self._rebuild_watch_line()
 
     def set_window_active(self, active: bool) -> None:
         self._window_active = bool(active)
@@ -958,6 +1013,21 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
     def playback_state_changed(self, snapshot: PlaybackSnapshot) -> None:
         """Reflect the shared session through the same pure action used by other pages."""
+        if self._pending_launch is not None:
+            identity, expected_path = self._pending_launch
+            snapshot_path = str(snapshot.media_path) if snapshot.media_path is not None else None
+            try:
+                snapshot_identity = tuple(snapshot.title_ref) if snapshot.title_ref is not None else None
+            except TypeError:
+                snapshot_identity = None
+            if snapshot_identity == identity and snapshot_path == expected_path:
+                if snapshot.state == "none":
+                    # Celluloid acknowledges loadfile before mpv reports file-loaded.
+                    # Keep the Play control hidden during that transition.
+                    return
+                self._pending_launch = None
+            elif snapshot.state != "none" or snapshot.media_path is None:
+                self._pending_launch = None
         self._playback_snapshot = snapshot
         self._show_saved_progress()
 
@@ -987,10 +1057,13 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             self._next_action = None
         action = self._next_action
         if action is None:
-            self.progress_label.set_label("")
-            self.progress_label.set_visible(False)
             self.resume_button.set_visible(False)
+            self.secondary_button.set_visible(False)
+            self.playback_actions.set_visible(False)
+            self.watch_tag.set_label("")
+            self.progress_label.set_label("")
             self._set_playback_status("")
+            self._rebuild_watch_line()
             return
         self.watch_tag.set_label(action.watch_state)
         self.progress_label.set_label(action.watch_detail)
@@ -1000,6 +1073,49 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         if action.primary is not None:
             self.resume_button.set_label(action.primary.label)
         self.resume_button.set_sensitive(action.primary is not None and action.primary.file is not None)
+        self._set_secondary_actions(action.secondary)
+
+    def _rebuild_watch_line(self) -> None:
+        while child := self.watch_line.get_first_child():
+            self.watch_line.remove(child)
+        widgets = [widget for widget in (self.watch_tag, self.progress_label, self.playback_status)
+                   if widget.get_label()]
+        for index, widget in enumerate(widgets):
+            if index:
+                separator = Gtk.Label(label="|")
+                separator.add_css_class("hero-tag-separator")
+                self.watch_line.append(separator)
+            self.watch_line.append(widget)
+        self.watch_line.set_visible(bool(widgets))
+
+    def _set_secondary_actions(self, actions: Sequence[Action]) -> None:
+        while child := self.secondary_menu.get_first_child():
+            self.secondary_menu.remove(child)
+        visible_actions = []
+        for action in actions:
+            if action.file is None:
+                continue
+            path = Path(str(action.file["root_path"])) / str(action.file["relative_path"])
+            try:
+                available = path.is_file()
+            except OSError:
+                available = False
+            if available:
+                visible_actions.append(action)
+        for action in visible_actions:
+            button = Gtk.Button(label=action.label, halign=Gtk.Align.FILL, hexpand=True)
+            button.add_css_class("flat")
+            button.get_child().set_xalign(0)
+            button.connect("clicked", lambda _button, choice=action:
+                           self._secondary_playback(choice))
+            self.secondary_menu.append(button)
+        has_actions = bool(visible_actions)
+        self.secondary_button.set_visible(has_actions)
+        self.playback_actions.set_visible(bool(self.resume_button.get_visible()) or has_actions)
+        if has_actions:
+            self.playback_actions.add_css_class("linked")
+        else:
+            self.playback_actions.remove_css_class("linked")
 
     def _can_resume_playback(self) -> bool:
         return bool(self._next_action and self._next_action.primary
@@ -1007,13 +1123,21 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
     def _primary_playback(self, button: Gtk.Button) -> None:
         action = self._next_action.primary if self._next_action else None
-        episode = action.file if action else None
-        if episode:
-            resume_ms = 0
-            if action.kind in {"continue", "resume"}:
-                progress = self._saved_progress or {}
-                resume_ms = int(self._playback_snapshot.position_ms or progress.get("position_ms") or 0)
-            self._play_file(episode, resume_ms=resume_ms)
+        if action is not None:
+            self._perform_playback_action(action)
+
+    def _secondary_playback(self, action) -> None:
+        self.secondary_popover.popdown()
+        self._perform_playback_action(action)
+
+    def _perform_playback_action(self, action) -> None:
+        if action.file is None:
+            return
+        resume_ms = 0
+        if action.kind in {"continue", "resume"}:
+            progress = self._saved_progress or {}
+            resume_ms = int(self._playback_snapshot.position_ms or progress.get("position_ms") or 0)
+        self._play_file(action.file, resume_ms=resume_ms)
 
     def _resume_playback(self, _button: Gtk.Button) -> None:
         self._primary_playback(self.resume_button)
@@ -1102,13 +1226,16 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                     self._active_playback_key = previous_active_key
             self._set_playback_status(f"Could not start Celluloid: {error}")
             return
+        self._pending_launch = (identity, str(media_path))
+        self._playback_snapshot = PlaybackSnapshot("playing", media_path, identity, episode_id)
+        self._show_saved_progress()
         try:
             with open_repository(self.database_path) as repository:
                 repository.record_launch(title_id, episode_id, media_location_id)
         except Exception as error:
             logger.warning("Could not record the launch", exc_info=True)
             self._set_playback_status(
-                f"Playing {media_path.name} in Celluloid · launch history not saved: {error}"
+                f"Playback started, but launch history was not saved: {error}"
             )
             return
-        self._set_playback_status(f"Playing {media_path.name} in Celluloid")
+        self._show_saved_progress()
