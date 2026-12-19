@@ -29,6 +29,13 @@ class ScanResult:
 def title_key(title: str) -> str:
     return re.sub(r"\s+", " ", title).strip().casefold()
 
+
+_SKIPPED_DIRECTORY_NAMES = frozenset({
+    "_needs manual sorting", "_duplicate review", "truncated", "trash",
+    "trash(bin)", "archive", "workspace",
+})
+
+
 class LibraryScanner:
     def __init__(self, repository: LibraryRepository, library_root: Path, location_id: str = "default",
                  library_type: str = "anime", probe_metadata: bool = True) -> None:
@@ -98,7 +105,8 @@ class LibraryScanner:
         """Yield supported files while excluding review, hidden, and app folders."""
         for current, directories, files in os.walk(self.library_root, onerror=on_error):
             directories[:] = [name for name in directories
-                              if not name.startswith(".") and name not in {"_Needs Manual Sorting", "_Duplicate Review"}]
+                              if not name.startswith(".")
+                              and name.casefold() not in _SKIPPED_DIRECTORY_NAMES]
             for name in files:
                 path = Path(current) / name
                 if path.suffix.lower() in VIDEO_EXTENSIONS:

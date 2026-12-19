@@ -13,6 +13,14 @@ if HAS_DISPLAY:
     from seru.ui.review import ScanReviewPage
 
 
+def descendants(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child is not None:
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+
 @unittest.skipUnless(HAS_DISPLAY, "File correction UI checks require a GTK display")
 class FileCorrectionUiTests(unittest.TestCase):
     def setUp(self):
@@ -55,9 +63,20 @@ class FileCorrectionUiTests(unittest.TestCase):
         dialog.save_button.emit("clicked")
         self.wait_for(lambda: len(self.changed) == 1)
         self.assertEqual(self.repo.scan_issue_count(), 0)
-        row = self.page.list_box.get_first_child()
-        self.assertIsNotNone(row)
-        # The saved decision remains available in the review page after resolving it.
+        self.assertIsNone(self.page.list_box.get_first_child())
+        self.assertTrue(self.page.empty_label.get_visible())
+        self.assertTrue(self.page.saved_expander.get_visible())
+        self.assertEqual(self.page.saved_expander.get_label(), "Saved corrections (1)")
+        self.assertFalse(self.page.saved_expander.get_expanded())
+        saved_row = self.page.saved_list.get_first_child()
+        self.assertIsNotNone(saved_row)
+        edit = next(node for node in descendants(saved_row)
+                    if isinstance(node, Gtk.Button) and node.get_label() == "Edit…")
+        # The saved decision remains available separately and can still be edited.
+        self.page.saved_expander.set_expanded(True)
+        edit.emit("clicked")
+        self.assertIsNotNone(self.page.correction_dialog)
+        self.page.correction_dialog.close()
         from seru.database.corrections import saved_file_corrections
         saved = saved_file_corrections(self.repo)
         self.assertEqual(saved[0]["candidate_title"], "Show")

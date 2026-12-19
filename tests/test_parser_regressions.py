@@ -101,6 +101,17 @@ class ParserRegressionTests(unittest.TestCase):
         self.assertEqual(scanner._title_directory(arc_file), self.root / "Library" / "Bleach")
         self.assertEqual(list(scanner._media_files()), [arc_file])
 
+    def test_scanner_excludes_storage_bins_case_insensitively(self) -> None:
+        kept = self.media("Library/Series/episode.mkv")
+        for directory in (
+            "Trash(Bin)", "tRaSh", "tRuNcAtEd", "aRcHiVe", "wOrKsPaCe",
+            "_nEeDs MaNuAl SoRtInG", "_dUpLiCaTe ReViEw", ".hidden",
+        ):
+            self.media(f"Library/{directory}/episode.mkv")
+
+        scanner = LibraryScanner(None, self.root / "Library")  # type: ignore[arg-type]
+        self.assertEqual(list(scanner._media_files()), [kept])
+
     def test_tv_parser_supports_season_x_episode_without_anime_movie_rules(self) -> None:
         file_path = self.media("The Office/The Office - 2x03.mkv")
         parsed = parse_media_file(file_path,

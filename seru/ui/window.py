@@ -357,7 +357,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.review_badge.add_css_class("error")
         self.review_badge.add_css_class("caption")
         self.review_row.get_child().append(self.review_badge)
-        self.review_row.set_visible(False)
+        self.review_row.set_visible(True)
         navigation.append(self.review_row)
         self.navigation_rows["review"] = self.review_row
         for view, label, icon in (("settings", DESTINATIONS["settings"], "emblem-system-symbolic"),):
@@ -996,16 +996,11 @@ class SeruWindow(Adw.ApplicationWindow):
         repository = LibraryRepository(self.database_path)
         try:
             count = repository.scan_issue_count()
-            has_corrections = bool(repository.user_connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_corrections'"
-            ).fetchone()) and bool(repository.user_connection.execute(
-                "SELECT 1 FROM file_corrections LIMIT 1"
-            ).fetchone())
         finally:
             repository.close()
         self.review_badge.set_label(str(count) if count < 100 else "99+")
         self.review_badge.set_visible(count > 0)
-        self.review_row.set_visible(count > 0 or has_corrections)
+        self.review_row.set_visible(True)
         if count:
             self.review_badge.add_css_class("error")
         else:

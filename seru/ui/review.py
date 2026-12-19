@@ -23,21 +23,32 @@ class ScanReviewPage(Gtk.Box):
         self.header = PageHeader("Review")
         self.count_label = self.header.subtitle
         self.append(self.header)
-        self.stack = Gtk.Stack(vexpand=True)
-        self.list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                               valign=Gtk.Align.START, margin_top=8,
+                               margin_bottom=18, margin_start=18, margin_end=18)
+        self.empty_label = Gtk.Label(label="Nothing needs review", xalign=0, visible=False)
+        self.empty_label.add_css_class("title-4")
+        self.content.append(self.empty_label)
+        self.list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                                    valign=Gtk.Align.START)
         self.list_box.add_css_class("boxed-list")
+        self.content.append(self.list_box)
+
+        self.saved_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                                      valign=Gtk.Align.START)
+        self.saved_list.add_css_class("boxed-list")
+        self.saved_expander = Gtk.Expander(label="Saved corrections (0)", expanded=False,
+                                           child=self.saved_list, valign=Gtk.Align.START)
+        self.content.append(self.saved_expander)
         clamp = Adw.Clamp(maximum_size=960, tightening_threshold=600)
-        clamp.set_child(self.list_box)
-        self.stack.add_named(Gtk.ScrolledWindow(vexpand=True, child=clamp), "results")
-        self.stack.add_named(Adw.StatusPage(
-            icon_name="emblem-ok-symbolic", title="Nothing needs review",
-            description="Files that Seru cannot parse confidently will appear here after a scan.",
-        ), "empty")
-        self.append(self.stack)
+        clamp.set_valign(Gtk.Align.START)
+        clamp.set_child(self.content)
+        self.append(Gtk.ScrolledWindow(vexpand=True, child=clamp))
 
     def reload(self) -> None:
-        while child := self.list_box.get_first_child():
-            self.list_box.remove(child)
+        for list_box in (self.list_box, self.saved_list):
+            while child := list_box.get_first_child():
+                list_box.remove(child)
         repository = LibraryRepository(self.database_path)
         try:
             issues = repository.list_scan_issues()
@@ -51,28 +62,35 @@ class ScanReviewPage(Gtk.Box):
         finally:
             repository.close()
 
-        if not issues and not saved:
-            self.count_label.set_label("No files to review")
-            self.stack.set_visible_child_name("empty")
-            return
+        self.count_label.set_label(
+            f"{len(issues)} file{'s' if len(issues) != 1 else ''} need review · "
+            f"{len(saved)} saved correction{'s' if len(saved) != 1 else ''}"
+        )
+        self.empty_label.set_visible(not issues)
+        self.list_box.set_visible(bool(issues))
+        self.saved_expander.set_label(f"Saved corrections ({len(saved)})")
+        self.saved_expander.set_visible(bool(saved))
+        self.saved_expander.set_expanded(False)
+        for issue in issues:
+            self.list_box.append(self._issue_row(issue, saved=False))
+        for issue in saved:
+            self.saved_list.append(self._issue_row(issue, saved=True))
 
-        self.count_label.set_label(f"{len(issues)} file{'s' if len(issues) != 1 else ''} need review · {len(saved)} saved correction{'s' if len(saved) != 1 else ''}")
-        self.stack.set_visible_child_name("results")
-        for issue in issues + saved:
-            library = LIBRARY_LABELS.get(issue["library_type"], issue["library_type"].title())
-            title = str(issue["candidate_title"])
-            if issue["issue_kind"] == "episode":
-                if issue["episode_number"] is not None:
-                    title += f" · Episode {issue['episode_number']:03d}"
-                else:
-                    title += " · Episode number unknown"
-            path = str(Path(str(issue["root_path"])) / str(issue["relative_path"]))
-            details = f"{library} · {path} · {issue['reason']}"
-            row = Adw.ActionRow(title=title, subtitle=details, use_markup=False)
-            button = Gtk.Button(label="Edit…" if issue.get("reason") == "Saved correction" else "Correct…", valign=Gtk.Align.CENTER)
-            button.connect("clicked", lambda _button, selected=issue: self._correct(selected))
-            row.add_suffix(button)
-            self.list_box.append(row)
+    def _issue_row(self, issue: dict[str, object], *, saved: bool) -> Adw.ActionRow:
+        library = LIBRARY_LABELS.get(issue["library_type"], str(issue["library_type"]).title())
+        title = str(issue["candidate_title"])
+        if issue["issue_kind"] == "episode":
+            if issue["episode_number"] is not None:
+                title += f" · Episode {issue['episode_number']:03d}"
+            else:
+                title += " · Episode number unknown"
+        path = str(Path(str(issue["root_path"])) / str(issue["relative_path"]))
+        details = f"{library} · {path} · {issue['reason']}"
+        row = Adw.ActionRow(title=title, subtitle=details, use_markup=False)
+        button = Gtk.Button(label="Edit…" if saved else "Correct…", valign=Gtk.Align.CENTER)
+        button.connect("clicked", lambda _button, selected=issue: self._correct(selected))
+        row.add_suffix(button)
+        return row
 
     def _correct(self, issue: dict[str, object]) -> None:
         self.correction_dialog = CorrectionDialog(self.database_path, issue, self._corrected)
