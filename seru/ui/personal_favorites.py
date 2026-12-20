@@ -539,7 +539,6 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.set_size_request(320, 240)
         self._editing = False
         self._has_entries = False
-        self._has_content = False
         self._ranked_count = 0
         self._card_faces: dict[int, tuple[str, object, str]] = {}  # title, art, facts by rank
         self._available_cards: list[dict[str, object]] = []
@@ -740,7 +739,6 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
         self.summary_label.set_label(self._summary(len(first_entry), missing, cards))
         self._has_entries = bool(first_entry)
-        self._has_content = bool(first_entry or starred)
         self._sync_edit_mode()
 
     def _opener(self, card: Mapping[str, object]) -> Callable[[], None]:
@@ -774,7 +772,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             widget.set_visible(self._editing)
         self.add_menu.set_visible(self._editing)
         self.rank_hint.set_visible(self._editing and not self._has_entries)
-        showing = self._has_content or self._editing
+        showing = self._has_entries or self._editing
         self.content.set_visible_child_name("results" if showing else "empty")
 
     def _edit_controls(self, position: int, rank: int, title: str, total: int,

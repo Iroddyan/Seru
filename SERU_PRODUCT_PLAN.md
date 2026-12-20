@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v5.3 (Commit-053)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v5.4 (Commit-054)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -9,6 +9,32 @@ This document separates current behavior, requested changes, confirmed decisions
 **A2 — housekeeping (Commit-053 / v5.3):** Favorites now directs users to Start Ranking and names the Add Title… control exactly. Removed the two unused Home queries for recently opened and smallest titles; retained the To Watch and attention queries pending Q1. README now describes user schema 9 and distinguishes interface skips from unavailable image-loader checks. Project Rules explicitly covers each lettered roadmap item and requires a push after every commit, overriding conflicting roadmap instructions.
 
 A2 local headless verification: **301 tests total; 219 passed and 82 skipped** (79 display-dependent interface tests and 3 image-loader checks unavailable in the sandbox). The new string check compares the Favorites guidance with the labels passed to its controls. Live GTK interaction was not performed. No runtime, test, or script references to the removed queries remain. No schema migration or live data change was needed.
+
+## A3 — Real-library data timings (Commit-054 / v5.4)
+
+Implemented `scripts/benchmark_dashboard.py`. It opens source SQLite databases with `mode=ro` and uses SQLite backup to include committed WAL data in temporary copies. Only those copies reach the repository constructor, so any initialization or migration stays isolated. Queries run with `query_only=ON`. The ranking JSON is copied and its loader is redirected to that copy, bypassing live migration/fallback writes. Sources must exist; a missing source fails without creating a live database. Results contain aggregate counts and timings, not title names or media paths.
+
+**Live-data validation — December 20, 2026, 11:09 UTC (Africa/Accra):** copied the real Seru `index.db`, `user.db`, and ranking JSON. Dataset: **268 titles, 6,076 media files, 347 cached metadata rows, 10 progress records, 0 ranked entries, and 40 starred titles**. Copied schemas: index 2, user 9. Source bytes and modification times (databases, ranking, and any WAL files) were unchanged before/after. Hardware: Intel Core i5-4590; Fedora 44, Python 3.14.3.
+
+Each operation ran once, then 10 more times. The table reports the first sample plus the median and range of those 10 repeats, in milliseconds. Every sample includes a fresh repository open/query/close. The ranking cache is cleared before the first sample for each operation and reused thereafter. Snapshot creation, imports, widget construction/rendering, artwork loading, and worker dispatch are excluded. OS caches were not flushed, so the first sample is **not a cold-disk measurement**. Operations ran sequentially, not as concurrent Home workers. Continue had no active player session and retained its normal read-only media availability checks; it returned 7 items.
+
+| Data path | First ms | Repeat median ms | Repeat range ms | Returned counts |
+| --- | ---: | ---: | ---: | --- |
+| `home_overview` | 4.81 | 4.19 | 3.48–4.91 | 268 titles |
+| `continue_titles` (limit 7) | 93.14 | 93.79 | 87.21–107.51 | 7 items |
+| `home_recent_titles` (all libraries/sides, limit 15) | 13.70 | 14.89 | 13.28–23.51 | 15 items |
+| `home_personal_favorites` (all ranks) | 66.64 | 67.31 | 64.73–74.97 | 0 items |
+| `home_top_rated` (limit 12) | 41.83 | 42.33 | 39.29–47.19 | 12 items |
+| Favorites page data load (`_load`) | 180.32 | 181.88 | 173.77–193.23 | 0 cards, 40 starred, 268 available |
+| Add Title picker scan (`_unranked_titles`) | 81.59 | 79.03 | 75.61–84.02 | 268 items |
+
+The Favorites page and picker measurements call the actual `_load` and `_unranked_titles` methods without constructing GTK widgets; the page load already includes its own all-library scan. The Home favorites measurement returns the full ranked list before Home takes its top eight. This supersedes the earlier 17–27 ms synthetic Home figure for decisions about this real library; neither figure is a visible page-load duration.
+
+**A4 gate:** the targeted `home_personal_favorites` query is below 100 ms in every sample (first 66.64 ms; median 67.31 ms; maximum repeat 74.97 ms), so skip A4 under its current condition. The complete Favorites data load exceeds 100 ms but is a different workload; it supports the already-planned C1 background loading work. These results describe the current zero-ranked snapshot, not a populated Top 20. Re-measure if ranking or library size changes. No A4 optimization was implemented.
+
+**Included owner-requested follow-up:** Personal Favorites shows Start Ranking whenever there are no ranked entries, regardless of starred titles. Editing mode still opens the results view with Honorable Mentions and Add Title…; leaving editing with no ranked entries returns to Start Ranking. This was held from A2 and is included here as explicitly requested.
+
+**Automated verification:** 307 tests total; 225 passed and 82 skipped locally (79 display-dependent interface tests and 3 unavailable image-loader checks). Five new benchmark tests cover committed-WAL snapshots, read-only source connections, missing-source refusal, copy-only repository paths, source preservation, nonempty ranking/progress results, query write rejection, and invalid repeat counts. A separate headless check covers the four ranked/editing states using mocked widgets. Live GTK rendering remains unverified; real media was only checked for availability, not played or modified.
 
 ## Product direction and baseline
 

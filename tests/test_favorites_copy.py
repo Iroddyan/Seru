@@ -1,10 +1,28 @@
 """Check Favorites guidance against its control labels without requiring a display."""
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 
 class FavoritesCopyTests(unittest.TestCase):
+    def test_ranking_alone_controls_empty_state_outside_editing(self):
+        from seru.ui.personal_favorites import PersonalFavoritesPage
+
+        for ranked, editing, expected in ((False, False, "empty"),
+                                         (False, True, "results"),
+                                         (True, False, "results"),
+                                         (True, True, "results")):
+            with self.subTest(ranked=ranked, editing=editing):
+                page = SimpleNamespace(
+                    _has_entries=ranked, _editing=editing, _edit_widgets=[Mock()],
+                    add_menu=Mock(), rank_hint=Mock(), content=Mock())
+                PersonalFavoritesPage._sync_edit_mode(page)
+                page.content.set_visible_child_name.assert_called_once_with(expected)
+                page.add_menu.set_visible.assert_called_once_with(editing)
+                page.rank_hint.set_visible.assert_called_once_with(editing and not ranked)
+
     def test_guidance_names_the_actual_ranking_controls(self):
         source = Path(__file__).resolve().parents[1] / "seru/ui/personal_favorites.py"
         module = ast.parse(source.read_text(encoding="utf-8"))

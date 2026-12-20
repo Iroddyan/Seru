@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v5.3** (Commit-053).
+Current version: **v5.4** (Commit-054).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -267,7 +267,7 @@ Runtime follow-up verification: **73 tests passed**, including all **19 interfac
 
 ## Development and validation
 
-A2 local headless verification: **301 tests total; 219 passed and 82 skipped** (79 display-dependent interface tests and 3 image-loader checks unavailable in the sandbox). The new string check compares the Favorites guidance with the labels passed to its controls. Live GTK interaction was not performed.
+A3 local headless verification: **307 tests total; 225 passed and 82 skipped** (79 display-dependent interface tests and 3 image-loader checks unavailable in the sandbox). Coverage includes safe benchmark snapshots, Favorites guidance/control labels, and ranked/editing state selection. Live GTK interaction was not performed.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -280,6 +280,14 @@ GSETTINGS_BACKEND=memory python -m unittest discover -s tests -v
 ```
 
 `verify_library.py` is a read-only inventory helper; pass configured roots when its defaults do not match your layout.
+
+Measure Home and Favorites data loading on disposable copies of your real databases (GTK Python dependencies are required, but no display is needed):
+
+```bash
+python3 scripts/benchmark_dashboard.py --repeats 10
+```
+
+The script reads the default Seru data directory under `$XDG_DATA_HOME` (or `~/.local/share`), snapshots both databases using read-only source connections, and copies the ranking JSON. Use `--index`, `--user`, and `--favorites` to supply other existing inputs. It prints aggregate JSON results and deletes its temporary copies on exit. Close Seru first if you need the two database snapshots to represent a quiet matching state; each snapshot is individually consistent. Continue still checks real media availability without modifying media. Timings include repository open/close but exclude rendering and artwork. The [A3 results and measurement limits](SERU_PRODUCT_PLAN.md#a3--real-library-data-timings-commit-054--v54) record the actual 268-title library: Home favorites median 67.31 ms, complete Favorites data load 181.88 ms, picker scan 79.03 ms. The current ranking is empty; A4's targeted query stays below its 100 ms gate.
 
 | Location | Purpose |
 | --- | --- |
@@ -305,6 +313,8 @@ Seru honors XDG directory variables. Defaults are:
 - Organization manifests: `~/.local/share/seru/operations/`.
 - Artwork: `~/.local/share/seru/artwork/`.
 - Episode thumbnails and titles: `~/.cache/seru/`.
+
+Personal Favorites shows the Start Ranking empty state whenever there are no ranked entries, even if starred titles exist. Start Ranking opens editing mode, where Honorable Mentions and their Add to ranking controls are available.
 
 Personal Favorites and its history use JSON files in the Seru user-data directory. On first use, valid package-side files are copied there without replacing an existing user copy; legacy backups are retained, and the package-side originals are preserved. Invalid legacy data is left untouched, and edits fail safely rather than replacing it.
 
