@@ -13,6 +13,7 @@ if HAS_DISPLAY:
     from seru.ui.personal_favorites import _ranked_tile, _missing_tile, _PlacementDialog, PersonalFavoritesPage
     from seru.ui.home import HomePage
     from seru.favorites import Placement
+    from seru.presentation.waiting import waiting_for_files
 
 
 def children(widget):
@@ -68,6 +69,22 @@ class M3CardTests(unittest.TestCase):
         self.assertIn((8, 8, 8, 8), margins)
         self.assertIn("Year Unknown", self.labels(_missing_tile(2, "Unavailable")))
 
+    def test_favorite_badge_matches_ranked_tile_and_does_not_widen_card(self):
+        rows = [dict(unwatched=True, relative_path="Title/Season 01/Episode 01.mkv",
+                     episode_id=1, season_number=1, episode_number=1,
+                     episode_end_number=None, movie_id=None)]
+        waiting = waiting_for_files(rows)
+        record = self.record()
+        home = personal_favorite_card(record, lambda _: None, width=148, inset=5, waiting=waiting)
+        ranked = _ranked_tile(1, record, {"waiting": waiting}, lambda: None)
+        self.assertIn("New episodes", self.labels(home))
+        self.assertIn("New episodes", self.labels(ranked))
+        self.assertIn("In Downloads: S1 · Episode 1", home.get_tooltip_text())
+        without = personal_favorite_card(record, lambda _: None, width=148, inset=5)
+        self.assertNotIn("New episodes", self.labels(without))
+        self.assertEqual(home.measure(Gtk.Orientation.HORIZONTAL, -1)[:2],
+                         without.measure(Gtk.Orientation.HORIZONTAL, -1)[:2])
+
     def test_unwatched_retains_quality_and_availability_with_shared_facts(self):
         files = [dict(unwatched=True, episode_id=None, movie_id=1, movie_year=1999,
                       width=1920, height=1080), dict(unwatched=False, episode_id=None,
@@ -117,7 +134,8 @@ class M3CardTests(unittest.TestCase):
     def test_home_random_pick_shows_unknown_year_and_single_movie(self):
         box = Gtk.Box()
         page = SimpleNamespace(_pick_result=box, _pick=self.record(year=None), _pick_facts={},
-                               _opener=lambda _: lambda _: None, _on_open_personal_favorites=None)
+                               _opener=lambda _: lambda _: None, _on_open_personal_favorites=None,
+                               _pick_action=None, _on_toggle_watching=None)
         HomePage._render_pick(page)
         labels = self.labels(box)
         self.assertTrue(any("Year Unknown" in text for text in labels))

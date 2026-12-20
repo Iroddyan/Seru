@@ -13,7 +13,13 @@ from .library_widgets import AspectBin, FixedWidthBin
 
 # A stylesheet min-width applies to the button itself, outside _PinnedWidth, so the pin cannot
 # stop it. This sits one step above application CSS, so provider load order does not matter.
-_COMPACT_CARD_CSS = b"button.favorite-compact { min-width: 0; }"
+_COMPACT_CARD_CSS = b"""
+button.favorite-compact { min-width: 0; }
+.favorite-waiting {
+    background-color: @accent_bg_color; color: white; font-weight: 700; font-size: 11px;
+    padding: 1px 7px; margin: 6px; border-radius: 8px;
+}
+"""
 _COMPACT_CARD_CSS_INSTALLED = False
 
 
@@ -245,7 +251,8 @@ class _PinnedWidth(Gtk.Widget):
 
 def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int], None],
                            on_open_personal_favorites: Callable[[], None] | None = None,
-                           *, width: int = 196, inset: int = 10) -> Gtk.Button:
+                           *, width: int = 196, inset: int = 10,
+                           waiting: Mapping[str, str] | None = None) -> Gtk.Button:
     """A Production Studio-style title card with a wide backdrop in its art well.
 
     `width` is the card's natural width: the backdrop slot and the text column are both pinned
@@ -255,6 +262,7 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     """
     compact = width < 170
     install_detail_css()
+    _install_compact_card_css()
     title = str(anime["title"])
     backdrop = Gtk.AspectFrame(ratio=16 / 9, obey_child=False, xalign=0.5, yalign=0.5,
                                hexpand=True, overflow=Gtk.Overflow.HIDDEN)
@@ -270,6 +278,10 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     art_slot = Gtk.Overlay(halign=Gtk.Align.FILL, hexpand=True)
     art_slot.set_child(spacer)
     art_slot.add_overlay(backdrop)
+    if waiting:
+        badge = Gtk.Label(label=waiting["badge"], halign=Gtk.Align.END, valign=Gtk.Align.START)
+        badge.add_css_class("favorite-waiting")
+        art_slot.add_overlay(badge)
     artwork_inset(art_slot, "backdrop", inset)
 
     # A label's minimum width is width_chars, so it must stay below the text column's width
@@ -310,9 +322,11 @@ def personal_favorite_card(anime: Mapping[str, object], on_open: Callable[[int],
     button.add_css_class("card")
     button.add_css_class("studio-card")
     if compact:
-        _install_compact_card_css()
         button.add_css_class("favorite-compact")
-    button.set_tooltip_text(f"{title}\n{data.facts}")
+    tooltip = f"{title}\n{data.facts}"
+    if waiting:
+        tooltip += f"\nIn Downloads: {waiting['line']}"
+    button.set_tooltip_text(tooltip)
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))

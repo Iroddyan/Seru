@@ -16,6 +16,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from .library import format_size
 from ..presentation.wording import ACTIONS, DESTINATIONS
+from ..presentation.waiting import home_favorites_with_waiting
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
 from .page_header import PageHeader
@@ -411,14 +412,15 @@ class HomePage(Gtk.ScrolledWindow):
         self._recent_row = row
         return row
 
-    def _personal_favorites_section(self, cards):
+    def _personal_favorites_section(self, cards, waiting):
         row = PosterRow("Personal Favorites", self)
         button = Gtk.Button(label="See All")
         button.connect("clicked", lambda *_: self._on_open_personal_favorites() if self._on_open_personal_favorites else None)
         row.header.append(button)
         for card in cards[:8]:
             row.strip.append(personal_favorite_card(card, self._opener(cards),
-                             self._on_open_personal_favorites, width=148, inset=5))
+                             self._on_open_personal_favorites, width=148, inset=5,
+                             waiting=waiting.get(int(card['anime_id']))))
         return row
 
     def _pick_section(self, available: list[str]) -> Gtk.Widget:
@@ -680,11 +682,12 @@ class HomePage(Gtk.ScrolledWindow):
         self._on_recent_filter_changed(self._recent_filter)
         self._slots['pick'].append(self._pick_section(list(LIBRARY_TYPES)))
         self._slots['pick'].set_visible(True)
-        def favorites_ready(cards):
+        def favorites_ready(result):
+            cards, waiting = result
             if cards:
-                self._slots['favorites'].append(self._personal_favorites_section(cards))
+                self._slots['favorites'].append(self._personal_favorites_section(cards, waiting))
                 self._slots['favorites'].set_visible(True)
-        self._load("favorites", lambda repo: repo.home_personal_favorites()[:8], favorites_ready, self._slots['favorites'])
+        self._load("favorites", home_favorites_with_waiting, favorites_ready, self._slots['favorites'])
         def rated_ready(cards):
             if cards:
                 row = PosterRow(DESTINATIONS['rankings'], self)

@@ -38,10 +38,10 @@ from ..favorites import (
     dropped_off, end_session, favorites, move_favorite, movements, name_key, remove_favorite,
     restore_favorites,
 )
-from ..library.summary import show_line
 from ..metadata.genre_aliases import normalize_genres
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
+from ..presentation.waiting import waiting_for_files
 from .library_cards import attach_watching_menu, poster_card, poster_picture
 from .library_data import open_repository
 from .library_format import format_size
@@ -173,18 +173,6 @@ def _dominant_resolution(repository: LibraryRepository, card: Mapping[str, objec
     if not known:
         return "Unknown"
     return max(known, key=lambda label: (known[label], -_RESOLUTION_ORDER.index(label)))
-
-
-def _waiting(rows: list[dict[str, object]]) -> dict[str, str] | None:
-    """The badge and description for a title's files in Downloads & Unwatched, if any."""
-    unwatched = [row for row in rows if row["unwatched"]]
-    if not unwatched:
-        return None
-    if any(row["episode_id"] is not None for row in unwatched):
-        badge = "New episodes"
-    else:
-        badge = "New movie" if len({row["movie_id"] for row in unwatched}) == 1 else "New movies"
-    return {"badge": badge, "line": show_line(rows)}
 
 
 # -- small helpers ----------------------------------------------------------------------
@@ -661,7 +649,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                     "genres": _genres(payload),
                     "studios": _studios(payload),
                     "resolution": _dominant_resolution(repository, card),
-                    "waiting": _waiting(files.get(int(card["anime_id"]), [])),
+                    "waiting": waiting_for_files(files.get(int(card["anime_id"]), [])),
                 }
             library = dict(repository.home_insights().get("library") or {})
             starred: list[dict[str, object]] = []
