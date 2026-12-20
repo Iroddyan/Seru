@@ -166,6 +166,29 @@ def format_time(milliseconds: int | None) -> str:
     return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
+def resume_position_ms(title: Mapping[str, object], file: Mapping[str, object],
+                       progress: Mapping[str, object] | None, session_state: object | None) -> int:
+    """Use a live paused position only for the same title and the same file."""
+    session_title = _value(session_state, "title_ref")
+    try:
+        same_title = session_title is not None and tuple(session_title) == _identity(title)
+    except TypeError:
+        same_title = False
+    path = _value(session_state, "media_path")
+    if path is not None:
+        same_file = str(path) == str(Path(str(file.get("root_path", ""))) /
+                                     str(file.get("relative_path", "")))
+    else:
+        episode_ref = _value(session_state, "episode_ref")
+        same_file = episode_ref is not None and episode_ref == file.get("episode_id")
+    position = _value(session_state, "position_ms")
+    if same_title and same_file and _value(session_state, "state") == "paused" and position is not None:
+        return max(0, int(position))
+    if progress_file((file,), progress) is not None:
+        return max(0, int((progress or {}).get("position_ms") or 0))
+    return 0
+
+
 def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object]],
                 progress: Mapping[str, object] | None, session_state: object | None,
                 *, window_active: bool = True) -> NextAction:

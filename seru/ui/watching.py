@@ -21,7 +21,8 @@ WATCHING_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="SeruWat
 
 def _recent_progress_key(entry):
     progress = entry.get("progress") or {}
-    return bool(entry.get("progress")), progress.get("updated_at", "")
+    observed = bool(progress.get("completed") or (progress.get("position_ms") or 0) > 0)
+    return observed, progress.get("updated_at", "")
 
 
 def watching_task(database_path: Path, work: Callable, done: Callable) -> None:

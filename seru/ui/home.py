@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from ..presentation.cards import TitleCardData
+from ..presentation.watch_state import next_action
+from ..database.recommendations import home_pick
 
 import weakref
 from pathlib import Path
@@ -319,6 +321,12 @@ class HomePage(Gtk.ScrolledWindow):
         self._pick_facts: dict[str, object] | None = None
         self._pick_action = None
         self._pick_watching = False
+        self._pick_reason: str | None = None
+        self._pick_history: list[tuple[str, str]] = []
+        self._pick_use_favorites = False
+        self._continue_widgets = []
+        self._up_next_widgets = []
+        self._pick_play_button = None
         self._pick_result: Gtk.Box | None = None
         self._recent_row: PosterRow | None = None
         self.content = Gtk.Box(
@@ -434,7 +442,7 @@ class HomePage(Gtk.ScrolledWindow):
         title.add_css_class("home-section-title")
         section.append(title)
         controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
-                               min_children_per_line=1, max_children_per_line=3,
+                               min_children_per_line=1, max_children_per_line=4,
                                column_spacing=12, row_spacing=8)
         controls.add_css_class("home-flow")
         if self._pick_filter not in available:
@@ -445,6 +453,10 @@ class HomePage(Gtk.ScrolledWindow):
             box.append(Gtk.Label(label=label))
             box.append(widget)
             controls.append(box)
+        taste = Gtk.CheckButton(label="Use my Favorites")
+        taste.set_active(self._pick_use_favorites)
+        taste.connect("toggled", self._on_pick_mode_changed)
+        controls.append(taste)
         button = Gtk.Button(child=Adw.ButtonContent(label="Pick Another", icon_name="media-playlist-shuffle-symbolic"))
         button.connect("clicked", lambda _button: self._roll_pick())
         controls.append(button)
@@ -463,27 +475,49 @@ class HomePage(Gtk.ScrolledWindow):
             self._pick_side = side
             self._roll_pick()
 
+    def _on_pick_mode_changed(self, button: Gtk.CheckButton) -> None:
+        self._pick_use_favorites = button.get_active()
+        self._roll_pick()
+
     def _roll_pick(self, *, keep_current: bool = False) -> None:
         previous = int(self._pick["anime_id"]) if self._pick else None
         previous_identity = (str(self._pick["library_type"]), str(self._pick["title_key"])) if self._pick else None
         library, side = self._pick_filter, self._pick_side
+        history, use_favorites = tuple(self._pick_history), self._pick_use_favorites
+        previous_reason = self._pick_reason
+        snapshot, active = self._session_state, self._window_active
         def query(repository):
             card = repository.home_title_card(previous, side) if keep_current and previous is not None else None
             if card and (str(card["library_type"]), str(card["title_key"])) != previous_identity:
                 card = None
+            unavailable = False
+            if card and not any(file.get('available') for file in
+                                repository.watch_state_data(*previous_identity)[0]):
+                card = None
+                unavailable = True
+            kept = card is not None
+            reason, reset = previous_reason, False
             if card is None:
-                card = repository.home_random_title(library, previous, side)
+                card, reason, reset = home_pick(repository, library, side, recent=history,
+                                                use_favorites=use_favorites,
+                                                prefer_available=unavailable)
             facts = None
             action, watching = None, False
             if card:
                 card["rating"] = repository.home_title_rating(int(card["anime_id"]))
                 facts = repository.home_title_facts(int(card["anime_id"]), side)
                 action, watching = repository.home_pick_action(
-                    card, session_state=self._session_state, window_active=self._window_active)
-            return card, facts, action, watching
+                    card, session_state=snapshot, window_active=active)
+            return card, facts, action, watching, reason, reset, kept
         def ready(result):
-            self._pick, self._pick_facts, self._pick_action, self._pick_watching = result
+            (self._pick, self._pick_facts, self._pick_action, self._pick_watching,
+             self._pick_reason, reset, kept) = result
+            if reset:
+                self._pick_history.clear()
+            if self._pick and not kept:
+                self._pick_history.append((str(self._pick['library_type']), str(self._pick['title_key'])))
             self._render_pick()
+            self.set_playback_snapshot(self._session_state, window_active=self._window_active)
             if self._pick is None:
                 self._pick_result.set_visible(True)
                 self._pick_result.append(Gtk.Label(label="No titles match these filters", xalign=0))
@@ -494,6 +528,7 @@ class HomePage(Gtk.ScrolledWindow):
         box = self._pick_result
         if box is None:
             return
+        self._pick_play_button = None
         while child := box.get_first_child():
             box.remove(child)
         box.set_visible(self._pick is not None)
@@ -534,6 +569,10 @@ class HomePage(Gtk.ScrolledWindow):
         status.add_css_class("dim-label")
         status.add_css_class("home-pick-meta")
         side.append(status)
+        if self._pick_reason:
+            reason = Gtk.Label(label=self._pick_reason, xalign=0, wrap=True, max_width_chars=50)
+            reason.add_css_class('dim-label')
+            side.append(reason)
         facts = self._pick_facts or {}
         contents: list[str] = []
         episodes = int(self._pick.get("episode_count") or 0)
@@ -568,10 +607,13 @@ class HomePage(Gtk.ScrolledWindow):
             side.append(technical_label)
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         primary = self._pick_action.primary if self._pick_action else None
-        if primary is not None and self._on_resume_title is not None:
-            play = Gtk.Button(label="Resume" if primary.kind == "continue" else primary.label)
+        if self._on_resume_title is not None:
+            play = Gtk.Button(label=("Resume" if primary.kind == "continue" else primary.label)
+                              if primary else "Play")
+            play.set_visible(primary is not None)
             play.connect("clicked", lambda *_: self._on_resume_title(self._pick))
             actions.append(play)
+            self._pick_play_button = play
         if self._on_toggle_watching is not None:
             watching = Gtk.Button(label=ACTIONS['remove_from_watching'] if self._pick_watching
                                   else ACTIONS['add_to_watching'])
@@ -633,11 +675,15 @@ class HomePage(Gtk.ScrolledWindow):
         heading.set_tooltip_text("Progress is recorded for playback started from Seru.")
         section.append(heading)
         callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
-        section.append(ContinueCard(cards[0], callback, hero=True))
+        hero = ContinueCard(cards[0], callback, hero=True)
+        self._continue_widgets = [hero]
+        section.append(hero)
         if len(cards) > 1:
             row = PosterRow("More to continue", self)
             for card in cards[1:7]:
-                row.strip.append(ContinueCard(card, callback))
+                widget = ContinueCard(card, callback)
+                self._continue_widgets.append(widget)
+                row.strip.append(widget)
             section.append(row)
         return section
 
@@ -650,6 +696,7 @@ class HomePage(Gtk.ScrolledWindow):
             self._continue_cards = cards
             while child := slot.get_first_child():
                 slot.remove(child)
+            self._continue_widgets = []
             slot.set_visible(bool(cards))
             if cards:
                 slot.append(self._continue_section(cards))
@@ -679,13 +726,17 @@ class HomePage(Gtk.ScrolledWindow):
                  if (card['library_type'], card['title_key']) not in continued]
         while child := slot.get_first_child():
             slot.remove(child)
+        self._up_next_widgets = []
         slot.set_visible(bool(cards))
         if cards:
             row = PosterRow(UP_NEXT, self)
             callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
             for card in cards:
-                row.strip.append(ContinueCard(card, callback))
+                widget = ContinueCard(card, callback)
+                self._up_next_widgets.append(widget)
+                row.strip.append(widget)
             slot.append(row)
+        self.set_playback_snapshot(self._session_state, window_active=self._window_active)
 
     def reload(self) -> None:
         self.stop()
@@ -722,6 +773,7 @@ class HomePage(Gtk.ScrolledWindow):
             status.set_visible(status.get_first_child() is not None)
         self._slots = {}
         self._continue_cards, self._up_next_cards = [], []
+        self._continue_widgets, self._up_next_widgets = [], []
         for name in ("continue", "up_next", "recent", "pick", "favorites", "rated"):
             slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             slot.set_visible(False)
@@ -759,3 +811,16 @@ class HomePage(Gtk.ScrolledWindow):
         self._session_state = snapshot
         if window_active is not None:
             self._window_active = bool(window_active)
+        for widget in (*self._continue_widgets, *self._up_next_widgets):
+            card = widget.card
+            card['next_action'] = next_action(card, card.get('watch_files', ()), card.get('progress'),
+                                             snapshot, window_active=self._window_active)
+            widget.update_action(card)
+        if self._pick and self._pick_play_button is not None:
+            self._pick_action = next_action(self._pick, self._pick.get('watch_files', ()),
+                                            self._pick.get('progress'), snapshot,
+                                            window_active=self._window_active)
+            primary = self._pick_action.primary
+            self._pick_play_button.set_visible(primary is not None)
+            if primary:
+                self._pick_play_button.set_label("Resume" if primary.kind == 'continue' else primary.label)

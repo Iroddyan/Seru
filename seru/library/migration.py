@@ -274,7 +274,7 @@ def apply_cartoon_migration_plan(plan: CartoonMigrationPlan, selected_ids: set[s
     if any(not candidate.eligible for candidate in selected):
         raise ValueError("One or more selected titles are not safe to move. Review the updated plan.")
 
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "seru" / "operations"
+    base = Path(database_path).parent / "operations"
     _mkdir_durable(base)
     manifest = base / f"migration-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.jsonl"
     errors: list[str] = []
@@ -471,7 +471,7 @@ def apply_mark_watched_plan(plan: MarkWatchedPlan, database_path: Path) -> tuple
     """Move reviewed Unwatched files to Watched and reconcile paths transactionally."""
     if not plan.eligible or plan.proof is None or not plan.files:
         raise ValueError(plan.reason or "This title has no safe files to move to Watched.")
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "seru" / "operations"
+    base = Path(database_path).parent / "operations"
     _mkdir_durable(base)
     manifest = base / f"mark-watched-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.jsonl"
     errors: list[str] = []

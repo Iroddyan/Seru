@@ -108,6 +108,23 @@ class D3InterfaceTests(unittest.TestCase):
         page._render_up_next()
         self.assertTrue(page._slots['up_next'].get_visible())
 
+    def test_favorites_pick_mode_keeps_reason_and_skips_recent_picks(self):
+        self.index('First', position=None)
+        self.index('Second', position=None)
+        page = HomePage(self.f.database); self.pages.append(page)
+        page._pick_side = 'preferred'
+        page.reload(); self.wait(lambda: not page._pending)
+        check = next(w for w in children(page) if isinstance(w, Gtk.CheckButton)
+                     and w.get_label() == 'Use my Favorites')
+        check.set_active(True); self.wait(lambda: not page._pending)
+        self.assertIn('Random pick', page._pick_reason)
+        current = page._pick['anime_id']
+        reason = page._pick_reason
+        page.reload(); self.wait(lambda: not page._pending)
+        self.assertEqual((page._pick['anime_id'], page._pick_reason), (current, reason))
+        page._roll_pick(); self.wait(lambda: not page._pending)
+        self.assertNotEqual(page._pick['anime_id'], current)
+
     def test_empty_one_seven_and_missing_backdrop(self):
         page = self.home()
         self.assertFalse(page._slots['continue'].get_visible())

@@ -6,7 +6,8 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 from seru.database.repository import LibraryRepository
 from seru.database.schema import USER_SCHEMA_VERSION
@@ -72,6 +73,41 @@ class ProgressTests(unittest.TestCase):
         self.assertIsNone(self.repo.title_progress('tv', 'example'))
         self.assertTrue(path.exists())
 
+    def test_launch_history_matches_title_and_media_with_overlapping_item_ids(self):
+        series, episode_media, _ = self.index('Series')
+        movie_path = self.root / 'tv' / 'Film' / 'Film.mkv'
+        movie_path.parent.mkdir(parents=True)
+        movie_path.write_bytes(b'movie fixture')
+        stat = movie_path.stat()
+        self.repo.save_file('tv', 'Film/Film.mkv', title='Film', title_key='film',
+                            season_number=None, episode_number=None, episode_end_number=None,
+                            is_movie=True, needs_review=False, review_reason=None,
+                            file_size=stat.st_size, modified_ns=stat.st_mtime_ns,
+                            device_id=stat.st_dev, inode=stat.st_ino, metadata=None,
+                            probe_status='pending', probe_error=None, library_type='tv')
+        self.repo.commit()
+        movie = self.repo.connection.execute(
+            'SELECT t.title_id,m.media_file_id,m.movie_id FROM titles t JOIN movies v ON v.title_id=t.title_id '
+            'JOIN media_files m ON m.movie_id=v.movie_id WHERE t.title_key=?', ('film',)).fetchone()
+        episode_id = self.repo.connection.execute(
+            'SELECT episode_id FROM media_files WHERE media_file_id=?', (episode_media,)).fetchone()[0]
+        self.assertEqual(episode_id, movie['movie_id'])
+        self.repo.record_launch(movie['title_id'], movie['movie_id'], 'tv',
+                                media_file_id=movie['media_file_id'], expected_identity=('tv', 'film'))
+        self.repo.record_launch(series, episode_id, 'tv', media_file_id=episode_media,
+                                expected_identity=('tv', 'series'))
+        rows = self.repo.user_connection.execute(
+            'SELECT title_key,item_kind,relative_path FROM launch_history ORDER BY rowid').fetchall()
+        self.assertEqual([tuple(row) for row in rows],
+                         [('film', 'movie', 'Film/Film.mkv'),
+                          ('series', 'episode', 'Series/Example S01E01.mkv')])
+        for title_id, media_id, identity in ((movie['title_id'], episode_media, ('tv', 'film')),
+                                             (movie['title_id'], movie['media_file_id'], ('tv', 'series'))):
+            with self.subTest(media_id=media_id, identity=identity), self.assertRaises(ValueError):
+                self.repo.record_launch(title_id, episode_id, 'tv', media_file_id=media_id,
+                                        expected_identity=identity)
+        self.assertEqual(self.repo.user_connection.execute('SELECT COUNT(*) FROM launch_history').fetchone()[0], 2)
+
     def test_rebuild_rename_and_reclassification_preserve_progress(self):
         title, media, path = self.index()
         self.repo.set_title_progress(title, media, position_ms=1000, duration_ms=10000)
@@ -111,6 +147,46 @@ class ProgressTests(unittest.TestCase):
                        {'completed': 1}, {'position_ms': True}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.repo.set_title_progress(title, media, **values)
+
+    def test_playback_actions_carry_episode_and_movie_ids_to_dispatch(self):
+        from seru.ui.library_detail import AnimeDetailPage
+        for name, library in (('Series', 'tv'), ('Film', 'movies')):
+            with self.subTest(library=library):
+                title, media, path = self.index(name, library, f'{name}.mkv')
+                card = self.repo.home_title_card(title)
+                action, _watching = self.repo.home_pick_action(card)
+                stored = self.repo.connection.execute(
+                    'SELECT COALESCE(episode_id,movie_id) FROM media_files WHERE media_file_id=?',
+                    (media,)).fetchone()[0]
+                self.assertEqual(action.primary.file['episode_id'], stored)
+                dispatch = Mock()
+                detail = SimpleNamespace(_play_episode=dispatch, _saved_progress=None,
+                                         _playback_snapshot=None,
+                                         watching_identity=(library, name.lower()))
+                detail._play_file = lambda file, **kwargs: AnimeDetailPage._play_file(detail, file, **kwargs)
+                AnimeDetailPage._perform_playback_action(detail, action.primary)
+                dispatch.assert_called_once_with(None, stored, str(path.relative_to(self.root / library)),
+                                                 library, str(self.root / library), media, resume_ms=0,
+                                                 expected_token=self.token(path))
+
+    def test_resume_ignores_other_title_live_position(self):
+        from seru.media.player import PlaybackSnapshot
+        from seru.ui.library_detail import AnimeDetailPage
+        title, media, path = self.index('Resume')
+        self.repo.set_title_progress(title, media, position_ms=48000, duration_ms=120000)
+        card = self.repo.home_title_card(title)
+        action, _ = self.repo.home_pick_action(card)
+        detail = SimpleNamespace(_saved_progress=self.repo.title_progress('tv', 'resume'),
+                                 watching_identity=('tv', 'resume'), _play_file=Mock(),
+                                 _playback_snapshot=PlaybackSnapshot(
+                                     'paused', path, ('tv', 'other'), action.primary.file['episode_id'],
+                                     position_ms=80000))
+        AnimeDetailPage._perform_playback_action(detail, action.primary)
+        detail._play_file.assert_called_once_with(action.primary.file, resume_ms=48000)
+        detail._playback_snapshot = PlaybackSnapshot(
+            'paused', path, ('tv', 'resume'), action.primary.file['episode_id'], position_ms=0)
+        AnimeDetailPage._perform_playback_action(detail, action.primary)
+        self.assertEqual(detail._play_file.call_args.kwargs['resume_ms'], 0)
 
     def test_stale_playback_callback_cannot_write_replaced_or_reused_item(self):
         title, media, path = self.index()

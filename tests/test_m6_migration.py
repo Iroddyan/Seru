@@ -96,7 +96,9 @@ class CartoonMigrationTests(unittest.TestCase):
 
         plan = build_cartoon_migration_plan(self.repo, self.settings)
         candidate = plan.eligible[0]
-        manifest, errors = apply_cartoon_migration_plan(plan, {candidate.candidate_id}, self.database)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base / "other-data")}):
+            manifest, errors = apply_cartoon_migration_plan(plan, {candidate.candidate_id}, self.database)
+        self.assertEqual(manifest.parent, self.database.parent / "operations")
         self.assertTrue(manifest.is_file())
         self.assertEqual(errors, [])
         self.assertFalse(source.exists())
@@ -219,7 +221,9 @@ class CartoonMigrationTests(unittest.TestCase):
         self.assertEqual(len(plan.files), 1)
         destination = self.tv / "Bluey" / "Season 01" / unwatched_episode.name
         self.assertEqual(plan.files[0].destination, destination)
-        manifest, errors = apply_mark_watched_plan(plan, self.database)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base / "other-data")}):
+            manifest, errors = apply_mark_watched_plan(plan, self.database)
+        self.assertEqual(manifest.parent, self.database.parent / "operations")
         self.assertTrue(manifest.is_file())
         self.assertEqual(errors, [])
         self.assertTrue(watched_episode.is_file())

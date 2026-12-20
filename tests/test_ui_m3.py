@@ -135,7 +135,8 @@ class M3CardTests(unittest.TestCase):
         box = Gtk.Box()
         page = SimpleNamespace(_pick_result=box, _pick=self.record(year=None), _pick_facts={},
                                _opener=lambda _: lambda _: None, _on_open_personal_favorites=None,
-                               _pick_action=None, _on_toggle_watching=None)
+                               _pick_action=None, _pick_reason=None, _on_toggle_watching=None,
+                               _on_resume_title=None)
         HomePage._render_pick(page)
         labels = self.labels(box)
         self.assertTrue(any("Year Unknown" in text for text in labels))

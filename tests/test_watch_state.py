@@ -6,6 +6,7 @@ from seru.presentation.watch_state import (
     RESUME_MIN_SECONDS,
     effective_file_state,
     next_action,
+    resume_position_ms,
 )
 
 
@@ -48,6 +49,24 @@ class WatchStateTests(unittest.TestCase):
 
     def action(self, files, saved=None, session=None, *, active=True):
         return next_action(self.title, files, saved, session, window_active=active)
+
+    def test_resume_position_uses_only_a_matching_paused_session(self):
+        file = media(4)
+        saved = progress(file, position=48000)
+        session = {"state": "paused", "title_ref": ("tv", "example"),
+                   "media_path": "/media/Example/Season 3/Example S03E04.mkv",
+                   "episode_ref": 4, "position_ms": 0}
+        self.assertEqual(resume_position_ms(self.title, file, saved, session), 0)
+        for change in ({"title_ref": ("tv", "other")}, {"media_path": "/different.mkv"},
+                       {"state": "ended"}, {"position_ms": None}):
+            self.assertEqual(resume_position_ms(self.title, file, saved, {**session, **change}), 48000)
+        self.assertEqual(resume_position_ms(self.title, file, saved,
+                                            {**session, "media_path": None, "position_ms": 60000}), 60000)
+        self.assertEqual(resume_position_ms(self.title, file, saved,
+                                            {**session, "media_path": None, "episode_ref": 5}), 48000)
+        self.assertEqual(resume_position_ms(self.title, media(5), saved,
+                                            {**session, "media_path": None, "episode_ref": 5,
+                                             "position_ms": None}), 0)
 
     def test_table_driven_primary_and_status_rules(self):
         first, next_file = media(4), media(5)

@@ -24,7 +24,7 @@ from ..presentation.story_units import (
     season_number,
 )
 from ..presentation.wording import ACTIONS
-from ..presentation.watch_state import Action, NextAction, next_action
+from ..presentation.watch_state import Action, NextAction, next_action, resume_position_ms
 from .library_background import (
     fetch_and_cache_details,
     fetch_episode_titles,
@@ -1301,21 +1301,24 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             return
         resume_ms = 0
         if action.kind in {"continue", "resume"}:
-            progress = self._saved_progress or {}
-            resume_ms = int(self._playback_snapshot.position_ms or progress.get("position_ms") or 0)
+            title = {"identity": self.watching_identity}
+            resume_ms = resume_position_ms(title, action.file, self._saved_progress,
+                                           self._playback_snapshot)
         self._play_file(action.file, resume_ms=resume_ms)
 
     def _resume_playback(self, _button: Gtk.Button) -> None:
         self._primary_playback(self.resume_button)
 
     def _play_file(self, episode: Mapping[str, object], *, resume_ms: int = 0) -> None:
+        indexed_token = tuple(episode.get(key) for key in ('device_id', 'inode', 'file_size', 'modified_ns'))
         self._play_episode(None, int(episode["episode_id"]), str(episode["relative_path"]),
                            str(episode["location_id"]), str(episode["root_path"]),
-                           int(episode["media_file_id"]), resume_ms=resume_ms)
+                           int(episode["media_file_id"]), resume_ms=resume_ms,
+                           expected_token=indexed_token if all(value is not None for value in indexed_token) else None)
 
     def _play_episode(self, _button: Gtk.Button | None, episode_id: int, relative_path: str,
                       media_location_id: str, root_path: str, media_file_id: int,
-                      *, resume_ms: int = 0) -> None:
+                      *, resume_ms: int = 0, expected_token: tuple | None = None) -> None:
         """Launch in Celluloid, then record the launch only after it starts."""
         if self.anime_id is None or self.watching_identity is None:
             return
@@ -1326,6 +1329,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             token = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
         except OSError as error:
             self._set_playback_status(f"Could not open the media file: {error}")
+            return
+        if expected_token is not None and token != expected_token:
+            self._set_playback_status("This media file has changed. Refresh the library and try again.")
             return
         playback_key = (identity, media_file_id)
         with self._playback_lock:
@@ -1397,7 +1403,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._show_saved_progress()
         try:
             with open_repository(self.database_path) as repository:
-                repository.record_launch(title_id, episode_id, media_location_id)
+                repository.record_launch(title_id, episode_id, media_location_id,
+                                         media_file_id=media_file_id, expected_identity=identity)
         except Exception as error:
             logger.warning("Could not record the launch", exc_info=True)
             self._set_playback_status(

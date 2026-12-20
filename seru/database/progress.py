@@ -11,7 +11,8 @@ class ProgressRepositoryMixin:
         where = 'WHERE t.library_type=? AND t.title_key=?' if identity else ''
         return [dict(row) for row in self.connection.execute(
             f"""SELECT t.library_type,t.title_key,t.title_id,l.root_path,m.location_id,
-                      m.relative_path,m.media_file_id,e.season_number,e.episode_number,
+                      m.relative_path,m.media_file_id,COALESCE(m.episode_id,m.movie_id) AS episode_id,
+                      e.season_number,e.episode_number,
                       e.episode_end_number,mv.movie_key,mv.title AS movie_title,
                       m.device_id,m.inode,m.file_size,m.modified_ns,m.discovered_at,
                       t.needs_review AS title_needs_review,

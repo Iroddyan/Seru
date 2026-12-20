@@ -1121,18 +1121,24 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
             episode["playback_duration_ms"] = int(position["duration_ms"] or 0) if position else 0
         return result
 
-    def record_launch(self, anime_id: int, episode_id: int, location_id: str = "default") -> None:
+    def record_launch(self, anime_id: int, episode_id: int, location_id: str = "default", *,
+                      media_file_id: int | None = None,
+                      expected_identity: tuple[str, str] | None = None) -> None:
         location_sql, location_args = self._locations(location_id)
+        media_sql = "AND m.media_file_id=?" if media_file_id is not None else ""
+        media_args = (media_file_id,) if media_file_id is not None else ()
         row = self.connection.execute(
             f"""SELECT t.library_type,t.title_key,t.title,e.season_number,e.episode_number,
                  e.episode_end_number,mv.title AS movie_title,m.relative_path,m.location_id
                  FROM media_files m LEFT JOIN episodes e ON e.episode_id=m.episode_id
                  LEFT JOIN movies mv ON mv.movie_id=m.movie_id
                  JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id)
-                 WHERE (e.episode_id=? OR mv.movie_id=?) AND {location_sql} LIMIT 1""",
-            (episode_id, episode_id, *location_args),
+                 WHERE t.title_id=? AND (e.episode_id=? OR mv.movie_id=?)
+                   AND {location_sql} {media_sql} LIMIT 1""",
+            (anime_id, episode_id, episode_id, *location_args, *media_args),
         ).fetchone()
-        if row is None:
+        if row is None or (expected_identity is not None and
+                           (row["library_type"], row["title_key"]) != expected_identity):
             raise ValueError("This media item is no longer in the selected library.")
         item_kind = "movie" if row["movie_title"] is not None else "episode"
         self.user_connection.execute(
@@ -1456,6 +1462,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         from ..presentation.watch_state import next_action
         identity = (str(card['library_type']), str(card['title_key']))
         files, progress = self.watch_state_data(*identity)
+        card['watch_files'], card['progress'] = files, progress
         return (next_action(card, files, progress, session_state, window_active=window_active),
                 self.is_watching(*identity))
 

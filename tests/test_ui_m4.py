@@ -213,7 +213,7 @@ class M4InterfaceTests(unittest.TestCase):
                 calls.append((path, kwargs))
 
         detail.player_backend = Player()
-        children(detail.secondary_menu)[0].emit("clicked")
+        next(node for node in children(detail.secondary_menu) if isinstance(node, Gtk.Button)).emit("clicked")
         self.assertEqual(calls[-1][0], first_path)
         self.assertEqual(calls[-1][1]["resume_ms"], 0)
 
