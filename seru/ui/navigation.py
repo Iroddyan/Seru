@@ -76,12 +76,12 @@ class NavigationMixin:
         watching_row = self._navigation_row(DESTINATIONS["watching"], "media-playback-start-symbolic")
         watching_row.view_name = "watching"
         self.home_navigation.append(watching_row)
-        wishlist_row = self._navigation_row(DESTINATIONS["wishlist"], "list-add-symbolic")
-        wishlist_row.view_name = "wishlist"
-        self.home_navigation.append(wishlist_row)
         personal_row = self._navigation_row(DESTINATIONS["personal-favorites"], "starred-symbolic")
         personal_row.view_name = "personal-favorites"
         self.home_navigation.append(personal_row)
+        wishlist_row = self._navigation_row(DESTINATIONS["wishlist"], "list-add-symbolic")
+        wishlist_row.view_name = "wishlist"
+        self.home_navigation.append(wishlist_row)
         self.home_navigation.connect("row-activated", self._activate_selected_navigation)
         sidebar_content.append(self.home_navigation)
         sidebar_content.append(Gtk.Separator())

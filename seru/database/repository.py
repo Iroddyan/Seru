@@ -13,6 +13,7 @@ import uuid
 
 from .watching import WatchingRepositoryMixin
 from .wishlist import WishlistRepositoryMixin
+from .recommendations import RankedTasteRepositoryMixin
 from .collections import CollectionsRepositoryMixin
 from .progress import ProgressRepositoryMixin
 from .title_transfer import TitleTransferRepositoryMixin
@@ -122,7 +123,7 @@ def _metadata_studios(payload: object) -> list[dict[str, object]]:
 
 class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                         WatchingRepositoryMixin, CollectionsRepositoryMixin,
-                        WishlistRepositoryMixin):
+                        WishlistRepositoryMixin, RankedTasteRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
     ``database_path`` is the rebuildable index. The adjacent ``user.db`` owns

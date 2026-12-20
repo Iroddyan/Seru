@@ -28,7 +28,6 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import date
-import json
 from pathlib import Path
 
 from gi.repository import GLib
@@ -40,12 +39,12 @@ from ..favorites import (
     dropped_off, end_session, favorites, move_favorite, movements, name_key, remove_favorite,
     restore_favorites, sessions, rank_history, set_note,
 )
-from ..metadata.genre_aliases import normalize_genres
 from ..favorites_restore import RestorePreview, prepare_restore, restore_preview
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
 from ..presentation.favorites_filter import filter_favorites, watched_library_summary
 from ..presentation.favorites_snapshot import FavoriteSnapshot
+from ..presentation.taste import _genres, _payload, _studios
 from ..presentation.waiting import waiting_for_files
 from .library_cards import attach_watching_menu, poster_card, poster_picture
 from .library_data import open_repository
@@ -136,44 +135,6 @@ def _install_css() -> None:
         display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
     _css_provider = provider
-
-
-# -- provider metadata ------------------------------------------------------------------
-
-
-def _payload(repository: LibraryRepository, library_type: str, title_key: str) -> dict | None:
-    """The title's cached provider record (AniList / Kitsu / TMDB), honouring manual overrides."""
-    source = (repository.metadata_override(library_type, title_key)
-              or repository.metadata_match(library_type, title_key))
-    if source is None:
-        return None
-    cached = repository.cached_metadata(str(source["provider"]), str(source["provider_id"]))
-    if cached is None or not cached["payload_json"]:
-        return None
-    try:
-        payload = json.loads(cached["payload_json"])
-    except (TypeError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _genres(payload: dict | None) -> list[str]:
-    raw = payload.get("genres") if payload else None
-    return normalize_genres(raw)
-
-
-def _studios(payload: dict | None) -> list[str]:
-    """Studio / production-company names, read the same way the Production Studio page does."""
-    if not payload:
-        return []
-    studios = payload.get("studios")
-    raw = studios.get("nodes", []) if isinstance(studios, dict) else []
-    production = payload.get("production_companies") or payload.get("networks") or []
-    if isinstance(production, list):
-        raw = [*(raw if isinstance(raw, list) else []), *production]
-    names = ([str(item.get("name", "")).strip() for item in raw if isinstance(item, dict)]
-             if isinstance(raw, list) else [])
-    return list(dict.fromkeys(name for name in names if name))
 
 
 def _dominant_resolution(repository: LibraryRepository, card: Mapping[str, object]) -> str:

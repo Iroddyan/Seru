@@ -29,7 +29,8 @@ class YearsPageTests(unittest.TestCase):
         self.window.set_child(self.page)
         self.window.present()
         self.addCleanup(self.cleanup_window)
-        self.wait_for(lambda: self.page.count_label.get_text() == "2 year groups")
+        self.wait_for(lambda: self.page.count_label.get_text() == "2 year groups"
+                      and self.window.get_width() > 0)
 
     def cleanup_window(self):
         self.page.stop()

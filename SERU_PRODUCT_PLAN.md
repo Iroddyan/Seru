@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v7.1 (Commit-071)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v7.2 (Commit-072)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -47,6 +47,12 @@ Automated coverage was added for validation, normalization, persistence, clear/f
 Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
 
 The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
+
+## D3 — Recommendations from ranked Favorites (Commit-072 / v7.2)
+
+An independent Home worker compares cached genres and studios of Unwatched titles with ranked Favorites and shows up to 12 matches, each labelled with the strongest matching Favorite. Equal scores favor the higher rank, then title order. The row hides when no cached overlap exists; ranked titles and titles with observed playback or a completed item are excluded. Unstarted Watching entries remain eligible. Saved aliases and exact indexed fingerprints also exclude moved titles without writing to the user database. Starting playback removes the title from the current Home recommendations without rebuilding Home. Matching reads local cached metadata, honors overrides, and performs no provider fetch. Favorites and Home now share their metadata extractors.
+
+Focused checks cover scoring, aliases and shared progress, renamed files, completed episodes, both library sides, stale ranking caches, malformed metadata, the 12-title cap, explanatory labels and Home remaining responsive while this worker is slow. On SQLite backups of the real databases and a copy of the ranking file, one ranked entry produced 12 recommendations in 501.9 ms in a single run with network access blocked; this is not a cold-disk measurement. The full-suite run also exposed a Wishlist sidebar-order regression, which was corrected while preserving the existing navigation order. SQLite 3.35+ is declared for Wishlist’s atomic deletion. The final display-backed suite passed 418 tests with isolated settings and data; the run logged handled missing-TMDB-credential and GTK focus warnings. Normal desktop review remains open.
 
 ## D2 — Offline Wishlist (Commit-071 / v7.1)
 

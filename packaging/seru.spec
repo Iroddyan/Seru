@@ -18,6 +18,7 @@ Requires:       python3-gobject
 Requires:       gtk4 >= 4.12
 Requires:       libadwaita
 Requires:       pango >= 1.56
+Requires:       sqlite-libs >= 3.35
 Requires:       celluloid
 Requires:       /usr/bin/ffprobe
 

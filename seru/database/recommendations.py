@@ -75,3 +75,73 @@ def home_pick(repository, library_type: str | None = None, side: str = "preferre
     reason = ("Random pick: no cached genres found in your Favorites"
               if not weights else "Random pick: no remaining titles match your Favorites")
     return random.choice(unseen), reason, reset_history
+
+
+class RankedTasteRepositoryMixin:
+    """Local recommendations derived from one stable Personal Favorites ranking."""
+
+    def home_ranked_recommendations(self, limit: int = 12) -> list[dict]:
+        """Return unwatched matches, labelled with the ranked title they resemble.
+
+        The side, metadata and saved progress all come from local databases; this
+        read does not reconcile progress or alter any records. A repository-local
+        ranking snapshot keeps the seed and candidate exclusions consistent.
+        """
+        from copy import deepcopy
+        from ..favorites import favorites
+        from ..presentation.favorites_snapshot import FavoriteSnapshot
+        from ..presentation.taste import _genres, _payload, _studios, ranked_recommendations
+
+        # Read directly for this generation. The shared cache can be stale after a
+        # hand edit, or repopulated by an older concurrent read after an edit.
+        snapshot = FavoriteSnapshot.from_entries(deepcopy(favorites.__wrapped__()))
+        previous = self._favorites_snapshot
+        self.set_favorites_snapshot(snapshot)
+        try:
+            seeds = self.home_personal_favorites()
+            if not seeds:
+                return []
+
+            def add_features(card):
+                payload = _payload(self, str(card['library_type']), str(card['title_key']))
+                return {**card, '_taste_genres': _genres(payload), '_taste_studios': _studios(payload)}
+
+            seeds = [add_features(card) for card in seeds]
+            if not any(card['_taste_genres'] or card['_taste_studios'] for card in seeds):
+                return []
+            candidates = self._title_cards(side='downloads')
+            excluded = {(str(row['library_type']), str(row['title_key']))
+                        for row in self.user_connection.execute(
+                            """SELECT library_type,title_key FROM title_progress
+                               WHERE completed=1 OR position_ms>0
+                               UNION
+                               SELECT a.library_type,a.title_key FROM title_progress_aliases a
+                               JOIN title_progress p USING(progress_id)
+                               WHERE p.completed=1 OR p.position_ms>0""")}
+            # A scanned move may not have an alias until a progress page later
+            # reconciles it. Match the persisted fingerprints conservatively,
+            # without touching files or changing durable aliases in a Home read.
+            fingerprints = {tuple(row) for row in self.user_connection.execute(
+                """SELECT f.device_id,f.inode,f.file_size,f.modified_ns
+                   FROM title_progress_files f JOIN title_progress p USING(progress_id)
+                   WHERE p.completed=1 OR p.position_ms>0
+                   UNION
+                   SELECT item_device_id,item_inode,item_file_size,item_modified_ns
+                   FROM title_progress WHERE completed=1 OR position_ms>0""")
+                            if all(value is not None for value in row)}
+            if fingerprints:
+                for row in self.connection.execute(
+                        """SELECT t.library_type,t.title_key,m.device_id,m.inode,m.file_size,m.modified_ns
+                           FROM media_files m LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                           LEFT JOIN movies mv ON mv.movie_id=m.movie_id
+                           JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id)
+                           WHERE m.device_id IS NOT NULL AND m.inode IS NOT NULL
+                             AND m.file_size IS NOT NULL AND m.modified_ns IS NOT NULL"""):
+                    if tuple(row[2:]) in fingerprints:
+                        excluded.add((str(row['library_type']), str(row['title_key'])))
+            candidates = [add_features(card) for card in candidates
+                          if card.get('personal_rank') is None
+                          and (str(card['library_type']), str(card['title_key'])) not in excluded]
+            return ranked_recommendations(seeds, candidates, excluded=excluded, limit=limit)
+        finally:
+            self.set_favorites_snapshot(previous)

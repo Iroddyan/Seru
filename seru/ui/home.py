@@ -324,6 +324,11 @@ class HomePage(Gtk.ScrolledWindow):
         self._pick_reason: str | None = None
         self._pick_history: list[tuple[str, str]] = []
         self._pick_use_favorites = False
+        # Keep titles started during this Home instance out of suggestions even
+        # while the player's progress callback is still being written to disk.
+        self._taste_played: set[tuple[str, str]] = set()
+        self._taste_matches: list[dict] = []
+        self._remember_taste_playback(session_state)
         self._continue_widgets = []
         self._up_next_widgets = []
         self._pick_play_button = None
@@ -706,6 +711,45 @@ class HomePage(Gtk.ScrolledWindow):
             7, session_state=snapshot, window_active=active), ready, slot)
         self.refresh_up_next()
 
+    def _remember_taste_playback(self, snapshot) -> bool:
+        """Remember a live title so slow recommendation jobs cannot reinsert it."""
+        state = getattr(snapshot, 'state', None)
+        identity = getattr(snapshot, 'title_ref', None)
+        position = getattr(snapshot, 'position_ms', None)
+        if (state not in {'playing', 'paused'}
+                and not (state == 'ended' and isinstance(position, (int, float)) and position > 0)):
+            return False
+        if not isinstance(identity, (tuple, list)) or len(identity) != 2 or not all(identity):
+            return False
+        identity = (str(identity[0]), str(identity[1]))
+        if identity in self._taste_played:
+            return False
+        self._taste_played.add(identity)
+        return True
+
+    def _render_taste(self) -> None:
+        slot = getattr(self, '_slots', {}).get('taste')
+        if slot is None:
+            return
+        while child := slot.get_first_child():
+            slot.remove(child)
+        matches = [match for match in self._taste_matches
+                   if (str(match['card']['library_type']), str(match['card']['title_key']))
+                   not in self._taste_played]
+        slot.set_visible(bool(matches))
+        if not matches:
+            return
+        cards = [match['card'] for match in matches]
+        row = PosterRow("Because You Ranked…", self)
+        opener = self._opener(cards)
+        for match in matches:
+            row.strip.append(poster_card(
+                match['card'], opener, self._on_open_personal_favorites,
+                captions=(f"Because you ranked {match['matched_favorite']}",)))
+        row._update_arrows()
+        row._refresh_arrows_after_layout()
+        slot.append(row)
+
     def refresh_up_next(self) -> None:
         slot = getattr(self, '_slots', {}).get('up_next')
         if slot is None:
@@ -772,9 +816,10 @@ class HomePage(Gtk.ScrolledWindow):
                 status.append(button)
             status.set_visible(status.get_first_child() is not None)
         self._slots = {}
+        self._taste_matches = []
         self._continue_cards, self._up_next_cards = [], []
         self._continue_widgets, self._up_next_widgets = [], []
-        for name in ("continue", "up_next", "recent", "pick", "favorites", "rated"):
+        for name in ("continue", "up_next", "recent", "pick", "favorites", "taste", "rated"):
             slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             slot.set_visible(False)
             self.content.append(slot)
@@ -806,9 +851,16 @@ class HomePage(Gtk.ScrolledWindow):
                 self._slots['rated'].append(row)
                 self._slots['rated'].set_visible(True)
         self._load("rated", lambda repo: repo.home_top_rated(TOP_RATED_LIMIT), rated_ready, self._slots['rated'])
+        def taste_ready(matches):
+            self._taste_matches = matches
+            self._render_taste()
+        self._load('taste', lambda repo: repo.home_ranked_recommendations(),
+                   taste_ready, self._slots['taste'])
 
     def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None) -> None:
         self._session_state = snapshot
+        if self._remember_taste_playback(snapshot):
+            self._render_taste()
         if window_active is not None:
             self._window_active = bool(window_active)
         for widget in (*self._continue_widgets, *self._up_next_widgets):
