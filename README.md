@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v6.4** (Commit-064).
+Current version: **v6.5** (Commit-065).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -225,6 +225,10 @@ Settings → Basic → Storage Statistics now has a Theatre Root folder row and 
 ### Commit-056 — Genre alias map
 
 Genre reads now merge Action & Adventure into Action, Science Fiction and Sci-Fi & Fantasy into Sci-Fi, and War & Politics into War. The directory, title-detail chips, Personal Favorites Taste panel, library filters, and genre result pages share the same read-time mapping; directory search still finds a category by any known alias. Provider metadata and index rows are not rewritten. The directory regression checks were updated for the merged counts and alias search. The test suite was not run locally; GitHub Actions will report the pushed result. Live GTK interaction remains to be checked.
+
+### Commit-065 — Ambiguous ranked titles
+
+When one ranking entry matches multiple indexed titles, Personal Favorites marks each tile and identifies its library.
 
 ### Commit-064 — Favorites onboarding and background loading
 

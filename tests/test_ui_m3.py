@@ -85,6 +85,21 @@ class M3CardTests(unittest.TestCase):
         self.assertEqual(home.measure(Gtk.Orientation.HORIZONTAL, -1)[:2],
                          without.measure(Gtk.Orientation.HORIZONTAL, -1)[:2])
 
+    def test_ranked_tile_marks_ambiguous_titles_and_names_both_libraries(self):
+        record = self.record()
+        record['personal_rank_matches'] = (
+            {'title': 'Example', 'library_type': 'movies', 'title_id': 7},
+            {'title': 'Example', 'library_type': 'anime', 'title_id': 8})
+        tile = _ranked_tile(2, record, {}, lambda: None)
+        self.assertIn('Multiple matches', self.labels(tile))
+        self.assertIn('Movies', self.labels(tile))
+        button = next(node for node in children(tile)
+                      if isinstance(node, Gtk.Button) and node.has_css_class('favorites-tile'))
+        self.assertIn('Example · Movies', button.get_tooltip_text())
+        self.assertIn('Example · Anime', button.get_tooltip_text())
+        unambiguous = _ranked_tile(2, self.record(), {}, lambda: None)
+        self.assertNotIn('Multiple matches', self.labels(unambiguous))
+
     def test_unwatched_retains_quality_and_availability_with_shared_facts(self):
         files = [dict(unwatched=True, episode_id=None, movie_id=1, movie_year=1999,
                       width=1920, height=1080), dict(unwatched=False, episode_id=None,

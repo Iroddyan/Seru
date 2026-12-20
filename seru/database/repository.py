@@ -1296,6 +1296,20 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         """Indexed titles from the ordered Personal Favorites file, in rank order."""
         cards = self._title_cards(side="preferred")
         favorites = [card for card in cards if card.get("personal_rank") is not None]
+        # A legacy ranking entry can match multiple indexed titles (including through
+        # aliases). Keep all matches visible and identify them on each tile instead of
+        # silently implying that the ranking chose one particular library title.
+        by_rank: dict[int, list[dict[str, object]]] = {}
+        for card in favorites:
+            by_rank.setdefault(int(card["personal_rank"]), []).append(card)
+        for matches in by_rank.values():
+            if len(matches) > 1:
+                identities = tuple({"title": str(match["title"]),
+                                    "library_type": str(match["library_type"]),
+                                    "title_id": int(match["title_id"])}
+                                   for match in matches)
+                for card in matches:
+                    card["personal_rank_matches"] = identities
         for card in favorites:
             backdrop = self.metadata_backdrop(str(card["library_type"]),
                                               str(card["title_key"]))

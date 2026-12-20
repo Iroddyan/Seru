@@ -32,7 +32,7 @@ from pathlib import Path
 
 from gi.repository import GLib
 
-from ..config.settings import LIBRARY_TYPES
+from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from ..database.repository import LibraryRepository
 from ..favorites import (
     MAX_RANKED, FavoritesEditError, Placement, Snapshot, add_favorite, begin_session,
@@ -330,6 +330,10 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
     counts = data.facts.removeprefix(data.release_year.label + " · ")
     shade.append(_label(counts, "favorites-tile-details", wrap=True,
                         wrap_mode=Pango.WrapMode.WORD_CHAR))
+    matches = card.get("personal_rank_matches")
+    if matches:
+        kind = str(card["library_type"])
+        shade.append(_label(LIBRARY_LABELS.get(kind, kind), "favorites-tile-details", wrap=True))
     overlay.add_overlay(shade)
 
     badge = _label(str(rank), "favorites-rank", xalign=0.5,
@@ -355,6 +359,8 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
     waiting = extras.get("waiting")
     if isinstance(waiting, Mapping):
         tags.append(_label(str(waiting["badge"]), "favorites-waiting", halign=Gtk.Align.END))
+    if matches:
+        tags.append(_label("Multiple matches", "favorites-waiting", halign=Gtk.Align.END))
     overlay.add_overlay(tags)
 
     button = Gtk.Button(child=overlay, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL,
@@ -367,6 +373,10 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
     tooltip = f"#{rank} {title}\n{facts}"
     if isinstance(waiting, Mapping):
         tooltip += f"\nIn Downloads: {waiting['line']}"
+    if matches:
+        descriptions = [f"{match['title']} · {LIBRARY_LABELS.get(str(match['library_type']), str(match['library_type']))}"
+                        for match in matches]
+        tooltip += "\nThis rank matches multiple titles:\n" + "\n".join(descriptions)
     button.set_tooltip_text(tooltip)
     button.connect("clicked", lambda _button: on_open())
     attach_watching_menu(button, int(card["anime_id"]), (data.library_type, data.title_key))
