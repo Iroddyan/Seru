@@ -44,9 +44,9 @@ class Repository:
 
 
 class DirectoryDataTests(unittest.TestCase):
-    def test_counts_unique_titles_and_keeps_genres_distinct(self):
+    def test_counts_unique_titles_after_alias_merge(self):
         counts = _genre_counts(Repository())
-        self.assertEqual(counts, Counter({"action": 2, "sci-fi": 1, "science fiction": 1}))
+        self.assertEqual(counts, Counter({"action": 2, "sci-fi": 2}))
 
     def test_logo_plate_and_cached_luminance(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -139,11 +139,13 @@ class DirectoryInterfaceTests(unittest.TestCase):
             label = first_body.get_first_child().get_next_sibling()
             self.assertEqual(label.get_text(), "Action")
             self.assertEqual(label.get_next_sibling().get_text(), "2 titles")
-            page.reload("sci")
-            self.assertEqual(page.count_label.get_text(), "3 genres")
+            page.reload("science fiction")
+            self.assertEqual(page.count_label.get_text(), "1 genre")
             page.sort_dropdown.set_selected(1)
             first = page.grid.get_first_child().get_child().get_child()
             self.assertEqual(first.get_first_child().get_next_sibling().get_text(), "Sci-Fi")
+            self.assertEqual(first.get_first_child().get_next_sibling().get_next_sibling().get_text(),
+                             "2 titles")
 
 
 if __name__ == "__main__":

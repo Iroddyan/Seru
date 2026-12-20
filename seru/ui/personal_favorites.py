@@ -39,6 +39,7 @@ from ..favorites import (
     restore_favorites,
 )
 from ..library.summary import show_line
+from ..metadata.genre_aliases import normalize_genres
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
 from .library_cards import attach_watching_menu, poster_card, poster_picture
@@ -147,10 +148,7 @@ def _payload(repository: LibraryRepository, library_type: str, title_key: str) -
 
 def _genres(payload: dict | None) -> list[str]:
     raw = payload.get("genres") if payload else None
-    if not isinstance(raw, list):
-        return []
-    names = [str(item.get("name", "")) if isinstance(item, dict) else str(item) for item in raw]
-    return list(dict.fromkeys(name.strip() for name in names if name.strip()))
+    return normalize_genres(raw)
 
 
 def _studios(payload: dict | None) -> list[str]:

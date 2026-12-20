@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ..metadata.genre_aliases import canonical_genre, genre_key
 from .library_gi import Gtk
 
 
@@ -16,7 +17,7 @@ def filter_library_rows(rows: Sequence[Mapping[str, object]], filters: Mapping[s
                         ) -> list[Mapping[str, object]]:
     """Apply four independent facets, search and Favorites to already loaded title rows."""
     needle = search.strip().casefold()
-    genres = {str(value).casefold() for value in filters.get("genres", set())}
+    genres = {genre_key(canonical_genre(value)) for value in filters.get("genres", set())}
     studios = {str(value).casefold() for value in filters.get("studios", set())}
     resolutions = {str(value).casefold() for value in filters.get("resolutions", set())}
     year_from = filters.get("year_from")
@@ -35,7 +36,8 @@ def filter_library_rows(rows: Sequence[Mapping[str, object]], filters: Mapping[s
         if year is not None and ((year_from is not None and int(year) < int(year_from))
                                  or (year_to is not None and int(year) > int(year_to))):
             continue
-        row_genres = {value.casefold() for value in _values(row, "_filter_genres")}
+        row_genres = {genre_key(canonical_genre(value))
+                      for value in _values(row, "_filter_genres")}
         row_studios = {value.casefold() for value in _values(row, "_filter_studios")}
         row_resolutions = {value.casefold() for value in _values(row, "_filter_resolutions")}
         if genres and not genres.intersection(row_genres):
@@ -176,13 +178,17 @@ class LibraryFilterControl:
         for row in rows:
             for name in _values(row, "_filter_genres"):
                 if name.strip():
-                    genres.setdefault(name.strip().casefold(), name.strip())
+                    canonical = canonical_genre(name)
+                    genres.setdefault(genre_key(canonical), canonical)
             for name in _values(row, "_filter_studios"):
                 if name.strip():
                     studios.setdefault(name.strip().casefold(), name.strip())
             for name in _values(row, "_filter_resolutions"):
                 if name.strip():
                     resolutions.setdefault(name.strip().casefold(), name.strip())
+        self.selected_genres = {
+            genre_key(canonical_genre(name)) for name in self.selected_genres if name.strip()
+        }
         self._genre_names, self._studio_names, self._resolution_names = genres, studios, resolutions
         self._genre_names.update({key: key for key in self.selected_genres if key not in self._genre_names})
         self._studio_names.update({key: key for key in self.selected_studios if key not in self._studio_names})

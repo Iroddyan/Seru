@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v5.5 (Commit-055)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v5.6 (Commit-056)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -41,6 +41,12 @@ The Favorites page and picker measurements call the actual `_load` and `_unranke
 Added a **Storage Statistics** group under **Settings → Basic** with a Theatre Root folder chooser, a clear-to-automatic state, and an Apply Storage action. Explicit roots are expanded, normalized, and must be existing readable directories. Saving an invalid path or a failed write leaves prior settings intact and reports the error. Clearing the row stores the empty override, so `Settings.theatre_root()` falls back to the inferred path two levels above Unwatched Folder. Statistics reads the new setting whenever it opens; when no root can be inferred, its message points users to the new control.
 
 Automated coverage was added for validation, normalization, persistence, clear/fallback, failed-save rollback, and keeping unrelated settings untouched. The suite was not run locally during this change. Live GTK interaction remains unverified. Manual check: choose an existing folder and apply; Statistics should report/scan that folder on its next open. Clear Theatre Root and apply; the row should show Automatic and Statistics should use the inferred root. A file or missing path should be rejected without replacing the saved setting.
+
+## A6 — Genre alias map (Commit-056 / v5.6)
+
+Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
+
+The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
 
 ## Product direction and baseline
 
@@ -406,7 +412,7 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **D3 verification:** 217 tests passed on December 17, 2026, with GTK display access and temporary data. The nine D3 display tests cover independent asynchronous loading, error retry, Continue with zero/one/seven eligible items, missing artwork, exact-item Resume, all-font 150% card geometry, Watching filters/sorting, and all-library Statistics. Temporary fixture screenshots covered Home with no progress, one item and seven items, missing backdrop, both Statistics sections, and Watching with and without progress; dark and light themes and all four bundled fonts were inspected. The 1120×520 window remained usable at 150% text across Home, Statistics and Watching. On the Core i5-4590 test machine, with a synthetic 200-title fixture at 1920×946, Home first paint measured 17–27 ms and Continue appeared in 80–180 ms. These timings measure local fixtures, not real-library startup or online metadata work. The earlier 204-test result above is the separate focused Cartoons maintenance record.
 
-**Remaining:** M7 includes Years and further stabilization. Genre normalization, synopsis UI, next-episode behavior and per-episode watched history remain parked. Cached provider payloads may already contain overview text; synopsis presentation is not implemented by D3. The focused Cartoons setup was a prerequisite; M6's broader migration was completed separately.
+**Remaining:** M7 includes Years and further stabilization. Synopsis UI, next-episode behavior and per-episode watched history remain parked. Cached provider payloads may already contain overview text; synopsis presentation is not implemented by D3. The focused Cartoons setup was a prerequisite; M6's broader migration was completed separately.
 
 
 ## Acceptance criteria

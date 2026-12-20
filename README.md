@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v5.5** (Commit-055).
+Current version: **v5.6** (Commit-056).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -69,7 +69,7 @@ Verification: 131 automated tests passed, including display-backed GTK tests usi
 - The sidebar has one entry per library. Its page header provides Watched/Unwatched controls, Sort, direction, Filter and a pressed-state Favorites toggle. Each library remembers its last side and sort key/direction; filters apply to its current side and reset on restart or library change. Both sides retain their separate card layouts and scroll state.
 - Shared page headers identify destinations, including Settings and the Years placeholder. Search remains available throughout the app: library, Watching, Studios and Genres filter locally; other pages open title results across all libraries. Ctrl+F and `/` focus search, while `/` remains editable text inside fields. Search queries use a separate worker from optional artwork work, and stale results are ignored.
 - Title details offer Play or an item-labelled Resume action. Single-file movies use the hero action and a technical facts line; other files retain fully activatable tiles. Common specs appear once, outliers stay on tiles, and completion is not inferred for individual episodes.
-- Studios and Genres default to title-count order with a Name option. Hide Single-Title Studios starts on and can be switched off. Studios use cached luminance to choose logo plates or compact text-only cards; genre icons follow the theme without merging genre names.
+- Studios and Genres default to title-count order with a Name option. Hide Single-Title Studios starts on and can be switched off. Studios use cached luminance to choose logo plates or compact text-only cards; genre icons follow the theme, and known provider genre aliases share one title-counted category.
 - Settings library rows show the path or Not set, Choose…, and an overflow menu for Edit Path and Reset. Edits retain the existing independent Apply behavior. Settings remains an in-window page.
 
 At D2 delivery, Home still needed a wider window at 150% text; D3 replaces that layout. The Years destination remains a placeholder with a shared header. D3's dashboard validation uses temporary fixtures, separately from the live Cartoons prerequisite below.
@@ -221,6 +221,10 @@ Added the tracked [Project Rules](PROJECT_RULES.md) reference for commit scope, 
 ### Commit-055 — Theatre root in Settings
 
 Settings → Basic → Storage Statistics now has a Theatre Root folder row and Apply Storage action. An explicit path must resolve to an existing readable directory. Clearing the field restores the root inferred as two levels above Unwatched Folder. Statistics uses the selected root on its next open, and its missing-root message points to the new control. Validation checks were added for persistence, fallback, rejected files and missing paths, failed saves, and preservation of unrelated settings. They were not run locally in this change; the next GitHub Actions run on Commit-055 records the automated result. Live desktop interaction remains to be checked.
+
+### Commit-056 — Genre alias map
+
+Genre reads now merge Action & Adventure into Action, Science Fiction and Sci-Fi & Fantasy into Sci-Fi, and War & Politics into War. The directory, title-detail chips, Personal Favorites Taste panel, library filters, and genre result pages share the same read-time mapping; directory search still finds a category by any known alias. Provider metadata and index rows are not rewritten. The directory regression checks were updated for the merged counts and alias search. The test suite was not run locally; GitHub Actions will report the pushed result. Live GTK interaction remains to be checked.
 
 ## Install the Fedora RPM
 

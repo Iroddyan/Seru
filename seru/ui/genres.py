@@ -12,16 +12,17 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, GdkPixbuf, GLib, Gtk
 
 from ..database.repository import LIBRARY_TYPES, LibraryRepository
+from ..metadata.genre_aliases import genre_search_names, normalize_genres
 from .page_header import PageHeader
 from .theme import recolor_symbolic_svg
 
 
 _GENRES = (
-    "Action", "Action & Adventure", "Adventure", "Animation", "Comedy", "Crime",
+    "Action", "Adventure", "Animation", "Comedy", "Crime",
     "Drama", "Ecchi", "Family", "Fantasy", "History", "Horror", "Mecha",
     "Military", "Music", "Mystery", "Political", "Psychological", "Romance",
-    "School", "Sci-Fi", "Sci-Fi & Fantasy", "Science Fiction", "Slice of Life",
-    "Sports", "Super Power", "Supernatural", "Thriller", "War", "War & Politics",
+    "School", "Sci-Fi", "Slice of Life", "Sports", "Super Power", "Supernatural",
+    "Thriller", "War",
 )
 
 
@@ -47,11 +48,7 @@ def _genre_counts(repository: LibraryRepository) -> Counter[str]:
             except (TypeError, ValueError):
                 continue
             raw = payload.get("genres") if isinstance(payload, dict) else None
-            if not isinstance(raw, list):
-                continue
-            names = {str(value.get("name", "") if isinstance(value, dict) else value)
-                     .strip().casefold() for value in raw}
-            counts.update(name for name in names if name)
+            counts.update(name.casefold() for name in normalize_genres(raw))
     return counts
 
 
@@ -146,7 +143,8 @@ class GenresPage(Gtk.Box):
             self.grid.remove(child)
 
         needle = search.strip().casefold()
-        genres = [genre for genre in _GENRES if needle in genre.casefold()]
+        genres = [genre for genre in _GENRES
+                  if any(needle in alias.casefold() for alias in genre_search_names(genre))]
         counts: Counter[str] = Counter()
         if self.database_path is not None:
             repository = LibraryRepository(self.database_path)
@@ -158,7 +156,7 @@ class GenresPage(Gtk.Box):
             genres.sort(key=lambda name: (-counts[name.casefold()], name.casefold()))
         else:
             genres.sort(key=str.casefold)
-        self.count_label.set_label(f"{len(genres)} genres")
+        self.count_label.set_label(f"{len(genres)} genre{'s' if len(genres) != 1 else ''}")
         if not genres:
             self.content.set_visible_child_name("empty")
             return

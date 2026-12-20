@@ -24,6 +24,7 @@ from .migrations import (
 )
 from .schema import INDEX_FILE_DATES_SCHEMA_SQL, INDEX_SCHEMA_VERSION, USER_SCHEMA_VERSION
 from ..metadata.titles import preferred_display_title
+from ..metadata.genre_aliases import canonical_genre, genre_key, normalize_genres
 from ..metadata.canon_runs import canon_run
 from ..favorites import rank_for
 from ..presentation.cards import resolve_release_year
@@ -89,15 +90,7 @@ def _codec_label(raw: str) -> str:
 def _metadata_genres(payload: object) -> list[str]:
     """Names resolved with the same rules as the Genres directory."""
     raw = payload.get("genres") if isinstance(payload, dict) else None
-    if not isinstance(raw, list):
-        return []
-    result, seen = [], set()
-    for value in raw:
-        name = str(value.get("name", "") if isinstance(value, dict) else value).strip()
-        if name and name.casefold() not in seen:
-            result.append(name)
-            seen.add(name.casefold())
-    return result
+    return normalize_genres(raw)
 
 
 def _metadata_studios(payload: object) -> list[dict[str, object]]:
@@ -885,7 +878,8 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         """Return indexed titles whose cached metadata contains this genre or studio."""
         if tag_type not in {"genre", "studio", "year", "rating"}:
             return []
-        needle = tag_value.strip().casefold()
+        needle = (genre_key(canonical_genre(tag_value)) if tag_type == "genre"
+                  else tag_value.strip().casefold())
         if not needle:
             return []
 
@@ -912,9 +906,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                     continue
 
                 if tag_type == "genre":
-                    raw = payload.get("genres") or []
-                    values = [str(value.get("name", "")) if isinstance(value, dict)
-                              else str(value) for value in raw] if isinstance(raw, list) else []
+                    values = _metadata_genres(payload)
                 elif tag_type == "studio":
                     studios = payload.get("studios")
                     raw = studios.get("nodes", []) if isinstance(studios, dict) else []
@@ -930,7 +922,9 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                     item["rating"] = score
 
                 if tag_type in {"genre", "studio"} and not any(
-                        value.strip().casefold() == needle for value in values if value.strip()):
+                        (genre_key(canonical_genre(value)) if tag_type == "genre"
+                         else value.strip().casefold()) == needle
+                        for value in values if value.strip()):
                     continue
                 if not item.get("artwork_path") and cached["artwork_path"]:
                     item["artwork_path"] = cached["artwork_path"]

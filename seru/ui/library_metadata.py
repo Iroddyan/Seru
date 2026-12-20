@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from ..metadata.genre_aliases import normalize_genres
 from ..metadata.titles import preferred_display_title
 
 
@@ -44,11 +45,7 @@ def _titles(payload: Mapping[str, object], fallback: str) -> tuple[str, str]:
 
 
 def _genres(payload: Mapping[str, object]) -> list[str]:
-    raw = payload.get("genres")
-    if not isinstance(raw, list):
-        return []
-    names = (genre.get("name") if isinstance(genre, dict) else genre for genre in raw)
-    return [str(name) for name in names if name]
+    return normalize_genres(payload.get("genres"))
 
 
 def _studios(payload: Mapping[str, object]) -> list[str]:
