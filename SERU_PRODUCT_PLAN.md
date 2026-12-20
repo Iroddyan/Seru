@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v7.0 (Commit-070)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v7.1 (Commit-071)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -47,6 +47,12 @@ Automated coverage was added for validation, normalization, persistence, clear/f
 Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
 
 The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
+
+## D2 — Offline Wishlist (Commit-071 / v7.1)
+
+Wishlist stores typed title and library entries in `user.db` schema 10, separate from Watching. Matching the scanner’s title key and library against the current index marks titles In library; scanning updates the open page. Users can open indexed titles, dismiss or remove entries with Undo, and start an add from a missing Personal Favorites tile. No provider lookup is required.
+
+A temporary SQLite backup of the real schema-9 user database migrated to schema 10 with all rows in its 19 existing tables preserved; a test entry was written only to that copy. The real Seru app was running and its live database changed during the read-only check; no migration was run on it. Isolated scanner, rebuild, persistence, Undo, UI and navigation checks passed. Human review on the normal desktop remains open.
 
 ## D1 — Extract navigation (Commit-070 / v7.0)
 

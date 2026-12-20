@@ -4,6 +4,7 @@ from types import MappingProxyType
 DESTINATIONS = MappingProxyType({
     "home": "Home",
     "watching": "Watching",
+    "wishlist": "Wishlist",
     "watched": "Watched",
     "downloads": "Unwatched",
     "anime": "Anime",
@@ -30,6 +31,7 @@ ACTIONS = MappingProxyType({
     "undo_organization": "Undo Organization…",
     "add_to_watching": "Add to Watching",
     "remove_from_watching": "Remove from Watching",
+    "add_to_wishlist": "Add to Wishlist",
     "mark_as_watched": "Mark as Watched…",
     "add_to_favorites": "Add to Favorites",
     "remove_from_favorites": "Remove from Favorites",

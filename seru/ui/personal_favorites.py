@@ -396,7 +396,7 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
 
 
 def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None,
-                  note: str = "") -> Gtk.Widget:
+                  note: str = "", on_add_wishlist: Callable[[], None] | None = None) -> Gtk.Widget:
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                   halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_start=8, margin_end=8)
     box.append(_label(str(rank), "favorites-missing-rank", xalign=0.5))
@@ -404,6 +404,11 @@ def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None,
                       lines=2, ellipsize=Pango.EllipsizeMode.END))
     box.append(_label(UNKNOWN_YEAR, "dim-label", "caption", xalign=0.5))
     box.append(_label("Not in library", "dim-label", "caption", xalign=0.5))
+    if on_add_wishlist is not None:
+        add = Gtk.Button(label=ACTIONS["add_to_wishlist"], halign=Gtk.Align.CENTER,
+                         margin_top=4)
+        add.connect("clicked", lambda _button: _defer(on_add_wishlist))
+        box.append(add)
     card = Gtk.Box(halign=Gtk.Align.FILL, valign=Gtk.Align.FILL, hexpand=True, vexpand=True)
     card.append(box)
     card.set_overflow(Gtk.Overflow.HIDDEN)
@@ -412,7 +417,8 @@ def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None,
     if note:
         card.set_tooltip_text(f"#{rank} {title}\nNote: {note}")
         card.set_focusable(True)
-    return _slot(_with_controls(card, controls))
+    height = max(TILE_H, box.measure(Gtk.Orientation.VERTICAL, TILE_MIN_W - 16)[0] + 16)
+    return _slot(_with_controls(card, controls), height)
 
 
 # -- panels -----------------------------------------------------------------------------
@@ -822,13 +828,15 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
     """The ranked Personal Top tiles, summary panels, and the titles waiting around them."""
 
     def __init__(self, database_path: Path, on_open_title: Callable[..., None],
-                 on_open_personal_favorites: Callable[[], None] | None = None) -> None:
+                 on_open_personal_favorites: Callable[[], None] | None = None,
+                 on_add_wishlist: Callable[[str], None] | None = None) -> None:
         super().__init__()
         _install_css()
         install_detail_css()
         self.database_path = database_path
         self.on_open_title = on_open_title
         self.on_open_personal_favorites = on_open_personal_favorites
+        self.on_add_wishlist = on_add_wishlist
         self.set_size_request(320, 240)
         self._editing = False
         self._has_entries = False
@@ -1123,7 +1131,9 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                 self.tiles.append(_missing_tile(
                     rank, entry_title,
                     self._edit_controls(position, rank, entry_title, total, corner=True,
-                                        note=note), note=note))
+                                        note=note), note=note,
+                    on_add_wishlist=(lambda title=entry_title: self.on_add_wishlist(title))
+                    if self.on_add_wishlist is not None else None))
             for card in matches:
                 self.tiles.append(_ranked_tile(
                     rank, card, extras[int(card["anime_id"])], self._opener(card),

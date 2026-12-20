@@ -20,6 +20,7 @@ _navigation_css_provider: Gtk.CssProvider | None = None
 VIEW_HANDLERS = {
     "home": "show_home",
     "watching": "show_watching",
+    "wishlist": "show_wishlist",
     "personal-favorites": "show_personal_favorites",
     "studio": "show_studios",
     "statistics": "show_statistics",
@@ -75,6 +76,9 @@ class NavigationMixin:
         watching_row = self._navigation_row(DESTINATIONS["watching"], "media-playback-start-symbolic")
         watching_row.view_name = "watching"
         self.home_navigation.append(watching_row)
+        wishlist_row = self._navigation_row(DESTINATIONS["wishlist"], "list-add-symbolic")
+        wishlist_row.view_name = "wishlist"
+        self.home_navigation.append(wishlist_row)
         personal_row = self._navigation_row(DESTINATIONS["personal-favorites"], "starred-symbolic")
         personal_row.view_name = "personal-favorites"
         self.home_navigation.append(personal_row)
@@ -115,6 +119,7 @@ class NavigationMixin:
         navigation.connect("row-activated", self._activate_selected_navigation)
         self.navigation_rows["home"] = home_row
         self.navigation_rows["watching"] = watching_row
+        self.navigation_rows["wishlist"] = wishlist_row
         self.navigation_rows["personal-favorites"] = personal_row
         sidebar_content.append(navigation)
         statistics = self._navigation_row(DESTINATIONS["statistics"], "utilities-system-monitor-symbolic")
@@ -435,6 +440,8 @@ class NavigationMixin:
             self.show_home()
         elif self.active_view == "watching":
             self.show_watching()
+        elif self.active_view == "wishlist":
+            self.show_wishlist()
         elif self.active_view == "statistics":
             self.show_statistics()
         elif self.active_view == "studios":
@@ -510,6 +517,18 @@ class NavigationMixin:
         self.search.set_visible(True)
         self.personal_favorites_page.reload()
         self.stack.set_visible_child_name("personal-favorites")
+
+    def show_wishlist(self) -> None:
+        self.active_view = "wishlist"
+        self._select_navigation("wishlist")
+        self.search.set_visible(True)
+        self.wishlist_page.reload()
+        self.stack.set_visible_child_name("wishlist")
+
+    def _add_missing_favorite_to_wishlist(self, title: str) -> None:
+        self._end_global_search(clear_query=True)
+        self.show_wishlist()
+        self.wishlist_page.open_add_dialog(title)
 
 
     def show_rankings(self) -> None:

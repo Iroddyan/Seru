@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 9
+USER_SCHEMA_VERSION = 10
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -288,5 +288,12 @@ CREATE TABLE IF NOT EXISTS collection_overrides (
     tmdb_collection_id TEXT PRIMARY KEY,
     hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
     custom_name TEXT
+);
+CREATE TABLE IF NOT EXISTS wishlist (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(library_type,title_key)
 );
 """

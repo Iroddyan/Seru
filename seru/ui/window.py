@@ -35,6 +35,7 @@ from .downloads_library import DownloadsLibraryPage
 from .tag_results import TagResultsPage
 from .watched_library import WatchedLibraryPage
 from .watching import WatchingPage, watching_task
+from .wishlist import WishlistPage
 from .sync_controls import SyncControl
 from .review import ScanReviewPage
 from ..library.organizer import OrganizationPlan, apply_plan, build_plan, manifest_outcomes, undo_manifest
@@ -218,6 +219,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.genres_page = GenresPage(self.show_tag_page, self.database_path)
         self.personal_favorites_page = PersonalFavoritesPage(
             self.database_path, self.show_title, self.show_personal_favorites,
+            on_add_wishlist=self._add_missing_favorite_to_wishlist,
         )
         self.rankings_page = RankingsPage(
             self.database_path, self.show_title, self.show_personal_favorites,
@@ -230,6 +232,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.collections_page.set_playback_snapshot(
             self.playback_backend.snapshot, window_active=self.is_active())
         self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
+        self.wishlist_page = WishlistPage(self.database_path, self.show_title)
         self.watching_page.set_playback_snapshot(self.playback_backend.snapshot, window_active=self.is_active())
         self.detail_page.set_window_active(self.is_active())
         self.connect("notify::is-active", self._window_active_changed)
@@ -246,6 +249,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.stack.add_named(self.studios_page, "studios")
         self.stack.add_named(self.home_page, "home")
         self.stack.add_named(self.watching_page, "watching")
+        self.stack.add_named(self.wishlist_page, "wishlist")
         self.stack.add_named(self.review_page, "review")
         self.stack.add_named(self.genres_page, "genres")
         self.stack.add_named(self.personal_favorites_page, "personal-favorites")
@@ -590,6 +594,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                     self.stack.set_visible_child_name(origin)
                     destination = {"home": "home", "statistics": "statistics", "years": "years",
                                    "collections": "collections",
+                                   "wishlist": "wishlist",
                                    "personal-favorites": "personal-favorites", "rankings": "rankings",
                                    "review": "review", "settings": "settings"}.get(origin)
                     if destination:
@@ -598,6 +603,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                         self.years_page.reload("")
                     if origin == "collections":
                         self.collections_page.reload("")
+                    if origin == "wishlist":
+                        self.wishlist_page.reload()
 
     def _end_global_search(self, *, clear_query: bool = False) -> None:
         self._global_search_origin = None
@@ -1483,6 +1490,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self._root_probe_source = 0
         self.global_search_page.cancel()
         self.watching_page.stop()
+        self.wishlist_page.stop()
         self.home_page.stop()
         self.personal_favorites_page.stop()
         self.statistics_page.stop()
