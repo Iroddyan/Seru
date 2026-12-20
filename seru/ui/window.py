@@ -9,6 +9,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+from .. import __version__
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
 from ..database.repository import (LibraryRepository, is_unwatched_location,
                                    unwatched_location_id)
@@ -49,9 +50,6 @@ from .studios import ProductionStudiosPage
 from .years import YearsPage
 from .collections import CollectionsPage
 from .navigation import NavigationMixin
-
-APP_ICON_PATH = Path(__file__).resolve().parents[2] / "seru-icon.svg"
-
 
 class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
     def __init__(self, *, settings: Settings | None = None,
@@ -104,11 +102,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         # Browsing stays in the header; all maintenance actions live in Settings.
-        self.logo = Gtk.Image.new_from_file(str(APP_ICON_PATH.with_suffix(".png")))
-        self.logo.set_pixel_size(30)
-        self.logo.set_tooltip_text("Seru")
-        header.pack_start(self.logo)
-        self.brand = Gtk.Label(label=str(self.settings.data.get("library_name") or "").strip() or "Seru", xalign=0,
+        self.brand = Gtk.Label(label=f"Seru • v{__version__}", xalign=0,
                           ellipsize=Pango.EllipsizeMode.END, max_width_chars=38)
         self.brand.add_css_class("title-4")
         header.pack_start(self.brand)
@@ -1008,7 +1002,6 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         elif group == "behavior":
             self._reset_watchers(reconcile_locations=False)
         elif group == "profile":
-            self.brand.set_label(str(self.settings.data.get("library_name") or "").strip() or "Seru")
             self.home_page.display_name = self.settings.data.get("display_name", "")
             if self.active_view == "home":
                 self.home_page.reload()

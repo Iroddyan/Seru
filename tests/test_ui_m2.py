@@ -185,11 +185,14 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(self.settings.data["font"], "cantarell")
         self.assertEqual(self.settings.data["display_name"], "Updated profile")
 
-    def test_library_name_profile_persists_and_reset_restores_seru(self) -> None:
-        self.assertEqual(self.window.brand.get_label(), "Seru")
+    def test_library_name_profile_persists_without_changing_versioned_brand(self) -> None:
+        from seru import __version__
+        brand = f"Seru • v{__version__}"
+        self.assertEqual(self.window.brand.get_label(), brand)
+        self.assertFalse(hasattr(self.window, "logo"))
         self.dialog.library_name.set_text("  My Library  ")
         self.dialog._apply_profile()
-        self.assertEqual(self.window.brand.get_label(), "My Library")
+        self.assertEqual(self.window.brand.get_label(), brand)
         from seru.config.settings import Settings
         self.assertEqual(Settings(self.settings.path).data["library_name"], "My Library")
         self.dialog.library_name.set_text("A" * 200)
@@ -197,7 +200,7 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(self.window.brand.get_max_width_chars(), 38)
         self.assertEqual(self.window.get_title(), "Seru")
         self.dialog._reset_profile()
-        self.assertEqual(self.window.brand.get_label(), "Seru")
+        self.assertEqual(self.window.brand.get_label(), brand)
         self.assertEqual(Settings(self.settings.path).data["library_name"], "")
 
     def test_accent_tokens_change_without_recoloring_gold(self) -> None:
