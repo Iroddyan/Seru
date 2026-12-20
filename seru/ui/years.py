@@ -13,6 +13,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from ..database.repository import LIBRARY_TYPES, LibraryRepository
 from ..presentation.wording import UNKNOWN_YEAR
+from .card_grid import align_card_grid
 from .page_header import PageHeader
 
 _YEAR_WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="SeruYears")
@@ -60,6 +61,7 @@ class YearsPage(Gtk.Box):
             margin_end=20,
             margin_bottom=24,
         )
+        align_card_grid(self.grid)
         self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.scroll.set_child(self.grid)
         self.empty = Adw.StatusPage(

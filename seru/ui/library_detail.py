@@ -25,6 +25,7 @@ from ..presentation.story_units import (
 )
 from ..presentation.wording import ACTIONS
 from ..presentation.watch_state import Action, NextAction, next_action, resume_position_ms
+from .card_grid import align_card_grid
 from .library_background import (
     fetch_and_cache_details,
     fetch_episode_titles,
@@ -628,7 +629,7 @@ class EpisodeTile:
         self.on_play = on_play
 
         self.widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
-                              hexpand=True, valign=Gtk.Align.START)
+                              hexpand=True, valign=Gtk.Align.FILL)
         self.widget.add_css_class("episode-tile")
         thumbnail = self._build_thumbnail()
         self.widget.append(thumbnail)
@@ -829,6 +830,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.collection_menu_button = Gtk.MenuButton(icon_name="view-more-symbolic",
                                                      tooltip_text="More title actions")
         self.collection_menu_button.add_css_class("show-detail-control")
+        self.collection_menu_button.add_css_class("circular")
         self.collection_menu = Gtk.Popover()
         collection_actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                                      margin_top=6, margin_bottom=6,
@@ -929,6 +931,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             valign=Gtk.Align.START,
         )
         self.episodes.add_css_class("episode-grid")
+        align_card_grid(self.episodes)
         self.episodes.set_activate_on_single_click(True)
         self.episodes.connect("child-activated", self._on_episode_activated)
         body.append(self.episodes)

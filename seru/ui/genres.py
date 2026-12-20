@@ -13,6 +13,7 @@ from gi.repository import Adw, GdkPixbuf, GLib, Gtk
 
 from ..database.repository import LIBRARY_TYPES, LibraryRepository
 from ..metadata.genre_aliases import genre_search_names, normalize_genres
+from .card_grid import align_card_grid
 from .page_header import PageHeader
 from .theme import recolor_symbolic_svg
 
@@ -100,6 +101,7 @@ class GenresPage(Gtk.Box):
             margin_end=20,
             margin_bottom=24,
         )
+        align_card_grid(self.grid)
         scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.set_child(self.grid)
         self.empty = Adw.StatusPage(

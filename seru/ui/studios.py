@@ -14,6 +14,7 @@ from gi.repository import Adw, GdkPixbuf, GLib, Gtk, Pango
 
 from ..database.repository import LibraryRepository
 from ..metadata.sync import default_artwork_dir
+from .card_grid import align_card_grid
 from .page_header import PageHeader
 
 
@@ -146,6 +147,7 @@ class ProductionStudiosPage(Gtk.Box):
             margin_end=18,
             margin_bottom=24,
         )
+        align_card_grid(self.grid)
 
         heading = PageHeader("Studios")
         self.count_label = heading.subtitle

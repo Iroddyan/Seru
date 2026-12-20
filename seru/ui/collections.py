@@ -13,6 +13,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from ..database.collections import collection_member_ref, title_member_ref
 from ..database.repository import LibraryRepository
+from .card_grid import align_card_grid
 from .collection_cover import collection_cover, collection_facts
 from .library_cards import artwork_inset, poster_card
 from .library_style import GRID_POSTER_H, GRID_POSTER_W, install_detail_css
@@ -53,6 +54,7 @@ class CollectionsPage(Gtk.Box):
                                 row_spacing=12, column_spacing=12, homogeneous=True,
                                 margin_start=20, margin_end=20, margin_bottom=24,
                                 halign=Gtk.Align.FILL, hexpand=True, valign=Gtk.Align.START)
+        align_card_grid(self.grid)
         self.results_scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.results_scroll.set_child(self.grid)
         self.empty = Adw.StatusPage(icon_name="folder-symbolic", title="No collections yet",
@@ -174,7 +176,8 @@ class CollectionsPage(Gtk.Box):
         popover.set_child(actions)
         menu.set_popover(popover)
 
-        container = Gtk.Overlay(child=button, halign=Gtk.Align.START, valign=Gtk.Align.FILL)
+        container = Gtk.Overlay(child=button, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL,
+                                hexpand=True)
         container.add_css_class("watching-card")  # reveals .watching-menu on hover or focus
         container.add_overlay(menu)
         return container
@@ -232,6 +235,7 @@ class CollectionsPage(Gtk.Box):
                                max_children_per_line=8, row_spacing=14, column_spacing=14,
                                homogeneous=True, margin_start=20, margin_end=20,
                                halign=Gtk.Align.FILL, hexpand=True, valign=Gtk.Align.START)
+            align_card_grid(grid)
             for film in items:
                 grid.append(self._film_card(film))
             body.append(grid)
@@ -263,7 +267,7 @@ class CollectionsPage(Gtk.Box):
 
     def _film_card(self, film: dict[str, object]) -> Gtk.Widget:
         return poster_card(film, self.on_open_title,
-                           captions=(str(film.get("watch_state") or "Unwatched"),))
+                           captions=(str(film.get("watch_state") or "Unwatched"),), fill=True)
 
     def _back_to_grid(self, _button: Gtk.Button) -> None:
         self._detail_ref = None

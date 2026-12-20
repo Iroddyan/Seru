@@ -54,6 +54,8 @@ button.show-tag-link:active { min-height: 0; padding: 0; border-radius: 0; color
 .show-detail-control,
 .show-detail-control:hover,
 .show-detail-control:active { background-color: alpha(@window_bg_color, 0.86); color: @window_fg_color; }
+menubutton.show-detail-control,
+menubutton.show-detail-control > button { border-radius: 9999px; }
 .show-title-label { font-size: 30px; font-weight: 700; }
 .show-original-title { font-size: 15px; }
 .show-meta-line { font-size: 17px; }

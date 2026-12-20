@@ -5,6 +5,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 from ..database.search import search_title_cards
+from .card_grid import align_card_grid
 from .library_cards import poster_card
 from .library_data import open_repository
 from .library_gi import Adw, GLib, Gtk
@@ -36,6 +37,7 @@ class GlobalSearchPage(Gtk.Box):
                                 max_children_per_line=30, row_spacing=12, column_spacing=12,
                                 homogeneous=True, valign=Gtk.Align.START, margin_start=18,
                                 margin_end=18, margin_bottom=18)
+        align_card_grid(self.grid)
         scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.grid)
         self.empty = Adw.StatusPage(icon_name="system-search-symbolic", title="No matching titles",
                                     description="Search by title, genre, studio, or release year.")
@@ -74,7 +76,7 @@ class GlobalSearchPage(Gtk.Box):
             self.empty.set_title("No matching titles")
             self.empty.set_description("Search by title, genre, studio, or release year.")
             for row in rows:
-                self.grid.append(poster_card(row, self.on_open, self.on_favorites))
+                self.grid.append(poster_card(row, self.on_open, self.on_favorites, fill=True))
             self.content.set_visible_child_name("results" if rows else "empty")
 
         run_search(work, done)

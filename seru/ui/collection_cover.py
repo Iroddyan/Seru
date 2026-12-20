@@ -12,6 +12,7 @@ from .library_gi import Gdk, Graphene, Gtk, Pango
 from .library_cards import poster_picture
 from .library_images import posters
 from .library_style import GRID_POSTER_H, GRID_POSTER_W
+from .library_widgets import AspectBin
 
 TILT_DEGREES = 30.0       # clockwise tilt of the whole poster grid
 COLUMNS, ROWS = 5, 4      # enough tiles to cover the cover once the grid is rotated
@@ -19,7 +20,6 @@ TILE_WIDTH = 0.34         # one tile's width, as a fraction of the cover's width
 TILE_GAP = 4.0
 TILE_RADIUS = 5.0
 MAX_POSTERS = 12
-SCRIM_HEIGHT = 0.52       # the dark fade covers this share of the cover, whatever the title length
 MIN_COLLAGE_POSTERS = 3   # fewer distinct posters than this read better as one big poster
 
 _BACKDROP = Gdk.RGBA()
@@ -27,11 +27,13 @@ _BACKDROP.red, _BACKDROP.green, _BACKDROP.blue, _BACKDROP.alpha = 0.0, 0.0, 0.0,
 _PLACEHOLDER = Gdk.RGBA()
 _PLACEHOLDER.red, _PLACEHOLDER.green, _PLACEHOLDER.blue, _PLACEHOLDER.alpha = 0.14, 0.14, 0.17, 1.0
 
+# The fade covers the bottom 52% of the artwork at every cover size.
 _CSS = b"""
 .collection-cover-scrim {
     background-image: linear-gradient(to top,
-        rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.86) 35%,
-        rgba(0, 0, 0, 0.55) 70%, rgba(0, 0, 0, 0) 100%);
+        rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.86) 18.2%,
+        rgba(0, 0, 0, 0.55) 36.4%, rgba(0, 0, 0, 0) 52%,
+        rgba(0, 0, 0, 0) 100%);
 }
 .collection-cover-text { padding: 0 10px 10px 10px; }
 .collection-cover-title { color: white; font-weight: 800; font-size: 1.15em; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9); }
@@ -134,7 +136,7 @@ def collection_facts(collection: Mapping[str, object]) -> tuple[str, str]:
 
 def collection_cover(collection: Mapping[str, object], width: int = GRID_POSTER_W,
                      height: int = GRID_POSTER_H) -> Gtk.Widget:
-    """A fixed-size 2:3 cover: collage (or the single poster) under a title and facts overlay."""
+    """A responsive 2:3 cover with artwork, title, and facts."""
     _install_css()
     paths = [str(film["artwork_path"]) for film in collection.get("films", [])
              if film.get("artwork_path")][:MAX_POSTERS]
@@ -158,8 +160,7 @@ def collection_cover(collection: Mapping[str, object], width: int = GRID_POSTER_
         label.add_css_class("collection-cover-meta")
         text.append(label)
 
-    scrim = Gtk.Box(halign=Gtk.Align.FILL, valign=Gtk.Align.END, can_target=False)
-    scrim.set_size_request(-1, round(height * SCRIM_HEIGHT))
+    scrim = Gtk.Box(halign=Gtk.Align.FILL, valign=Gtk.Align.FILL, can_target=False)
     scrim.add_css_class("collection-cover-scrim")
     overlay = Gtk.Overlay(child=art)
     overlay.add_overlay(scrim)
@@ -169,10 +170,7 @@ def collection_cover(collection: Mapping[str, object], width: int = GRID_POSTER_
     frame.set_size_request(width, height)
     frame.add_css_class("poster-art")
     frame.set_child(overlay)
-    # An Overlay measures only its main child, so a spacer pins the slot to exactly the cover size.
-    spacer = Gtk.Box()
-    spacer.set_size_request(width, height)
-    slot = Gtk.Overlay(hexpand=True)
-    slot.set_child(spacer)
-    slot.add_overlay(frame)
+    # Report the minimum poster width while measuring height from the actual allocated width.
+    slot = AspectBin(width, height)
+    slot.set_child(frame)
     return slot

@@ -85,6 +85,16 @@ def _poster_frame(artwork_path: object, width: int = GRID_POSTER_W,
     return slot
 
 
+def _responsive_poster_frame(artwork_path: object) -> Gtk.Widget:
+    """Fill a grid slot with a poster while retaining its 2:3 proportions."""
+    frame = Gtk.AspectFrame(ratio=2 / 3, obey_child=False, overflow=Gtk.Overflow.HIDDEN)
+    frame.add_css_class("poster-art")
+    frame.set_child(poster_picture(artwork_path))
+    slot = AspectBin(GRID_POSTER_W, GRID_POSTER_H)
+    slot.set_child(frame)
+    return slot
+
+
 def poster_picture(artwork_path: object) -> Gtk.Widget:
     """Poster art over its placeholder, scaled to fit its parent frame."""
     picture = Gtk.Picture(can_shrink=True, hexpand=True, vexpand=True,
@@ -168,11 +178,7 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
         data.content_summary, format_size(data.total_size) if include_size else "")))
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     if fill:
-        art = Gtk.AspectFrame(ratio=2 / 3, obey_child=False, overflow=Gtk.Overflow.HIDDEN)
-        art.add_css_class("poster-art")
-        art.set_child(poster_picture(data.artwork_path))
-        poster = AspectBin(GRID_POSTER_W, GRID_POSTER_H)
-        poster.set_child(art)
+        poster = _responsive_poster_frame(data.artwork_path)
     else:
         poster = _poster_frame(data.artwork_path)
     if progress is not None:
@@ -348,7 +354,7 @@ def poster_only_card(anime: Mapping[str, object], on_open: Callable[[int], None]
     return button
 
 
-def unavailable_title_card(snapshot: Mapping[str, object], reason: str) -> Gtk.Widget:
+def unavailable_title_card(snapshot: Mapping[str, object], reason: str, *, fill: bool = False) -> Gtk.Widget:
     """Saved title facts without fabricating an index ID for a missing title."""
     from ..presentation.wording import UNKNOWN_YEAR
     install_detail_css()
@@ -356,12 +362,14 @@ def unavailable_title_card(snapshot: Mapping[str, object], reason: str) -> Gtk.W
     year = str(snapshot["year"]) if snapshot.get("year") else UNKNOWN_YEAR
     details = str(snapshot.get("facts") or year).removeprefix(year).removeprefix(" · ")
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    body.append(_poster_frame(snapshot.get("artwork_path")))
+    body.append(_responsive_poster_frame(snapshot.get("artwork_path")) if fill
+                else _poster_frame(snapshot.get("artwork_path")))
     body.append(_card_text(title, details, None, None, None, year_label=year))
     note = Gtk.Label(label="Unavailable", wrap=True, xalign=0, margin_start=6, margin_end=6, margin_bottom=6)
     note.add_css_class("dim-label")
     body.append(note)
-    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START)
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                   halign=Gtk.Align.FILL if fill else Gtk.Align.START)
     card.add_css_class("card")
     card.append(body)
     card.set_tooltip_text(f"{title}\n{snapshot.get('facts', year)}\n{reason}\nLast known title information")

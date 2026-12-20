@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from .library_background import load_studio_logo, run_in_pool
+from .card_grid import align_card_grid
 from .library_cards import poster_card
 from .library_data import open_repository
 from .library_format import title_count
@@ -22,6 +23,7 @@ class TagResultsPage(LibraryPageBase):
                  on_open_personal_favorites: Callable[[], None] | None = None) -> None:
         super().__init__(database_path, on_open_anime,
                          on_open_personal_favorites=on_open_personal_favorites)
+        align_card_grid(self.poster_grid)
         self.tag_type = "genre"
         self.tag_value = ""
         self.highlight_title_id: int | None = None

@@ -1,8 +1,10 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.6 (Commit-086)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v8.7 (Commit-087)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+**Commit-087 / v8.7:** Aligned card highlights and rounded the title detail menu. Display review is pending.
 
 **A1 — headless test CI (Commit-052 / v5.2):** GitHub Actions runs the discovered unittest suite on pushes and pull requests with GTK dependencies installed and no display; existing display-dependent cases remain visible as skips. Local headless verification: 300 tests, 218 passed and 82 skipped (79 display-dependent interface tests and 3 unavailable image-loader checks). The [hosted run](https://github.com/Iroddyan/Seru/actions/runs/50615160778) passed: 300 tests, 221 passed and 79 display-dependent skips.
 
