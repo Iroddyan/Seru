@@ -55,3 +55,11 @@ SETTINGS_GROUPS = MappingProxyType({
 UNKNOWN_YEAR = "Year Unknown"
 ALSO_IN_WATCHED = "Also in Watched"
 UP_NEXT = "Up Next"
+
+
+def home_unwatched_status(count: int, library: str) -> str:
+    return f"{count:,} unwatched {library} {'title' if count == 1 else 'titles'}"
+
+
+def home_review_status(count: int) -> str:
+    return f"{count:,} {'file needs' if count == 1 else 'files need'} review"

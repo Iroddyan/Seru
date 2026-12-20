@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v6.1 (Commit-061)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v6.2 (Commit-062)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -47,6 +47,10 @@ Automated coverage was added for validation, normalization, persistence, clear/f
 Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
 
 The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
+
+## B5 — Home status links (Commit-062 / v6.2)
+
+Home loads nonzero status buttons in the background. Unwatched counts the current library, explicitly named on the button, because the destination is library-specific; opening clears its search and filters so the displayed count matches. Review counts files using the same source as the sidebar badge and opens the review queue. Two headless tests compare destination queries and wording; live GTK navigation remains unverified.
 
 ## B4 — Up Next from Watching (Commit-061 / v6.1)
 

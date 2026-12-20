@@ -15,7 +15,8 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from .library import format_size
-from ..presentation.wording import ACTIONS, DESTINATIONS, UP_NEXT
+from ..presentation.wording import (ACTIONS, DESTINATIONS, UP_NEXT,
+                                    home_review_status, home_unwatched_status)
 from ..presentation.waiting import home_favorites_with_waiting
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
@@ -288,6 +289,8 @@ class HomePage(Gtk.ScrolledWindow):
                  on_resume_title: Callable[[dict], None] | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
                  on_toggle_watching: Callable[..., None] | None = None,
+                 on_open_unwatched: Callable[[], None] | None = None,
+                 on_open_review: Callable[[], None] | None = None,
                  session_state: object | None = None, window_active: bool = True) -> None:
         super().__init__(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         _install_home_css()
@@ -298,6 +301,8 @@ class HomePage(Gtk.ScrolledWindow):
         self._on_open_title = on_open_title
         self._on_resume_title = on_resume_title
         self._on_toggle_watching = on_toggle_watching
+        self._on_open_unwatched = on_open_unwatched
+        self._on_open_review = on_open_review
         self._session_state = session_state
         self._window_active = bool(window_active)
         self._generation = 0
@@ -696,6 +701,25 @@ class HomePage(Gtk.ScrolledWindow):
         self.summary = Gtk.Label(label="Loading library…", xalign=0, wrap=True)
         self.summary.add_css_class("dim-label")
         self.content.append(self.summary)
+        status = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
+                             min_children_per_line=1, max_children_per_line=2,
+                             column_spacing=8, row_spacing=8)
+        status.add_css_class('home-flow')
+        status.set_visible(False)
+        self.content.append(status)
+        location = self.location_id
+        def status_ready(counts):
+            unwatched, review = counts
+            if unwatched and self._on_open_unwatched:
+                library = LIBRARY_LABELS.get(location, LIBRARY_LABELS['anime'])
+                button = Gtk.Button(label=home_unwatched_status(unwatched, library))
+                button.connect('clicked', lambda *_: self._on_open_unwatched())
+                status.append(button)
+            if review and self._on_open_review:
+                button = Gtk.Button(label=home_review_status(review))
+                button.connect('clicked', lambda *_: self._on_open_review())
+                status.append(button)
+            status.set_visible(status.get_first_child() is not None)
         self._slots = {}
         self._continue_cards, self._up_next_cards = [], []
         for name in ("continue", "up_next", "recent", "pick", "favorites", "rated"):
@@ -708,6 +732,7 @@ class HomePage(Gtk.ScrolledWindow):
             if not overview['titles']:
                 self.summary.set_label("All titles: 0. Choose a library folder in Settings to get started.")
         self._load("overview", lambda repo: repo.home_overview(), overview_ready, self.content)
+        self._load('status', lambda repo: repo.home_status_counts(location), status_ready, self.content)
         self.refresh_continue()
         recent = self._recent_section(list(LIBRARY_TYPES), [])
         self._slots['recent'].append(recent)

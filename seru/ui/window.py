@@ -212,6 +212,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
             on_open_personal_favorites=self.show_personal_favorites,
             on_toggle_watching=self.toggle_title_watching,
+            on_open_unwatched=self._show_home_unwatched,
+            on_open_review=self._show_home_review,
             session_state=self.playback_backend.snapshot, window_active=self.is_active())
         self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
         self.genres_page = GenresPage(self.show_tag_page, self.database_path)
@@ -899,8 +901,18 @@ class SeruWindow(Adw.ApplicationWindow):
         self.active_view = "home"
         self._select_navigation("home")
         self.search.set_visible(True)
+        self.home_page.location_id = self.library_type
         self.home_page.reload()
         self.stack.set_visible_child_name("home")
+
+    def _show_home_unwatched(self) -> None:
+        self._end_global_search(clear_query=True)
+        self.downloads_library_page.filter_control.clear_all(notify=False)
+        self.show_collection('downloads', False)
+
+    def _show_home_review(self) -> None:
+        self._end_global_search(clear_query=True)
+        self.show_review()
 
     def show_watching(self) -> None:
         self.active_view = "watching"

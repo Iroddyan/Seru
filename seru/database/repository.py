@@ -1333,6 +1333,18 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         ).fetchone()[0])
         return cards, total
 
+    def home_status_counts(self, location_id: str) -> tuple[int, int]:
+        """Count the current Unwatched page's titles and the global review queue."""
+        location_sql, args = self._locations(location_id)
+        side_sql, side_args = self._collection_filter('downloads')
+        row = self.connection.execute(
+            f"""SELECT COUNT(DISTINCT t.title_id) FROM media_files m
+                LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                LEFT JOIN movies mv ON mv.movie_id=m.movie_id
+                JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id)
+                WHERE {location_sql} {side_sql}""", (*args, *side_args)).fetchone()
+        return int(row[0]), self.scan_issue_count()
+
     def ranked_titles(self, library_type: str | None = None,
                       limit: int | None = None) -> list[dict[str, object]]:
         """Titles with cached provider ratings, sorted highest first."""
