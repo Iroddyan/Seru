@@ -18,6 +18,13 @@ except (ImportError, ValueError):
 
 @unittest.skipUnless(HAS_DISPLAY, "App Info UI checks require a GTK display")
 class AppInfoUITests(unittest.TestCase):
+    def test_package_metadata_is_rendered_as_plain_text(self):
+        from seru.ui.app_info import _fact_row
+        row = _fact_row("License & terms", "A & B <C>")
+        self.assertFalse(row.get_use_markup())
+        self.assertEqual(row.get_title(), "License & terms")
+        self.assertEqual(row.get_subtitle(), "A & B <C>")
+
     def test_background_load_updates_main_thread_and_plain_text_rows(self):
         from seru.app_info import AppInfo, InfoField
         from seru.ui.app_info import AppInfoPage

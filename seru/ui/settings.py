@@ -170,6 +170,8 @@ class SettingsPage(Gtk.Box):
         profile.add(self._action_row("Reset Profile", self._reset_profile))
         self.profile_status = self._status_label()
         profile.add(self.profile_status)
+        self.name.connect("changed", self._profile_changed)
+        self.library_name.connect("changed", self._profile_changed)
         self.basic.add(profile)
         locations = Adw.PreferencesGroup(title=SETTINGS_GROUPS["libraries"], description=(
             "Choose a folder for each library. The unwatched folder holds new downloads in "
@@ -225,6 +227,8 @@ class SettingsPage(Gtk.Box):
         behavior.add(self._action_row("Reset Behavior", self._reset_behavior))
         self.behavior_status = self._status_label()
         behavior.add(self.behavior_status)
+        self.watch.connect("notify::active", self._behavior_changed)
+        self.startup.connect("notify::active", self._behavior_changed)
         self.basic.add(behavior)
         appearance = Adw.PreferencesGroup(title=SETTINGS_GROUPS["appearance"],
                                           description="Preview changes, then apply them to every window.")
@@ -281,6 +285,8 @@ class SettingsPage(Gtk.Box):
         self.advanced_group.add(self._action_row("Apply Advanced Settings", self._apply_advanced))
         self.advanced_group.add(self._action_row("Reset Advanced Settings", self._reset_advanced))
         self.advanced.add(self.advanced_group)
+        self.probe_metadata.connect("notify::active", self._advanced_changed)
+        self.advanced_pin.connect("changed", self._advanced_changed)
 
     def _switcher_visibility_changed(self, *_args: object) -> None:
         self.switcher_bar.set_reveal(self.switcher.get_title_visible())
@@ -378,6 +384,8 @@ class SettingsPage(Gtk.Box):
                    or theme != self.settings.data.get("theme", "system"))
         self.appearance_note.set_label("You have unapplied appearance changes." if pending
                                        else "Appearance is up to date.")
+        if hasattr(self, "basic_status"):
+            self.basic_status.set_label("Appearance has unapplied changes." if pending else "")
 
     @staticmethod
     def _status_label() -> Gtk.Label:
@@ -405,6 +413,21 @@ class SettingsPage(Gtk.Box):
     def _storage_changed(self, *_args: object) -> None:
         self.storage_status.set_label("Storage has unapplied changes.")
 
+    def _profile_changed(self, *_args: object) -> None:
+        pending = (self.name.get_text().strip() != self.settings.data.get("display_name", "") or
+                   self.library_name.get_text().strip() != self.settings.data.get("library_name", ""))
+        self.profile_status.set_label("Profile has unapplied changes." if pending else "")
+
+    def _behavior_changed(self, *_args: object) -> None:
+        pending = (self.watch.get_active() != bool(self.settings.data.get("watch_changes", True)) or
+                   self.startup.get_active() != bool(self.settings.data.get("scan_on_startup", True)))
+        self.behavior_status.set_label("Behavior has unapplied changes." if pending else "")
+
+    def _advanced_changed(self, *_args: object) -> None:
+        pending = (self.probe_metadata.get_active() != bool(self.settings.data.get("probe_metadata", True))
+                   or bool(self.advanced_pin.get_text().strip()))
+        self.pin_status.set_label("Advanced settings have unapplied changes." if pending else "")
+
     def _apply_locations(self, *_args: object) -> None:
         previous = copy.deepcopy(self.settings.data)
         try:
@@ -423,7 +446,7 @@ class SettingsPage(Gtk.Box):
             value = self.rows["unwatched"].get_text().strip()
             self.settings.set_unwatched_folder(Path(value) if value else None)
             self.settings.save()
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RuntimeError) as error:
             self.settings.data.clear()
             self.settings.data.update(previous)
             self.library_status.set_label(str(error))

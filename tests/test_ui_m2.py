@@ -104,6 +104,21 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(self.settings.library_paths("anime"), [self.root / "anime"])
         self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
 
+    def test_invalid_unwatched_home_rolls_back_all_pending_library_roots(self) -> None:
+        from copy import deepcopy
+        from seru.config.settings import Settings
+        self.settings.save()
+        original = deepcopy(self.settings.data)
+        self.dialog.rows["anime"].set_text(str(self.root / "pending-anime"))
+        self.dialog.rows["unwatched"].set_text("~seru_test_missing_user_729417/unwatched")
+        with patch.object(self.window, "_start_startup_scans") as scan:
+            self.dialog._apply_locations()
+            scan.assert_not_called()
+        self.assertEqual(self.settings.data, original)
+        self.assertTrue(self.dialog.library_status.get_label())
+        self.dialog._apply_profile()
+        self.assertEqual(Settings(self.settings.path).data["libraries"], original["libraries"])
+
     def test_library_locations_and_storage_are_in_the_library_section(self) -> None:
         self.assertTrue(self.is_inside(self.dialog.rows["anime"], self.dialog.maintenance))
         self.assertTrue(self.is_inside(self.dialog.theatre_root_row, self.dialog.maintenance))
@@ -287,6 +302,44 @@ class M2InterfaceTests(unittest.TestCase):
             scan.assert_not_called()
         self.assertEqual(self.settings.data["font"], "cantarell")
         self.assertEqual(self.settings.data["display_name"], "Updated profile")
+
+    def test_settings_feedback_changes_when_saved_values_are_edited(self) -> None:
+        self.dialog._apply_profile()
+        self.assertEqual(self.dialog.profile_status.get_label(), "Profile applied.")
+        self.dialog.name.set_text("Pending profile")
+        self.assertIn("unapplied", self.dialog.profile_status.get_label())
+        self.assertEqual(self.settings.data["display_name"], "Tester")
+        self.dialog.name.set_text("Tester")
+        self.assertEqual(self.dialog.profile_status.get_label(), "")
+        self.dialog.library_name.set_text("Pending library name")
+        self.assertIn("unapplied", self.dialog.profile_status.get_label())
+
+        self.dialog._apply_behavior()
+        self.assertEqual(self.dialog.behavior_status.get_label(), "Behavior applied.")
+        self.dialog.watch.set_active(True)
+        self.assertIn("unapplied", self.dialog.behavior_status.get_label())
+        self.assertFalse(self.settings.data["watch_changes"])
+        self.dialog.watch.set_active(False)
+        self.assertEqual(self.dialog.behavior_status.get_label(), "")
+        self.dialog.startup.set_active(True)
+        self.assertIn("unapplied", self.dialog.behavior_status.get_label())
+
+        self.dialog._apply_advanced()
+        self.assertEqual(self.dialog.pin_status.get_label(), "Advanced settings applied.")
+        self.dialog.probe_metadata.set_active(True)
+        self.assertIn("unapplied", self.dialog.pin_status.get_label())
+        self.dialog.probe_metadata.set_active(False)
+        self.assertEqual(self.dialog.pin_status.get_label(), "")
+        self.dialog.advanced_pin.set_text("123456")
+        self.assertIn("unapplied", self.dialog.pin_status.get_label())
+
+        self.dialog._apply_appearance()
+        self.assertEqual(self.dialog.basic_status.get_label(), "Appearance applied.")
+        self.dialog.theme.set_selected(2)
+        self.assertIn("unapplied", self.dialog.basic_status.get_label())
+        self.assertEqual(self.settings.data["theme"], "system")
+        self.dialog.theme.set_selected(0)
+        self.assertEqual(self.dialog.basic_status.get_label(), "")
 
     def test_library_name_profile_persists_without_changing_versioned_brand(self) -> None:
         from seru import __version__

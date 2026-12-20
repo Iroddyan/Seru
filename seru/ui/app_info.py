@@ -12,7 +12,9 @@ from ..app_info import AppInfo, read_app_info
 
 
 def _fact_row(title: str, value: str) -> Adw.ActionRow:
-    row = Adw.ActionRow(title=title, subtitle=value, use_markup=False)
+    row = Adw.ActionRow(use_markup=False)
+    row.set_title(title)
+    row.set_subtitle(value)
     row.set_subtitle_lines(0)
     return row
 

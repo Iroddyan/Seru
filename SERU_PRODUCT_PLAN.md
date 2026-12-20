@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.5 (Commit-085)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v8.6 (Commit-086)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -51,6 +51,10 @@ The existing directory regression checks were updated to expect merged counts an
 ## Commit-081 — Versioned title bar
 
 The title bar displays Seru and the running app version without the logo. The saved Library Name remains intact; its future placement is under review in Batch F. This supersedes the earlier profile-name header behavior.
+
+## F5 — Batch F verification (Commit-086 / v8.6)
+
+Display-backed checks exercise each Settings destination, including compact navigation with 150% text and focus/activation. Follow-up fixes ensure pending edits replace stale status messages, invalid folder paths roll back, and RPM facts render as plain text. The final full display-backed suite passed 506 tests with isolated data; it logged a GTK focus warning and a handled missing-TMDB-credential error. Five focused App Info and compact-navigation tests also passed with GTK warnings fatal. Normal-desktop visual and screen-reader review remains open.
 
 ## F4 — Library and Advanced polish (Commit-085 / v8.5)
 
