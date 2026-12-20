@@ -37,7 +37,7 @@ from ..database.repository import LibraryRepository
 from ..favorites import (
     MAX_RANKED, FavoritesEditError, Placement, Snapshot, add_favorite, begin_session,
     dropped_off, end_session, favorites, move_favorite, movements, name_key, remove_favorite,
-    restore_favorites,
+    restore_favorites, sessions, rank_history,
 )
 from ..metadata.genre_aliases import normalize_genres
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
@@ -442,6 +442,116 @@ def _two_line_bar(name: str, value: str, fraction: float) -> Gtk.Widget:
 # -- "This or that?" ----------------------------------------------------------------------
 
 
+class _HistoryDialog(Adw.Dialog):
+    """Read-only history, loaded independently of the ranking page."""
+
+    __gtype_name__ = "SeruFavoritesHistoryDialog"
+
+    def __init__(self) -> None:
+        super().__init__(title="Ranking History", content_width=560, content_height=620)
+        self._generation = 0
+        self._records: list[dict] = []
+        self._titles: list[str] = []
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                            margin_top=12, margin_bottom=18, margin_start=18, margin_end=18)
+        self.scroller = Gtk.ScrolledWindow(vexpand=True,
+                                           hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                           child=self.body)
+        view = Adw.ToolbarView(content=self.scroller)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        self.connect("closed", self._closed)
+        self._load()
+
+    def _closed(self, _dialog: Adw.Dialog) -> None:
+        self._generation += 1
+
+    def _load(self) -> None:
+        self._generation += 1
+        generation = self._generation
+        _clear(self.body)
+        self.body.append(_label("Loading history…", "dim-label", wrap=True))
+
+        def work() -> None:
+            try:
+                records, error = sessions(), None
+            except Exception as caught:
+                records, error = [], str(caught)
+            GLib.idle_add(self._show, generation, records, error)
+
+        _FAVORITES_WORKERS.submit(work)
+
+    def _show(self, generation: int, records: list[dict], error: str | None) -> bool:
+        if generation != self._generation:
+            return GLib.SOURCE_REMOVE
+        _clear(self.body)
+        if error is not None:
+            self.body.append(_label(f"Could not load ranking history: {error}",
+                                    "error", wrap=True))
+            retry = Gtk.Button(label="Retry", halign=Gtk.Align.START)
+            retry.connect("clicked", lambda _button: self._load())
+            self.body.append(retry)
+            return GLib.SOURCE_REMOVE
+        if not records:
+            self.body.append(_label("No history yet", "dim-label", wrap=True))
+            return GLib.SOURCE_REMOVE
+
+        self._records = records
+        names: dict[str, str] = {}
+        for record in records:
+            for title in [*(record.get("before") or []), *(record.get("after") or [])]:
+                names.setdefault(name_key(title), title)
+        self._titles = sorted(names.values(), key=str.casefold)
+        if self._titles:
+            self.body.append(_label("Rank across sessions", "heading"))
+            self.body.append(_label(
+                "Historical entries with the same name cannot be distinguished.",
+                "dim-label", "caption", wrap=True))
+            self.title_select = Gtk.DropDown.new_from_strings(self._titles)
+            self.title_select.connect("notify::selected", self._selected_title)
+            self.body.append(self.title_select)
+            self.rank_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.body.append(self.rank_list)
+            self._selected_title(self.title_select, None)
+
+        self.body.append(_label("Sessions", "heading", margin_top=8))
+        for record in records:
+            self.body.append(self._session_row(record))
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _date(record: Mapping[str, object]) -> str:
+        return str(record.get("date") or "Date unknown")
+
+    def _selected_title(self, select: Gtk.DropDown, _pspec: object) -> None:
+        _clear(self.rank_list)
+        index = select.get_selected()
+        if index >= len(self._titles):
+            return
+        for record in rank_history(self._titles[index], self._records):
+            rank = record["rank"]
+            value = ("Unavailable" if not record["available"] else
+                     f"#{rank}" if rank is not None else "Not ranked")
+            self.rank_list.append(_label(f"{self._date(record)} · {value}", wrap=True))
+
+    def _session_row(self, record: dict) -> Gtk.Widget:
+        row = Adw.ExpanderRow(title=GLib.markup_escape_text(self._date(record)))
+        if record.get("incomplete"):
+            row.set_subtitle("Older session: final ranking unavailable")
+            return row
+        entered, moved, dropped = (record[key] for key in ("entered", "moved", "dropped"))
+        row.set_subtitle(f"{len(entered)} entered · {len(moved)} moved · {len(dropped)} dropped")
+        for label, changes in (("Entered", entered), ("Moved", moved), ("Dropped", dropped)):
+            for change in changes:
+                before, after = change["before_rank"], change["after_rank"]
+                detail = (f"#{after}" if before is None else f"was #{before}" if after is None
+                          else f"#{before} → #{after}")
+                child = Adw.ActionRow(title=GLib.markup_escape_text(str(change["title"])),
+                                      subtitle=f"{label} · {detail}")
+                row.add_row(child)
+        return row
+
+
 class _PlacementDialog(Adw.Dialog):
     """Shows the title being placed beside one ranked title at a time until its rank is known."""
 
@@ -559,6 +669,10 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                                        visible=False, popover=self._build_add_popover())
         self.edit_button = Gtk.ToggleButton(label=ACTIONS["edit_ranking"].rstrip("…"), valign=Gtk.Align.CENTER)
         self.edit_button.connect("toggled", self._on_edit_toggled)
+        self.history_button = Gtk.Button(label="History", valign=Gtk.Align.CENTER,
+                                         tooltip_text="Show ranking history")
+        self.history_button.connect("clicked", lambda _button: self._open_history())
+        self.header.actions.append(self.history_button)
         self.header.actions.append(self.add_menu)
         self.header.actions.append(self.edit_button)
         column.append(self.header)
@@ -631,7 +745,14 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         start.add_css_class("suggested-action")
         start.add_css_class("pill")
         start.connect("clicked", lambda _button: self.edit_button.set_active(True))
-        self.empty.set_child(start)
+        empty_actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                                halign=Gtk.Align.CENTER)
+        empty_actions.append(start)
+        empty_history = Gtk.Button(label="History", halign=Gtk.Align.CENTER)
+        empty_history.connect("clicked", lambda _button: self._open_history())
+        empty_actions.append(empty_history)
+        self.empty_history = empty_history
+        self.empty.set_child(empty_actions)
         self.content = Gtk.Stack(vexpand=True)
         self.content.add_named(scroll, "results")
         self.content.add_named(self.empty, "empty")
@@ -664,6 +785,10 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             self.add_breakpoint(breakpoint_)
 
     # -- data ---------------------------------------------------------------------------
+
+    def _open_history(self) -> None:
+        self.history_dialog = _HistoryDialog()
+        self.history_dialog.present(self)
 
     def _load(self) -> dict[str, object]:
         with open_repository(self.database_path) as repository:

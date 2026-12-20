@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import date
 from functools import lru_cache
+from collections import defaultdict, deque
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -194,6 +196,94 @@ def _history_or_empty() -> dict[str, list[Any]]:
         return _read_history()[1]
     except (OSError, ValueError):
         return {"sessions": [], "dropped": []}
+
+
+class FavoritesHistoryError(Exception):
+    """The history cannot be displayed without misrepresenting its contents."""
+
+
+def sessions() -> list[dict[str, Any]]:
+    """Return newest-first history sessions and their entered, moved and dropped titles.
+
+    This is a read-only operation: in particular it does not trigger legacy migration.
+    Each change includes a title, old rank and new rank (either rank can be None).
+    Invalid history raises FavoritesHistoryError so the caller can display an error.
+    """
+    path = _history_path()
+    if not path.exists():
+        path = _LEGACY_HISTORY_PATH
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeError) as error:
+        raise FavoritesHistoryError(f"Could not read ranking history: {error}") from error
+    try:
+        document = json.loads(text)
+        if not isinstance(document, dict):
+            raise ValueError("expected an object")
+        records, dropped_records = document.get("sessions", []), document.get("dropped", [])
+        if not isinstance(records, list) or not isinstance(dropped_records, list):
+            raise ValueError("sessions or dropped is not a list")
+        if not all(isinstance(item, dict) and isinstance(item.get("entry"), dict)
+                   and item["entry"].get("title") for item in dropped_records):
+            raise ValueError("a dropped entry is invalid")
+        result = []
+        for record in records:
+            if not isinstance(record, dict):
+                raise ValueError("a session is not an object")
+            before, after = record.get("before"), record.get("after")
+            if not (isinstance(before, list)
+                    and (after is None and "after" not in record or isinstance(after, list))
+                    and all(isinstance(title, str) and _title_key(title)
+                            for title in before + (after or []))):
+                raise ValueError("a session has invalid ranking titles")
+            if after is None:
+                # Older accepted files may contain just a before-state. The after-state
+                # cannot be inferred, so preserve the session without inventing changes.
+                result.append({**deepcopy(record), "after": None, "incomplete": True,
+                               "entered": [], "moved": [], "dropped": []})
+                continue
+            # Match repeated names by occurrence so no historical title disappears.
+            old = defaultdict(deque)
+            for rank, title in enumerate(before, 1):
+                old[_title_key(title)].append((rank, title))
+            entered, moved = [], []
+            for rank, title in enumerate(after, 1):
+                occurrences = old[_title_key(title)]
+                previous = occurrences.popleft()[0] if occurrences else None
+                change = {"title": title, "before_rank": previous, "after_rank": rank}
+                if previous is None:
+                    entered.append(change)
+                elif previous != rank:
+                    moved.append(change)
+            dropped = sorted(
+                ({"title": title, "before_rank": rank, "after_rank": None}
+                 for occurrences in old.values() for rank, title in occurrences),
+                key=lambda change: change["before_rank"])
+            result.append({**deepcopy(record), "incomplete": False, "entered": entered,
+                           "moved": moved, "dropped": dropped})
+        return list(reversed(result))
+    except (ValueError, TypeError) as error:
+        raise FavoritesHistoryError(f"Ranking history is invalid: {error}") from error
+
+
+def rank_history(title: str, history: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Return the title's rank after each session, newest first; None means unranked.
+
+    A previously loaded sessions() result may be provided to avoid reading the file again.
+    Historical title-only records cannot distinguish entries with the same name.
+    """
+    key = _title_key(title)
+    if not key:
+        return []
+    records = sessions() if history is None else history
+    return [{"id": record.get("id"), "date": record.get("date", ""),
+             "available": record.get("after") is not None,
+             "rank": next((rank for rank, candidate in enumerate(record["after"], 1)
+                           if _title_key(candidate) == key), None)
+             if record.get("after") is not None else None}
+            for record in records]
 
 
 def begin_session() -> None:
