@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
+from ..database.search import search_title_cards
 from .library_cards import poster_card
 from .library_data import open_repository
 from .library_gi import Adw, GLib, Gtk
@@ -37,7 +38,7 @@ class GlobalSearchPage(Gtk.Box):
                                 margin_end=18, margin_bottom=18)
         scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.grid)
         self.empty = Adw.StatusPage(icon_name="system-search-symbolic", title="No matching titles",
-                                    description="Try a different search.")
+                                    description="Search by title, genre, studio, or release year.")
         self.content = Gtk.Stack(vexpand=True)
         self.content.add_named(scroll, "results")
         self.content.add_named(self.empty, "empty")
@@ -52,9 +53,8 @@ class GlobalSearchPage(Gtk.Box):
         def work():
             try:
                 with open_repository(self.database_path) as repository:
-                    rows = repository._title_cards(side=None)
-                return ([row for row in rows if needle in str(row.get("title", "")).casefold()
-                         or needle in str(row.get("title_key", "")).casefold()], None)
+                    rows = search_title_cards(repository, needle)
+                return (rows, None)
             except Exception as error:
                 return ([], str(error))
 
@@ -72,7 +72,7 @@ class GlobalSearchPage(Gtk.Box):
                 return
             self.header.subtitle.set_label(f"{len(rows)} title{'s' if len(rows) != 1 else ''}")
             self.empty.set_title("No matching titles")
-            self.empty.set_description("Try a different search.")
+            self.empty.set_description("Search by title, genre, studio, or release year.")
             for row in rows:
                 self.grid.append(poster_card(row, self.on_open, self.on_favorites))
             self.content.set_visible_child_name("results" if rows else "empty")
