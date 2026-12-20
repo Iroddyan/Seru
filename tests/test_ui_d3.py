@@ -58,6 +58,23 @@ class D3InterfaceTests(unittest.TestCase):
         page.reload(); self.wait(lambda: not page._pending)
         return page
 
+    def test_pick_survives_reload_and_continue_refresh_is_independent(self):
+        self.index('First', position=None)
+        self.index('Second', position=None)
+        page = HomePage(self.f.database); self.pages.append(page)
+        page._pick_side = 'preferred'
+        page.reload(); self.wait(lambda: not page._pending)
+        original = page._pick['anime_id']
+        page.reload(); self.wait(lambda: not page._pending)
+        self.assertEqual(page._pick['anime_id'], original)
+        with patch('seru.ui.home.dashboard_task', wraps=__import__(
+                'seru.ui.home', fromlist=['dashboard_task']).dashboard_task) as task:
+            page.refresh_continue(); self.wait(lambda: not page._pending)
+            self.assertEqual(task.call_count, 1)
+        self.assertEqual(page._pick['anime_id'], original)
+        page._roll_pick(); self.wait(lambda: not page._pending)
+        self.assertNotEqual(page._pick['anime_id'], original)
+
     def test_empty_one_seven_and_missing_backdrop(self):
         page = self.home()
         self.assertFalse(page._slots['continue'].get_visible())

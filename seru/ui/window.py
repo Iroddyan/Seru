@@ -2011,12 +2011,12 @@ class SeruWindow(Adw.ApplicationWindow):
         home = getattr(self, "home_page", None)
         if home is not None:
             home.set_playback_snapshot(snapshot, window_active=active)
-            if self.active_view == "home":
-                home.reload()
+            if self.active_view == "home" and snapshot.state == "ended":
+                home.refresh_continue()
         watching = getattr(self, "watching_page", None)
         if watching is not None:
             watching.set_playback_snapshot(snapshot, window_active=active)
-            if self.active_view == "watching":
+            if self.active_view == "watching" and snapshot.state == "ended":
                 watching.reload()
         collections = getattr(self, "collections_page", None)
         if collections is not None:
@@ -2033,15 +2033,9 @@ class SeruWindow(Adw.ApplicationWindow):
         home = getattr(self, "home_page", None)
         if home is not None:
             home.set_playback_snapshot(snapshot, window_active=active)
-            if self.active_view == "home":
-                home.reload()
         watching = getattr(self, "watching_page", None)
         if watching is not None:
-            watching.set_playback_snapshot(snapshot, window_active=active)
-            if self.active_view == "watching":
-                watching.reload()
+            watching.set_playback_snapshot(snapshot, window_active=active, refresh=False)
         collections = getattr(self, "collections_page", None)
         if collections is not None:
             collections.set_playback_snapshot(snapshot, window_active=active)
-            if self.stack.get_visible_child_name() == "collections":
-                collections.reload(self.search.get_text())

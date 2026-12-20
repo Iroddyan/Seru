@@ -440,7 +440,7 @@ class HomePage(Gtk.ScrolledWindow):
         section.append(controls)
         self._pick_result = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         section.append(self._pick_result)
-        self._roll_pick()
+        self._roll_pick(keep_current=True)
         return section
 
     def _on_pick_filter_changed(self, library: str | None) -> None:
@@ -452,11 +452,16 @@ class HomePage(Gtk.ScrolledWindow):
             self._pick_side = side
             self._roll_pick()
 
-    def _roll_pick(self) -> None:
+    def _roll_pick(self, *, keep_current: bool = False) -> None:
         previous = int(self._pick["anime_id"]) if self._pick else None
+        previous_identity = (str(self._pick["library_type"]), str(self._pick["title_key"])) if self._pick else None
         library, side = self._pick_filter, self._pick_side
         def query(repository):
-            card = repository.home_random_title(library, previous, side)
+            card = repository.home_title_card(previous, side) if keep_current and previous is not None else None
+            if card and (str(card["library_type"]), str(card["title_key"])) != previous_identity:
+                card = None
+            if card is None:
+                card = repository.home_random_title(library, previous, side)
             facts = None
             if card:
                 card["rating"] = repository.home_title_rating(int(card["anime_id"]))
@@ -599,6 +604,20 @@ class HomePage(Gtk.ScrolledWindow):
             section.append(row)
         return section
 
+    def refresh_continue(self) -> None:
+        """Refresh playback-dependent content without rebuilding the dashboard."""
+        slot = getattr(self, "_slots", {}).get("continue")
+        if slot is None:
+            return
+        def ready(cards):
+            while child := slot.get_first_child():
+                slot.remove(child)
+            slot.set_visible(bool(cards))
+            if cards:
+                slot.append(self._continue_section(cards))
+        self._load("continue", lambda repo: repo.continue_titles(
+            7, session_state=self._session_state, window_active=self._window_active), ready, slot)
+
     def reload(self) -> None:
         self.stop()
         self._clear()
@@ -624,13 +643,7 @@ class HomePage(Gtk.ScrolledWindow):
             if not overview['titles']:
                 self.summary.set_label("All titles: 0. Choose a library folder in Settings to get started.")
         self._load("overview", lambda repo: repo.home_overview(), overview_ready, self.content)
-        def continue_ready(cards):
-            if cards:
-                self._slots['continue'].append(self._continue_section(cards))
-                self._slots['continue'].set_visible(True)
-        self._load("continue", lambda repo: repo.continue_titles(
-            7, session_state=self._session_state, window_active=self._window_active),
-            continue_ready, self._slots['continue'])
+        self.refresh_continue()
         recent = self._recent_section(list(LIBRARY_TYPES), [])
         self._slots['recent'].append(recent)
         self._slots['recent'].set_visible(True)

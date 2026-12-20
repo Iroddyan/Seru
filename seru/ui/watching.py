@@ -226,11 +226,12 @@ class WatchingPage(Gtk.Box):
         if hasattr(self, "picker"):
             self.picker.close()
 
-    def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None) -> None:
+    def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None,
+                              refresh: bool = True) -> None:
         self._session_state = snapshot
         if window_active is not None:
             self._window_active = bool(window_active)
-        if self.records and not self._closed:
+        if refresh and self.records and not self._closed:
             for entry in self.records:
                 data = entry["snapshot"]
                 entry["next_action"] = next_action(data, entry.get("watch_files", ()),
