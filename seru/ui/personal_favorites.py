@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
 from pathlib import Path
@@ -60,6 +61,7 @@ GENRE_ROWS = 8
 STUDIO_ROWS = 3
 CHOICE_W, CHOICE_H = 280, 160   # artwork size in the "This or that?" dialog
 BELOW_NAMES = 3           # titles named in the "below 1080p" note
+_FAVORITES_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="SeruFavorites")
 
 # Resolution labels as LibraryRepository.home_title_facts reports them, best first.
 _RESOLUTION_ORDER = ("2160p", "1440p", "1080p", "720p", "480p", "360p")
@@ -525,6 +527,12 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.set_size_request(320, 240)
         self._editing = False
         self._has_entries = False
+        self._has_starred = False
+        self._all_missing = False
+        self._loading = False
+        self._load_error = False
+        self._generation = 0
+        self._picker_generation = 0
         self._ranked_count = 0
         self._card_faces: dict[int, tuple[str, object, str]] = {}  # title, art, facts by rank
         self._available_cards: list[dict[str, object]] = []
@@ -553,7 +561,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                             hexpand=True, vexpand=True)
         self.tiles = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-            min_children_per_line=2, max_children_per_line=4,
+            min_children_per_line=1, max_children_per_line=4,
             row_spacing=12, column_spacing=12,
             hexpand=True, valign=Gtk.Align.START,
         )
@@ -607,7 +615,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.empty = Adw.StatusPage(
             icon_name="starred-symbolic",
             title="No Personal Favorites yet",
-            description="Choose Start Ranking to add titles to your ranking, or star a title on its page.",
+            description="Choose Start Ranking to order titles. Starring a title on its page saves it as an Honorable Mention without assigning a rank.",
         )
         start = Gtk.Button(label="Start Ranking", halign=Gtk.Align.CENTER)
         start.add_css_class("suggested-action")
@@ -617,6 +625,16 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.content = Gtk.Stack(vexpand=True)
         self.content.add_named(scroll, "results")
         self.content.add_named(self.empty, "empty")
+        loading = Adw.StatusPage(title="Loading Personal Favorites…")
+        spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.CENTER)
+        loading.set_child(spinner)
+        self.content.add_named(loading, "loading")
+        self.error = Adw.StatusPage(icon_name="dialog-warning-symbolic",
+                                    title="Personal Favorites could not be loaded")
+        retry = Gtk.Button(label="Retry", halign=Gtk.Align.CENTER)
+        retry.connect("clicked", lambda _button: self.reload())
+        self.error.set_child(retry)
+        self.content.add_named(self.error, "error")
         self.toasts = Adw.ToastOverlay()
         self.toasts.set_child(self.content)
         self.set_child(self.toasts)
@@ -664,10 +682,34 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
     def reload(self) -> None:
         # The ranking is a hand-edited file; drop the cache so edits show without a restart.
         favorites.cache_clear()
-        self._edit_widgets.clear()
         entries = favorites()
+        self._generation += 1
+        generation = self._generation
+        self._loading = True
+        self._load_error = False
+        self.content.set_visible_child_name("loading")
+
+        def work() -> None:
+            try:
+                data, error = self._load(), None
+            except Exception as caught:
+                data, error = None, str(caught)
+            GLib.idle_add(self._loaded, generation, entries, data, error)
+
+        _FAVORITES_WORKERS.submit(work)
+
+    def _loaded(self, generation: int, entries: list[dict[str, object]],
+                data: dict[str, object] | None, error: str | None) -> bool:
+        if generation != self._generation:
+            return GLib.SOURCE_REMOVE
+        self._loading = False
+        if error is not None or data is None:
+            self._load_error = True
+            self.error.set_description(error or "Please try again.")
+            self.content.set_visible_child_name("error")
+            return GLib.SOURCE_REMOVE
+        self._edit_widgets.clear()
         self._ranked_count = len(entries)
-        data = self._load()
         cards: list[dict[str, object]] = data["cards"]  # type: ignore[assignment]
         extras: dict[int, dict[str, object]] = data["extras"]  # type: ignore[assignment]
         starred: list[dict[str, object]] = data["starred"]  # type: ignore[assignment]
@@ -725,7 +767,27 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
         self.summary_label.set_label(self._summary(len(first_entry), missing, cards))
         self._has_entries = bool(first_entry)
+        self._has_starred = bool(starred)
+        if not first_entry and starred:
+            self.rank_hint.set_label(
+                "Stars save titles as Honorable Mentions without ranking them. Choose Edit "
+                "ranking, then Add to ranking on a title, or Add Title… to start your list.")
+        elif first_entry and missing == len(first_entry):
+            self.rank_hint.set_label(
+                "Your ranked titles are not in the library. Check their names or add their "
+                "files and refresh. Stars save Honorable Mentions separately from the ranking.")
+        else:
+            self.rank_hint.set_label(
+                "Nothing is ranked yet. Use Add Title… above, or Add to ranking on a starred "
+                "title below. Stars save Honorable Mentions without ranking them.")
+        self._all_missing = bool(first_entry) and missing == len(first_entry)
         self._sync_edit_mode()
+        return GLib.SOURCE_REMOVE
+
+    def stop(self) -> None:
+        """Discard callbacks from work still running as the window closes."""
+        self._generation += 1
+        self._picker_generation += 1
 
     def _opener(self, card: Mapping[str, object]) -> Callable[[], None]:
         # Open on the side (watched or unwatched) the tile describes, as Home does.
@@ -757,8 +819,11 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         for widget in self._edit_widgets:
             widget.set_visible(self._editing)
         self.add_menu.set_visible(self._editing)
-        self.rank_hint.set_visible(self._editing and not self._has_entries)
-        showing = self._has_entries or self._editing
+        self.rank_hint.set_visible((not self._has_entries and (self._editing or self._has_starred))
+                                   or self._all_missing)
+        if self._loading or self._load_error:
+            return
+        showing = self._has_entries or self._has_starred or self._editing
         self.content.set_visible_child_name("results" if showing else "empty")
 
     def _edit_controls(self, position: int, rank: int, title: str, total: int,
@@ -1026,11 +1091,12 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.add_search.connect("search-changed", lambda _entry: self.add_list.invalidate_filter())
         self.add_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.add_list.set_filter_func(self._add_row_visible)
-        self.add_list.set_placeholder(_label("No unranked titles match.", "dim-label",
-                                             margin_top=12, margin_bottom=12))
+        self.add_placeholder = _label("No unranked titles match.", "dim-label",
+                                      margin_top=12, margin_bottom=12)
+        self.add_list.set_placeholder(self.add_placeholder)
         self.add_list.connect("row-activated", self._on_add_row)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                      min_content_height=300, min_content_width=360,
+                                      min_content_height=300, min_content_width=240,
                                       child=self.add_list)
         self.add_rank = Gtk.SpinButton(
             adjustment=Gtk.Adjustment(value=1, lower=1, upper=MAX_RANKED,
@@ -1043,7 +1109,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.add_compare = Gtk.ToggleButton(label=ACTIONS["compare_titles"], group=typed, hexpand=True)
         self.add_compare.connect(
             "toggled", lambda toggle: rank_row.set_visible(not toggle.get_active()))
-        modes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        modes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         modes.add_css_class("linked")
         modes.append(typed)
         modes.append(self.add_compare)
@@ -1052,6 +1118,12 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         box.append(modes)
         box.append(rank_row)
         box.append(self.add_search)
+        self.picker_status = _label("", "dim-label", wrap=True)
+        box.append(self.picker_status)
+        self.picker_retry = Gtk.Button(label="Retry", halign=Gtk.Align.START, visible=False)
+        self.picker_retry.connect("clicked", lambda _button:
+                                  self._fill_add_list(self.add_popover, reset_search=False))
+        box.append(self.picker_retry)
         box.append(scroller)
         popover = Gtk.Popover(child=box)
         popover.connect("show", self._fill_add_list)
@@ -1069,19 +1141,46 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                         titles.setdefault(str(item["title"]).casefold(), str(item["title"]))
         return sorted(titles.values(), key=str.casefold)
 
-    def _fill_add_list(self, _popover: Gtk.Popover) -> None:
+    def _fill_add_list(self, _popover: Gtk.Popover, reset_search: bool = True) -> None:
+        self._picker_generation += 1
+        generation = self._picker_generation
         _clear(self.add_list)
-        for title in self._unranked_titles():
+        self.add_placeholder.set_label("")
+        self.picker_status.set_label("Loading titles…")
+        self.picker_retry.set_visible(False)
+        last = self._next_place()
+        self.add_rank.get_adjustment().configure(last, 1, last, 1, 5, 0)
+        if reset_search:
+            self.add_search.set_text("")
+        self.add_search.grab_focus()
+
+        def work() -> None:
+            try:
+                titles, error = self._unranked_titles(), None
+            except Exception as caught:
+                titles, error = [], str(caught)
+            GLib.idle_add(self._add_list_loaded, generation, titles, error)
+
+        _FAVORITES_WORKERS.submit(work)
+
+    def _add_list_loaded(self, generation: int, titles: list[str], error: str | None) -> bool:
+        if generation != self._picker_generation:
+            return GLib.SOURCE_REMOVE
+        if error is not None:
+            self.picker_status.set_label(f"Could not load titles: {error}")
+            self.picker_retry.set_visible(True)
+            return GLib.SOURCE_REMOVE
+        self.picker_status.set_label("")
+        self.add_placeholder.set_label("No unranked titles match.")
+        for title in titles:
             row = Gtk.ListBoxRow(child=_label(
                 title, xalign=0, margin_top=6, margin_bottom=6, margin_start=10, margin_end=10,
                 ellipsize=Pango.EllipsizeMode.END))
             row.favorite_title = title  # type: ignore[attr-defined]
             row.favorite_key = title.casefold()  # type: ignore[attr-defined]
             self.add_list.append(row)
-        last = self._next_place()
-        self.add_rank.get_adjustment().configure(last, 1, last, 1, 5, 0)
-        self.add_search.set_text("")
-        self.add_search.grab_focus()
+        self.add_list.invalidate_filter()
+        return GLib.SOURCE_REMOVE
 
     def _add_row_visible(self, row: Gtk.ListBoxRow) -> bool:
         needle = self.add_search.get_text().strip().casefold()

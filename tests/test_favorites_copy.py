@@ -10,18 +10,23 @@ class FavoritesCopyTests(unittest.TestCase):
     def test_ranking_alone_controls_empty_state_outside_editing(self):
         from seru.ui.personal_favorites import PersonalFavoritesPage
 
-        for ranked, editing, expected in ((False, False, "empty"),
-                                         (False, True, "results"),
-                                         (True, False, "results"),
-                                         (True, True, "results")):
-            with self.subTest(ranked=ranked, editing=editing):
+        for ranked, starred, editing, missing, expected in (
+                (False, False, False, False, "empty"),
+                (False, True, False, False, "results"),
+                (False, False, True, False, "results"),
+                (True, False, False, True, "results"),
+                (True, False, True, False, "results")):
+            with self.subTest(ranked=ranked, starred=starred, editing=editing):
                 page = SimpleNamespace(
                     _has_entries=ranked, _editing=editing, _edit_widgets=[Mock()],
+                    _has_starred=starred, _all_missing=missing,
+                    _loading=False, _load_error=False,
                     add_menu=Mock(), rank_hint=Mock(), content=Mock())
                 PersonalFavoritesPage._sync_edit_mode(page)
                 page.content.set_visible_child_name.assert_called_once_with(expected)
                 page.add_menu.set_visible.assert_called_once_with(editing)
-                page.rank_hint.set_visible.assert_called_once_with(editing and not ranked)
+                page.rank_hint.set_visible.assert_called_once_with(
+                    (not ranked and (editing or starred)) or missing)
 
     def test_guidance_names_the_actual_ranking_controls(self):
         source = Path(__file__).resolve().parents[1] / "seru/ui/personal_favorites.py"

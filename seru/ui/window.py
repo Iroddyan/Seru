@@ -2009,6 +2009,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.global_search_page.cancel()
         self.watching_page.stop()
         self.home_page.stop()
+        self.personal_favorites_page.stop()
         self.statistics_page.stop()
         self.years_page.stop()
         self.collections_page.stop()
