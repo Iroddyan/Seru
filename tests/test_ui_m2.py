@@ -124,6 +124,13 @@ class M2InterfaceTests(unittest.TestCase):
         self.dialog.set_visible_page(self.dialog.maintenance)
         self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
 
+    def test_about_is_available_in_settings_navigation(self) -> None:
+        self.dialog.set_visible_page(self.dialog.about)
+        self.pump()
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.about)
+        self.assertEqual(self.dialog.sections.get_page(self.dialog.about).get_title(), "About")
+        self.assertEqual(self.dialog.about.creator_row.get_title(), "Iroddyan Waykins")
+
     def test_settings_row_can_be_focused_and_activated(self) -> None:
         self.window.show_library()
         row = self.window.navigation_rows["settings"]

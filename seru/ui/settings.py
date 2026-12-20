@@ -15,6 +15,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
 from ..presentation.fonts import DEFAULT_FONT_KEY, bundled_fonts
 from ..presentation.wording import ACTIONS, DESTINATIONS, SETTINGS_GROUPS
+from .about import AboutPage
 from .appearance import apply_appearance
 from .page_header import PageHeader
 
@@ -114,6 +115,8 @@ class SettingsPage(Gtk.Box):
         self.maintenance = Adw.PreferencesPage(title="Library", icon_name="folder-symbolic")
         self.add_settings_section(self.maintenance, "maintenance", "Library", "folder-symbolic")
         self.add_settings_section(self.advanced, "advanced", "Advanced", "applications-engineering-symbolic")
+        self.about = AboutPage()
+        self.add_settings_section(self.about, "about", "About", "help-about-symbolic")
         profile = Adw.PreferencesGroup(
             title=SETTINGS_GROUPS["profile"],
             description="Library Name is saved for future use and is not currently displayed elsewhere.")
