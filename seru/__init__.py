@@ -1,4 +1,4 @@
 """Seru, a native GNOME library manager for a local anime collection."""
 
 APP_ID = "com.iroddyan.Seru"
-__version__ = "5.4"
+__version__ = "5.5"

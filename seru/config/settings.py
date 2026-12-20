@@ -139,8 +139,16 @@ class Settings:
         return unwatched.parent.parent if unwatched is not None else None
 
     def set_theatre_root(self, path: Path | None) -> None:
-        """Save an optional explicit root; None restores the inferred default."""
-        self.data["theatre_root"] = str(path.expanduser()) if path is not None else ""
+        """Validate an explicit storage folder; None restores the inferred default."""
+        if path is None:
+            self.data["theatre_root"] = ""
+            return
+        folder = path.expanduser().resolve()
+        if not folder.is_dir():
+            raise ValueError("Choose an existing folder for Theatre Root.")
+        if not os.access(folder, os.R_OK | os.X_OK):
+            raise ValueError("Theatre Root must be readable and accessible.")
+        self.data["theatre_root"] = str(folder)
 
     def unwatched_paths(self, library_type: str) -> list[Path]:
         """The unwatched roots that belong to one library, whether or not they exist yet.

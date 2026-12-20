@@ -35,8 +35,10 @@ def _pin_matches(pin: str, stored: str) -> bool:
 
 class LocationRow(Adw.ActionRow):
     """A pending library path, with an explicit editable overflow control."""
-    def __init__(self, title: str, value: str, choose: object) -> None:
+    def __init__(self, title: str, value: str, choose: object,
+                 *, empty_subtitle: str = "Not set") -> None:
         super().__init__(title=title, use_markup=False)
+        self.empty_subtitle = empty_subtitle
         self.entry = Gtk.Entry(hexpand=True, placeholder_text="Folder path")
         self.entry.connect("changed", self._changed)
         choose_button = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
@@ -67,7 +69,7 @@ class LocationRow(Adw.ActionRow):
 
     def _changed(self, _entry: Gtk.Entry) -> None:
         value = self.entry.get_text()
-        self.set_subtitle(value or "Not set")
+        self.set_subtitle(value or self.empty_subtitle)
         self.reset_button.set_sensitive(bool(value))
 
     def get_text(self) -> str:
@@ -142,6 +144,18 @@ class SettingsPage(Gtk.Box):
         locations.add(self._action_row("Apply Libraries", self._apply_locations))
         locations.add(self._action_row("Reset Libraries", self._reset_locations))
         self.basic.add(locations)
+        storage = Adw.PreferencesGroup(title="Storage Statistics", description=(
+            "Choose the folder Statistics measures. Leave Theatre Root blank to use the "
+            "folder two levels above Unwatched Folder. Changes apply when you next open Statistics."))
+        self.theatre_root_row = LocationRow(
+            "Theatre Root", str(settings.data.get("theatre_root") or ""),
+            lambda button: self._choose_folder(button, "theatre_root"),
+            empty_subtitle="Automatic (from Unwatched Folder)")
+        storage.add(self.theatre_root_row)
+        storage.add(self._action_row("Apply Storage", self._apply_storage))
+        self.storage_status = Gtk.Label(xalign=0, wrap=True)
+        storage.add(self.storage_status)
+        self.basic.add(storage)
         behavior = Adw.PreferencesGroup(title="Behavior")
         self.watch = Adw.SwitchRow(title="Watch for Changes", subtitle="Monitor folders while Seru is open.")
         self.watch.set_active(bool(settings.data.get("watch_changes", True)))
@@ -342,7 +356,8 @@ class SettingsPage(Gtk.Box):
         self.basic_status.set_label("Library locations applied.")
 
     def _choose_folder(self, _button: Gtk.Button, kind: str) -> None:
-        label = {"movies_animated": "Animated Movies", "unwatched": "Unwatched"}.get(
+        label = {"movies_animated": "Animated Movies", "unwatched": "Unwatched",
+                 "theatre_root": "Theatre Root"}.get(
             kind) or LIBRARY_LABELS[kind]
         chooser = Gtk.FileChooserNative(title=f"Choose {label} folder",
                                         action=Gtk.FileChooserAction.SELECT_FOLDER)
@@ -351,10 +366,29 @@ class SettingsPage(Gtk.Box):
             if response_id == Gtk.ResponseType.ACCEPT:
                 selected = dialog.get_file()
                 if selected and selected.get_path():
-                    self.rows[kind].set_text(selected.get_path())
+                    row = self.theatre_root_row if kind == "theatre_root" else self.rows[kind]
+                    row.set_text(selected.get_path())
             dialog.destroy()
         chooser.connect("response", response)
         chooser.show()
+
+    def _apply_storage(self, *_args: object) -> None:
+        previous = copy.deepcopy(self.settings.data)
+        try:
+            value = self.theatre_root_row.get_text().strip()
+            self.settings.set_theatre_root(Path(value) if value else None)
+            self.settings.save()
+        except (OSError, ValueError, RuntimeError) as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
+            self.storage_status.set_label(f"Could not apply storage settings: {error}")
+            return
+        self.theatre_root_row.set_text(str(self.settings.data.get("theatre_root") or ""))
+        root = self.settings.theatre_root()
+        self.storage_status.set_label(
+            f"Storage settings applied. Statistics will measure {root}." if root else
+            "Storage settings applied. Choose an Unwatched Folder to infer the Theatre Root.")
+        self.on_saved("storage")
 
     def _apply_profile(self, *_args: object) -> None:
         self.settings.data["display_name"] = self.name.get_text().strip()

@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v5.4 (Commit-054)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v5.5 (Commit-055)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -36,6 +36,12 @@ The Favorites page and picker measurements call the actual `_load` and `_unranke
 
 **Automated verification:** 307 tests total; 225 passed and 82 skipped locally (79 display-dependent interface tests and 3 unavailable image-loader checks). Five new benchmark tests cover committed-WAL snapshots, read-only source connections, missing-source refusal, copy-only repository paths, source preservation, nonempty ranking/progress results, query write rejection, and invalid repeat counts. A separate headless check covers the four ranked/editing states using mocked widgets. Live GTK rendering remains unverified; real media was only checked for availability, not played or modified.
 
+## A5 — Theatre root control in Settings (Commit-055 / v5.5)
+
+Added a **Storage Statistics** group under **Settings → Basic** with a Theatre Root folder chooser, a clear-to-automatic state, and an Apply Storage action. Explicit roots are expanded, normalized, and must be existing readable directories. Saving an invalid path or a failed write leaves prior settings intact and reports the error. Clearing the row stores the empty override, so `Settings.theatre_root()` falls back to the inferred path two levels above Unwatched Folder. Statistics reads the new setting whenever it opens; when no root can be inferred, its message points users to the new control.
+
+Automated coverage was added for validation, normalization, persistence, clear/fallback, failed-save rollback, and keeping unrelated settings untouched. The suite was not run locally during this change. Live GTK interaction remains unverified. Manual check: choose an existing folder and apply; Statistics should report/scan that folder on its next open. Clear Theatre Root and apply; the row should show Automatic and Statistics should use the inferred root. A file or missing path should be rejected without replacing the saved setting.
+
 ## Product direction and baseline
 
 Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations under the user's December 16 decision. Existing Animated Movies folders remain supported as additional Movies roots; this does not authorize an automatic global migration. Anime remains its own library, including Anime films. Celluloid remains the external player. Online metadata and artwork are optional to core browsing and indexing.
@@ -61,7 +67,7 @@ Baseline verification passed 18 tests, integrity checks, and 30 UI-module import
 | --- | --- |
 | Applied | M1 design foundations; M2 wording, fonts, navigation, and Settings maintenance; M3 shared title-card rules; M4 explicit Watching membership; M5 organization safeguards and file corrections; M7 Years, Personal Favorites migration, and watcher recovery; D1 visual foundations, D2 navigation/structure, and D3 Home/Watching/Statistics with the focused Cartoons prerequisite; Commit-037 canon episode coverage for Naruto and Naruto: Shippuden; Commit-041 single-session Celluloid playback; Handoff 03's shared watch-state model in Commit-042 / v4.2, refined in Commit-048 / v4.8 to select the first unwatched file and expose Watched/Unwatched sides; Handoff 04's detail-page restyle in Commit-043 / v4.3 with hero refinements in Commit-047 / v4.7 and Commit-048 / v4.8; Handoff 05 library sorting and filters in Commit-046 / v4.6; Handoff 06 storage statistics/history in Commit-049 / v4.9; and Handoff 07 cached and manual movie collections in Commit-050 / v5.0. The TMDB 404 and terminal-shutdown follow-up was also implemented. |
 | Superseded | The historical folder-driven Watching proposal was replaced by explicit user-managed membership. The former exclusion of true resume tracking was superseded by the December 16 progress request. The series-only Cartoons / Animated Movies split was superseded by the later December 16 decision to keep non-Anime animated films and cartoon compilations together in Cartoons. |
-| Pending | A Settings control for the `theatre_root` override is a separate follow-up; a year-correction interface remains proposed and outside completed M7 scope. |
+| Pending | A year-correction interface remains proposed and outside completed M7 scope. |
 | Suggested, not yet approved | Other additions identified below remain proposals unless separately agreed. File-level classification corrections are included in M5. |
 
 The implemented redesign follows the D1–D3 scopes: system accent colors, the four existing bundled fonts, shared card rules and consolidated navigation. Home now has a saved-item Continue hero; the original hardcoded purple palette and alternative font proposals were not adopted. Historical validation counts below describe the checks run at the time, not a fresh test result.
@@ -77,13 +83,13 @@ The earlier M1–M7 and D1–D3 cycles are complete. The current handoff pack co
 | 06 | Filesystem storage tree and daily history | Cold walk measured 25.9 seconds before implementation; completed walker measured 24.0 seconds and matched `du --apparent-size` on Main and Sub | Complete — Commit-049 / v4.9 |
 | 07 | Automatic and manual movie collections | Handoff 03 watch state and next action; verify expected cached TMDB groups without network calls | Complete — Commit-050 / v5.0 |
 
-The `theatre_root` setting is configurable in `settings.json` and otherwise inferred as the parent of the parent of `unwatched_folder`. Its Settings page control is intentionally a separate follow-up, as Handoff 06 defers that UI. Each numbered commit updates the app version using the established `Commit-NNN` mapping.
+The `theatre_root` setting is configurable under Settings → Basic → Storage Statistics and otherwise inferred as the parent of the parent of `unwatched_folder`. Commit-055 added a folder chooser, validation, persistent apply action, and clearing behavior that restores the inferred root. Each numbered commit updates the app version using the established `Commit-NNN` mapping.
 
 ### Handoff 06 — Storage statistics and daily history — Complete in Commit-049 / v4.9
 
 Statistics retains its existing indexed-media sections and adds a separate read-only, depth-limited tree for the full Theatre root. Hidden files and every extension count toward apparent bytes; symlinked directories are skipped; deeper descendants aggregate at the third visible level. Rows expand, show share of parent, size, file count, and a 7/30/90-day change for each direct Theatre child. Trash(Bin) is labeled Reclaimable. A worker reports scan progress and supports cancellation. Opening Statistics reuses cached history unless the last complete snapshot is more than 24 hours old; app startup does not launch a storage scan.
 
-Schema version 8 adds `storage_snapshots` to durable `user.db`, with one row per local calendar day and same-day replacement. Each payload records tree nodes, filesystem capacity/free bytes, and indexed title/episode counts by library. The Statistics view includes one Theatre-total sparkline and displays “Not enough history yet” until it has two samples. The `theatre_root` Settings control remains a separately tracked follow-up.
+Schema version 8 adds `storage_snapshots` to durable `user.db`, with one row per local calendar day and same-day replacement. Each payload records tree nodes, filesystem capacity/free bytes, and indexed title/episode counts by library. The Statistics view includes one Theatre-total sparkline and displays “Not enough history yet” until it has two samples.
 
 **Verification:** 294 tests total; 212 passed and 82 display-dependent GTK tests were skipped without a display. The schema-7 migration was applied only to a temporary copy of the real `user.db`; all existing rows remained intact, and the live database stayed at schema 7. The full Theatre walk took 24.0 seconds for 849 directories and 7,759 files; `Main` and `Sub` byte totals exactly matched `du --apparent-size`. A display-backed check of row interaction, scan responsiveness, and Cancel remains outstanding.
 

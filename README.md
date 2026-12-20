@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v5.4** (Commit-054).
+Current version: **v5.5** (Commit-055).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -204,7 +204,7 @@ Commit-048 verification: **284 tests total; 202 passed and 82 display-dependent 
 
 Statistics keeps the existing index-based figures clearly labeled as indexed media and adds a separate expandable storage tree for the configured Theatre root. The read-only walker includes hidden files and all file types, skips symlinked directories, aggregates paths below the visible depth, and reports each folder's apparent bytes, file count, and share of its parent. Trash(Bin) appears as Reclaimable. Statistics shows drive capacity and free space, last scan time, progress, Refresh and Cancel. It scans only when Statistics opens and the cached snapshot is missing or older than 24 hours.
 
-Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; a Settings page control for it remains a separate follow-up.
+Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; Settings → Basic → Storage Statistics lets you choose and validate the root or clear it to return to the inferred location.
 
 Commit-049 verification: **294 tests total; 212 passed and 82 display-dependent GTK tests were skipped** because this environment has no display. The copied real `user.db` migrated from schema 7 to 8 with all existing rows preserved; the live database remained unchanged. The actual walker completed the full Theatre tree in **24.0 seconds** (849 directories, 7,759 files) and matched `du --apparent-size` exactly for Main and Sub. Live visual interaction, including Cancel during a scan, remains to be checked in a display session.
 
@@ -217,6 +217,10 @@ Commit-050 verification: **300 tests total; 218 passed and 82 display-dependent 
 ### Commit-051 — Consolidated project rules
 
 Added the tracked [Project Rules](PROJECT_RULES.md) reference for commit scope, durable data and media safety, GTK runtime work, and handoff reporting. Updated Seru to v5.1 to match Commit-051.
+
+### Commit-055 — Theatre root in Settings
+
+Settings → Basic → Storage Statistics now has a Theatre Root folder row and Apply Storage action. An explicit path must resolve to an existing readable directory. Clearing the field restores the root inferred as two levels above Unwatched Folder. Statistics uses the selected root on its next open, and its missing-root message points to the new control. Validation checks were added for persistence, fallback, rejected files and missing paths, failed saves, and preservation of unrelated settings. They were not run locally in this change; the next GitHub Actions run on Commit-055 records the automated result. Live desktop interaction remains to be checked.
 
 ## Install the Fedora RPM
 
