@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import secrets
 import threading
+import weakref
 from pathlib import Path
 import gi
 gi.require_version("Adw", "1")
@@ -41,14 +42,16 @@ class LocationRow(Adw.ActionRow):
                  *, empty_subtitle: str = "Not set") -> None:
         super().__init__(title=title, use_markup=False)
         self.empty_subtitle = empty_subtitle
+        self._availability_serial = 0
+        self._availability_timer: int | None = None
         self.entry = Gtk.Entry(hexpand=True, placeholder_text="Folder path")
         self.entry.connect("changed", self._changed)
         choose_button = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         choose_button.connect("clicked", lambda button: choose(button))
         self.add_suffix(choose_button)
-        menu = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
-                              tooltip_text=f"More options for {title}")
-        menu.update_property([Gtk.AccessibleProperty.LABEL], [f"More options for {title}"])
+        menu = Gtk.MenuButton(label="Edit…", valign=Gtk.Align.CENTER,
+                              tooltip_text=f"Edit or clear the {title} path")
+        menu.update_property([Gtk.AccessibleProperty.LABEL], [f"Edit or clear the {title} path"])
         popover = Gtk.Popover()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                       margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
@@ -71,8 +74,39 @@ class LocationRow(Adw.ActionRow):
 
     def _changed(self, _entry: Gtk.Entry) -> None:
         value = self.entry.get_text()
-        self.set_subtitle(value or self.empty_subtitle)
+        self._availability_serial += 1
+        if self._availability_timer is not None:
+            GLib.source_remove(self._availability_timer)
+            self._availability_timer = None
+        if value.strip():
+            self.set_subtitle(f"{value} · Checking availability…")
+            self._availability_timer = GLib.timeout_add(
+                400, self._check_availability, value, self._availability_serial)
+        else:
+            self.set_subtitle(self.empty_subtitle)
         self.reset_button.set_sensitive(bool(value))
+
+    def _check_availability(self, value: str, serial: int) -> bool:
+        self._availability_timer = None
+        row_ref = weakref.ref(self)
+
+        def check() -> None:
+            try:
+                available = Path(value.strip()).expanduser().is_dir()
+            except (OSError, ValueError, RuntimeError):
+                available = False
+            GLib.idle_add(LocationRow._show_availability, row_ref, value, serial, available)
+
+        threading.Thread(target=check, name="SeruLocationAvailability", daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _show_availability(row_ref: weakref.ReferenceType, value: str,
+                           serial: int, available: bool) -> bool:
+        row = row_ref()
+        if row is not None and row._availability_serial == serial and row.entry.get_text() == value:
+            row.set_subtitle(value if available else f"{value} · Folder unavailable")
+        return GLib.SOURCE_REMOVE
 
     def get_text(self) -> str:
         return self.entry.get_text()
@@ -134,6 +168,8 @@ class SettingsPage(Gtk.Box):
         profile.add(self.library_name)
         profile.add(self._action_row("Apply Profile", self._apply_profile))
         profile.add(self._action_row("Reset Profile", self._reset_profile))
+        self.profile_status = self._status_label()
+        profile.add(self.profile_status)
         self.basic.add(profile)
         locations = Adw.PreferencesGroup(title=SETTINGS_GROUPS["libraries"], description=(
             "Choose a folder for each library. The unwatched folder holds new downloads in "
@@ -157,12 +193,12 @@ class SettingsPage(Gtk.Box):
         self.rows["unwatched"] = unwatched
         locations.add(unwatched)
         locations.add(self._action_row("Apply Libraries", self._apply_locations))
-        locations.add(self._action_row("Reset Libraries", self._reset_locations))
+        locations.add(self._action_row("Clear Library Paths", self._reset_locations))
+        self.library_status = self._status_label()
+        locations.add(self.library_status)
         self.maintenance.add(locations)
-        self.library_status = Gtk.Label(label="", xalign=0, wrap=True)
-        location_feedback = Adw.PreferencesGroup(title="Library Changes")
-        location_feedback.add(self.library_status)
-        self.maintenance.add(location_feedback)
+        for row in self.rows.values():
+            row.entry.connect("changed", self._locations_changed)
         storage = Adw.PreferencesGroup(title="Storage Statistics", description=(
             "Choose the folder Statistics measures. Leave Theatre Root blank to use the "
             "folder two levels above Unwatched Folder. Changes apply when you next open Statistics."))
@@ -172,9 +208,10 @@ class SettingsPage(Gtk.Box):
             empty_subtitle="Automatic (from Unwatched Folder)")
         storage.add(self.theatre_root_row)
         storage.add(self._action_row("Apply Storage", self._apply_storage))
-        self.storage_status = Gtk.Label(xalign=0, wrap=True)
+        self.storage_status = self._status_label()
         storage.add(self.storage_status)
         self.maintenance.add(storage)
+        self.theatre_root_row.entry.connect("changed", self._storage_changed)
         behavior = Adw.PreferencesGroup(title="Behavior")
         self.watch = Adw.SwitchRow(title="Watch for Changes", subtitle="Monitor folders while Seru is open.")
         self.watch.set_active(bool(settings.data.get("watch_changes", True)))
@@ -186,6 +223,8 @@ class SettingsPage(Gtk.Box):
         behavior.add(self.startup)
         behavior.add(self._action_row("Apply Behavior", self._apply_behavior))
         behavior.add(self._action_row("Reset Behavior", self._reset_behavior))
+        self.behavior_status = self._status_label()
+        behavior.add(self.behavior_status)
         self.basic.add(behavior)
         appearance = Adw.PreferencesGroup(title=SETTINGS_GROUPS["appearance"],
                                           description="Preview changes, then apply them to every window.")
@@ -220,11 +259,9 @@ class SettingsPage(Gtk.Box):
         self._appearance_changed()
         appearance.add(self._action_row("Apply Appearance", self._apply_appearance))
         appearance.add(self._action_row("Reset Appearance", self._reset_appearance))
+        self.basic_status = self._status_label()
+        appearance.add(self.basic_status)
         self.basic.add(appearance)
-        self.basic_status = Gtk.Label(label="", xalign=0, wrap=True)
-        feedback = Adw.PreferencesGroup(title="Changes")
-        feedback.add(self.basic_status)
-        self.basic.add(feedback)
         self._build_maintenance(maintenance_widgets or {})
         gate = Adw.PreferencesGroup(title="Advanced Settings", description="Protected by a local six-digit PIN.")
         self.pin = Adw.PasswordEntryRow(title="Six-Digit PIN")
@@ -343,6 +380,13 @@ class SettingsPage(Gtk.Box):
                                        else "Appearance is up to date.")
 
     @staticmethod
+    def _status_label() -> Gtk.Label:
+        label = Gtk.Label(xalign=0, wrap=True, margin_start=12, margin_end=12,
+                          margin_top=6, margin_bottom=6)
+        label.add_css_class("dim-label")
+        return label
+
+    @staticmethod
     def _reset_button(callback: object) -> Gtk.Button:
         button = Gtk.Button(label="Reset", tooltip_text=ACTIONS["reset"], valign=Gtk.Align.CENTER)
         button.connect("clicked", lambda _button: callback())
@@ -354,6 +398,12 @@ class SettingsPage(Gtk.Box):
         row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         row.connect("activated", callback)
         return row
+
+    def _locations_changed(self, *_args: object) -> None:
+        self.library_status.set_label("Library paths have unapplied changes.")
+
+    def _storage_changed(self, *_args: object) -> None:
+        self.storage_status.set_label("Storage has unapplied changes.")
 
     def _apply_locations(self, *_args: object) -> None:
         previous = copy.deepcopy(self.settings.data)
@@ -416,39 +466,52 @@ class SettingsPage(Gtk.Box):
             "Storage settings applied. Choose an Unwatched Folder to infer the Theatre Root.")
         self.on_saved("storage")
 
-    def _apply_profile(self, *_args: object) -> None:
+    def _apply_profile(self, *_args: object) -> bool:
+        previous = copy.deepcopy(self.settings.data)
         self.settings.data["display_name"] = self.name.get_text().strip()
         self.settings.data["library_name"] = self.library_name.get_text().strip()
-        self.settings.save()
+        try:
+            self.settings.save()
+        except OSError as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
+            self.profile_status.set_label(f"Could not save profile: {error}")
+            return False
         self.on_saved("profile")
+        self.profile_status.set_label("Profile applied.")
+        return True
 
     def _reset_profile(self, *_args: object) -> None:
         self.name.set_text("")
         self.library_name.set_text("")
-        self.settings.data["display_name"] = ""
-        self.settings.data["library_name"] = ""
-        self.settings.save()
-        self.on_saved("profile")
+        if self._apply_profile():
+            self.profile_status.set_label("Profile reset.")
 
     def _reset_locations(self, *_args: object) -> None:
         for row in self.rows.values():
             row.set_text("")
-        for kind in LIBRARY_TYPES:
-            self.settings.set_library_paths(kind, [])
-        self.settings.set_unwatched_folder(None)
-        self.settings.save()
-        self.on_saved("libraries")
+        self.library_status.set_label("Paths cleared. Select Apply Libraries to save these changes.")
 
-    def _apply_behavior(self, *_args: object) -> None:
+    def _apply_behavior(self, *_args: object) -> bool:
+        previous = copy.deepcopy(self.settings.data)
         self.settings.data["watch_changes"] = self.watch.get_active()
         self.settings.data["scan_on_startup"] = self.startup.get_active()
-        self.settings.save()
+        try:
+            self.settings.save()
+        except OSError as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
+            self.behavior_status.set_label(f"Could not save behavior: {error}")
+            return False
         self.on_saved("behavior")
+        self.behavior_status.set_label("Behavior applied.")
+        return True
 
     def _reset_behavior(self, *_args: object) -> None:
         self.watch.set_active(True)
         self.startup.set_active(True)
-        self._apply_behavior()
+        if self._apply_behavior():
+            self.behavior_status.set_label("Behavior reset.")
 
     def _apply_appearance(self, *_args: object) -> None:
         previous = copy.deepcopy(self.settings.data)
@@ -484,8 +547,15 @@ class SettingsPage(Gtk.Box):
             self.pin_status.set_label("That PIN did not match.")
             return
         if not stored:
+            previous = copy.deepcopy(self.settings.data)
             self.settings.data["advanced_pin_hash"] = _pin_hash(pin)
-            self.settings.save()
+            try:
+                self.settings.save()
+            except OSError as error:
+                self.settings.data.clear()
+                self.settings.data.update(previous)
+                self.pin_status.set_label(f"Could not save PIN: {error}")
+                return
         self.advanced_group.set_visible(True)
         self.pin_status.set_label("Advanced settings unlocked for this session.")
 
@@ -494,19 +564,33 @@ class SettingsPage(Gtk.Box):
         if pin and not (pin.isascii() and pin.isdigit() and len(pin) == 6):
             self.pin_status.set_label("A new PIN must contain exactly six digits.")
             return
+        previous = copy.deepcopy(self.settings.data)
         if pin:
             self.settings.data["advanced_pin_hash"] = _pin_hash(pin)
         self.settings.data["probe_metadata"] = self.probe_metadata.get_active()
-        self.settings.save()
+        try:
+            self.settings.save()
+        except OSError as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
+            self.pin_status.set_label(f"Could not save advanced settings: {error}")
+            return
         self.on_saved("advanced")
         self.advanced_pin.set_text("")
         self.pin_status.set_label("Advanced settings applied.")
 
     def _reset_advanced(self, *_args: object) -> None:
+        previous = copy.deepcopy(self.settings.data)
         self.settings.data["advanced_pin_hash"] = ""
         self.settings.data["probe_metadata"] = True
+        try:
+            self.settings.save()
+        except OSError as error:
+            self.settings.data.clear()
+            self.settings.data.update(previous)
+            self.pin_status.set_label(f"Could not reset advanced settings: {error}")
+            return
         self.probe_metadata.set_active(True)
         self.advanced_pin.set_text("")
-        self.settings.save()
         self.on_saved("advanced")
         self.pin_status.set_label("Advanced settings reset. Choose a new PIN when you unlock them.")

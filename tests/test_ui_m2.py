@@ -109,6 +109,73 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertTrue(self.is_inside(self.dialog.theatre_root_row, self.dialog.maintenance))
         self.assertTrue(self.is_inside(self.dialog.library_status, self.dialog.maintenance))
 
+    def test_clearing_library_paths_is_pending_until_apply(self) -> None:
+        from seru.config.settings import Settings
+        saved_path = self.root / "anime"
+        self.settings.set_library_paths("anime", [saved_path])
+        self.settings.save()
+        self.dialog.rows["anime"].set_text(str(saved_path))
+        with patch.object(self.dialog, "on_saved") as saved:
+            self.dialog._reset_locations()
+            self.assertEqual(self.settings.library_paths("anime"), [saved_path])
+            self.assertEqual(Settings(self.settings.path).library_paths("anime"), [saved_path])
+            self.assertEqual(self.dialog.rows["anime"].get_text(), "")
+            self.assertIn("Apply Libraries", self.dialog.library_status.get_label())
+            saved.assert_not_called()
+            self.dialog._apply_locations()
+            saved.assert_called_once_with("libraries")
+        self.assertEqual(Settings(self.settings.path).library_paths("anime"), [])
+
+    def test_location_availability_is_debounced_and_ignores_stale_results(self) -> None:
+        import weakref
+        from seru.ui.settings import LocationRow
+        row = self.dialog.rows["anime"]
+        missing = str(self.root / "disconnected")
+        row.set_text(missing)
+        self.wait_for(lambda: "Folder unavailable" in row.get_subtitle())
+        missing_serial = row._availability_serial
+        with patch("seru.ui.settings.Path.is_dir", autospec=True, return_value=True) as probe:
+            row.set_text(str(self.root / "one"))
+            row.set_text(str(self.root / "two"))
+            row.set_text(str(self.root))
+            self.wait_for(lambda: row.get_subtitle() == str(self.root))
+            probe.assert_called_once()
+        LocationRow._show_availability(weakref.ref(row), missing, missing_serial, False)
+        self.assertEqual(row.get_subtitle(), str(self.root))
+        row.set_text("")
+        self.assertEqual(row.get_subtitle(), "Not set")
+        self.assertEqual(self.settings.library_paths("anime"), [])
+
+    def test_profile_behavior_and_advanced_save_failures_roll_back(self) -> None:
+        import copy
+        before = copy.deepcopy(self.settings.data)
+        self.dialog.name.set_text("Pending name")
+        self.dialog.watch.set_active(True)
+        self.dialog.probe_metadata.set_active(True)
+        self.dialog.advanced_pin.set_text("123456")
+        with patch.object(self.settings, "save", side_effect=OSError("Read-only settings")), \
+                patch.object(self.dialog, "on_saved") as saved:
+            for apply, status in ((self.dialog._apply_profile, self.dialog.profile_status),
+                                  (self.dialog._apply_behavior, self.dialog.behavior_status),
+                                  (self.dialog._apply_advanced, self.dialog.pin_status),
+                                  (self.dialog._reset_advanced, self.dialog.pin_status)):
+                apply()
+                self.assertEqual(self.settings.data, before)
+                self.assertIn("Read-only settings", status.get_label())
+            saved.assert_not_called()
+        self.assertEqual(self.dialog.name.get_text(), "Pending name")
+        self.assertEqual(self.dialog.advanced_pin.get_text(), "123456")
+
+    def test_failed_initial_advanced_unlock_keeps_gate_locked(self) -> None:
+        import copy
+        before = copy.deepcopy(self.settings.data)
+        self.dialog.pin.set_text("123456")
+        with patch.object(self.settings, "save", side_effect=OSError("Read-only settings")):
+            self.dialog._unlock()
+        self.assertEqual(self.settings.data, before)
+        self.assertFalse(self.dialog.advanced_group.get_visible())
+        self.assertIn("Read-only settings", self.dialog.pin_status.get_label())
+
     def test_settings_navigation_accepts_additional_sections(self) -> None:
         about = Adw.PreferencesPage()
         info = Adw.PreferencesPage()

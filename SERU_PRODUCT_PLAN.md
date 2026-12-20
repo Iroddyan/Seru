@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.4 (Commit-084)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v8.5 (Commit-085)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -51,6 +51,10 @@ The existing directory regression checks were updated to expect merged counts an
 ## Commit-081 — Versioned title bar
 
 The title bar displays Seru and the running app version without the logo. The saved Library Name remains intact; its future placement is under review in Batch F. This supersedes the earlier profile-name header behavior.
+
+## F4 — Library and Advanced polish (Commit-085 / v8.5)
+
+Library path rows expose Edit, show pending changes and check folder availability in the background without changing saved paths. Clearing library paths is a pending edit until Apply Libraries; existing preview and maintenance safeguards remain. Profile, Behavior, Advanced and initial PIN save failures restore in-memory settings and show feedback. Forty-two display-backed Settings and storage checks passed with isolated data.
 
 ## F3 — App Info (Commit-084 / v8.4)
 

@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v8.4** (Commit-084).
+Current version: **v8.5** (Commit-085).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -54,7 +54,7 @@ M6 used M5's safe file operations and preserves the user-managed Watching model 
 
 ### Settings page
 
-Settings now opens inside the main Seru window as a selectable destination. General, Library and Advanced remain separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
+Settings now opens inside the main Seru window as a selectable destination. General, Library, Advanced, About and App Info are separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
 
 Verification: **165 tests passed** with display-backed GTK checks and temporary data. The Settings checks include navigation and focused activation, activity shortcuts, applying library locations, background refresh, and scrolling the Basic and Library sections in a short window at 150% text size. No live settings, media or databases were changed during validation.
 
@@ -70,7 +70,7 @@ Verification: 131 automated tests passed, including display-backed GTK tests usi
 - Shared page headers identify destinations, including Settings and the Years placeholder. Search remains available throughout the app: library, Watching, Studios and Genres filter locally; other pages open title results across all libraries. Ctrl+F and `/` focus search, while `/` remains editable text inside fields. Search queries use a separate worker from optional artwork work, and stale results are ignored.
 - Title details offer Play or an item-labelled Resume action. Single-file movies use the hero action and a technical facts line; other files retain fully activatable tiles. Common specs appear once, outliers stay on tiles, and completion is not inferred for individual episodes.
 - Studios and Genres default to title-count order with a Name option. Hide Single-Title Studios starts on and can be switched off. Studios use cached luminance to choose logo plates or compact text-only cards; genre icons follow the theme, and known provider genre aliases share one title-counted category.
-- Settings library rows show the path or Not set, Choose…, and an overflow menu for Edit Path and Reset. Edits retain the existing independent Apply behavior. Settings remains an in-window page.
+- Settings library rows show the path or Not set, Choose…, and Edit… controls. Clearing library paths is a pending change until Apply Libraries is selected; other groups retain their independent Apply behavior. Settings remains an in-window page.
 
 At D2 delivery, Home still needed a wider window at 150% text; D3 replaces that layout. The Years destination remains a placeholder with a shared header. D3's dashboard validation uses temporary fixtures, separately from the live Cartoons prerequisite below.
 
@@ -225,6 +225,10 @@ Settings → Basic → Storage Statistics now has a Theatre Root folder row and 
 ### Commit-056 — Genre alias map
 
 Genre reads now merge Action & Adventure into Action, Science Fiction and Sci-Fi & Fantasy into Sci-Fi, and War & Politics into War. The directory, title-detail chips, Personal Favorites Taste panel, library filters, and genre result pages share the same read-time mapping; directory search still finds a category by any known alias. Provider metadata and index rows are not rewritten. The directory regression checks were updated for the merged counts and alias search. The test suite was not run locally; GitHub Actions will report the pushed result. Live GTK interaction remains to be checked.
+
+### Commit-085 — Settings feedback and path editing
+
+Library path editing is easier to find, unavailable folders are indicated without blocking Settings, and clearing paths is pending until applied. Settings groups show save feedback, with failed saves retaining the prior settings.
 
 ### Commit-084 — App Info
 
