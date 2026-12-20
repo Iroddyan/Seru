@@ -65,6 +65,50 @@ class WatchingTests(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertTrue(self.repo.is_favorite("tv", "example"))
 
+    def test_up_next_excludes_continue_and_unavailable_titles(self):
+        unplayed, _ = self.index("Unplayed", relative="Unplayed/E01.mkv")
+        started, _ = self.index("Started", relative="Started/E01.mkv")
+        missing, missing_path = self.index("Missing", relative="Missing/E01.mkv")
+        self.index("Not Watching", relative="Not Watching/E01.mkv")
+        for title in (unplayed, started, missing):
+            self.repo.set_watching(title, True)
+        media = self.repo.connection.execute(
+            "SELECT m.media_file_id FROM media_files m JOIN episodes e ON e.episode_id=m.episode_id WHERE e.title_id=?",
+            (started,)).fetchone()[0]
+        self.repo.set_title_progress(started, media, position_ms=31000, duration_ms=120000)
+        missing_path.unlink()
+        continued = self.repo.continue_titles()
+        up_next = self.repo.up_next_titles()
+        self.assertEqual([card['title_key'] for card in continued], ['started'])
+        self.assertEqual([card['title_key'] for card in up_next], ['unplayed'])
+        self.assertEqual(up_next[0]['next_action'].kind, 'unplayed')
+        self.assertIsNotNone(up_next[0]['next_action'].primary.file)
+        self.assertFalse({card['title_id'] for card in continued} & {card['title_id'] for card in up_next})
+        self.assertEqual(self.repo.up_next_titles(0), [])
+
+    def test_up_next_finished_series_only_when_not_shown_in_continue(self):
+        title, first = self.index("Series", relative="Series/E01.mkv")
+        second = first.with_name("E02.mkv")
+        second.write_bytes(b"second episode")
+        stat = second.stat()
+        self.repo.save_file("tv", "Series/E02.mkv", title="Series", title_key="series",
+                            season_number=1, episode_number=2, episode_end_number=None,
+                            is_movie=False, needs_review=False, review_reason=None,
+                            file_size=stat.st_size, modified_ns=stat.st_mtime_ns,
+                            device_id=stat.st_dev, inode=stat.st_ino, metadata=None,
+                            probe_status="pending", probe_error=None, library_type="tv")
+        self.repo.commit()
+        media = self.repo.connection.execute(
+            "SELECT m.media_file_id FROM media_files m JOIN episodes e ON e.episode_id=m.episode_id "
+            "WHERE e.title_id=? AND e.episode_number=1", (title,)).fetchone()[0]
+        self.repo.set_watching(title, True)
+        self.repo.set_title_progress(title, media, completed=True)
+        self.assertEqual(self.repo.continue_titles()[0]['next_action'].kind, 'finished_next')
+        self.assertEqual(self.repo.up_next_titles(), [])
+        up_next = self.repo.up_next_titles(continue_limit=0)
+        self.assertEqual(up_next[0]['next_action'].kind, 'finished_next')
+        self.assertEqual(up_next[0]['next_action'].primary.file['episode_number'], 2)
+
     def test_index_rebuild_and_changed_ids_preserve_membership(self):
         title_id, _path = self.index()
         self.repo.set_watching(title_id, True)

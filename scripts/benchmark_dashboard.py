@@ -3,6 +3,8 @@
 
 Sources are opened with mode=ro; SQLite backup includes committed WAL data.
 Only temporary copies reach LibraryRepository (including its schema setup).
+Queries are read-only except normal Watching reconciliation on the disposable
+user snapshot during the Up Next measurement.
 Snapshots are individually consistent, not atomic across the two databases;
 close Seru first when a quiet, matching pair is required. No media is modified,
 but Continue retains its normal filesystem availability checks.
@@ -57,12 +59,13 @@ def signatures(paths: list[Path]) -> dict:
 
 
 @contextmanager
-def open_snapshot(database: Path):
+def open_snapshot(database: Path, *, writable_user: bool = False):
     """Called only with the private snapshot path, never an input database path."""
     repository = LibraryRepository(database)
     try:
         repository.connection.execute("PRAGMA query_only=ON")
-        repository.user_connection.execute("PRAGMA query_only=ON")
+        if not writable_user:
+            repository.user_connection.execute("PRAGMA query_only=ON")
         yield repository
     finally:
         repository.close()
@@ -120,6 +123,7 @@ def benchmark(index: Path, user: Path, favorites: Path, repeats: int = 10) -> di
                         "titles": repository.connection.execute("SELECT COUNT(*) FROM titles").fetchone()[0],
                         "media_files": repository.connection.execute("SELECT COUNT(*) FROM media_files").fetchone()[0],
                         "progress_rows": repository.user_connection.execute("SELECT COUNT(*) FROM title_progress").fetchone()[0],
+                        "watching_rows": repository.user_connection.execute("SELECT COUNT(*) FROM watching").fetchone()[0],
                         "metadata_cache_rows": repository.user_connection.execute("SELECT COUNT(*) FROM metadata_cache").fetchone()[0],
                         "ranked_entries": len(ranking.favorites()),
                         "index_schema": repository.connection.execute("PRAGMA user_version").fetchone()[0],
@@ -130,10 +134,38 @@ def benchmark(index: Path, user: Path, favorites: Path, repeats: int = 10) -> di
                     with open_snapshot(database) as repository:
                         return getattr(repository, name)(**kwargs)
 
+                # Watching's normal identity reconciliation may update the disposable
+                # user snapshot. Sources are still opened read-only and never written.
+                per_title_samples = []
+                exclusion_samples = []
+                def up_next_query():
+                    with open_snapshot(database, writable_user=True) as repository:
+                        watch_state_data = repository.watch_state_data
+                        continue_titles = repository.continue_titles
+                        in_exclusion = False
+                        def timed_exclusion(*args, **kwargs):
+                            nonlocal in_exclusion
+                            in_exclusion = True
+                            try:
+                                return continue_titles(*args, **kwargs)
+                            finally:
+                                in_exclusion = False
+                        def timed_state(*args, **kwargs):
+                            start = perf_counter_ns()
+                            try:
+                                return watch_state_data(*args, **kwargs)
+                            finally:
+                                (exclusion_samples if in_exclusion else per_title_samples).append(
+                                    (perf_counter_ns() - start) / 1_000_000)
+                        repository.continue_titles = timed_exclusion
+                        repository.watch_state_data = timed_state
+                        return repository.up_next_titles()
+
                 page = SimpleNamespace(database_path=database)
                 work = [
                     ("home_overview", lambda: query("home_overview")),
                     ("continue_titles", lambda: query("continue_titles", limit=7)),
+                    ("up_next_titles", up_next_query),
                     ("home_recent_titles", lambda: query("home_recent_titles", limit=15, side=None)),
                     ("home_personal_favorites", lambda: query("home_personal_favorites")),
                     ("home_top_rated", lambda: query("home_top_rated", limit=12)),
@@ -149,10 +181,23 @@ def benchmark(index: Path, user: Path, favorites: Path, repeats: int = 10) -> di
         "repeats_after_first": repeats, "dataset": dataset,
         "sources_unchanged": signatures(sources) == before,
         "timings": timings,
+        "up_next_watch_state_per_title": {
+            "samples": len(per_title_samples),
+            "median_ms": statistics.median(per_title_samples) if per_title_samples else None,
+            "min_ms": min(per_title_samples) if per_title_samples else None,
+            "max_ms": max(per_title_samples) if per_title_samples else None,
+        },
+        "up_next_continue_exclusion_per_title": {
+            "samples": len(exclusion_samples),
+            "median_ms": statistics.median(exclusion_samples) if exclusion_samples else None,
+            "min_ms": min(exclusion_samples) if exclusion_samples else None,
+            "max_ms": max(exclusion_samples) if exclusion_samples else None,
+        },
         "scope": "Repository open/query/close; sequential; no GTK rendering or live player session. "
                  "Recent: all libraries and sides, limit 15; Continue: 7; Top Rated: 12. "
                  "First sample clears ranking cache; subsequent samples reuse it. "
-                 "OS caches are not flushed. Continue performs real read-only file checks.",
+                 "OS caches are not flushed. Continue and Up Next perform real read-only file checks. "
+                 "Per-title samples separate Watching candidates from Continue exclusion checks.",
     }
 
 

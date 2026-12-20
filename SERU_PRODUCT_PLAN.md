@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v6.0 (Commit-060)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v6.1 (Commit-061)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -47,6 +47,12 @@ Automated coverage was added for validation, normalization, persistence, clear/f
 Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
 
 The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
+
+## B4 — Up Next from Watching (Commit-061 / v6.1)
+
+Home independently loads available Watching titles whose shared next action is unplayed or finished-next, excluding the displayed Continue identities. It hides the row when empty and reconciles the independent results whenever Continue changes. Watching and benchmark suites passed (16 and 5 tests); the GTK row test requires a display.
+
+Timing on disposable snapshots of the real databases, with one synthetic unstarted Watching entry added only to the copied user database: 268 titles, 6,100 files, 10 progress records. Up Next first sample 5,967.91 ms; 10-repeat median 299.87 ms (290.75–320.60 ms). The 11 per-candidate watch-state samples had median 5.40 ms (4.11–7.40 ms); 77 Continue-exclusion checks had median 5.79 ms (2.95–12.05 ms). First sample includes availability checks and is not a controlled cold-disk test. Snapshot sources stayed unchanged; media was only checked for availability. This cost is why the row uses its own worker.
 
 ## B3 — Shared Favorites badges (Commit-060 / v6.0)
 

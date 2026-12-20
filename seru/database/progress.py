@@ -239,3 +239,42 @@ class ProgressRepositoryMixin:
             if len(result) >= limit:
                 break
         return result
+
+    def up_next_titles(self, limit: int = 12, *, session_state: object | None = None,
+                       window_active: bool = True, continue_limit: int = 7) -> list[dict]:
+        """Return available Watching titles ready to start, excluding Continue.
+
+        Resolve membership through the same file-identity rules as Watching. Continue
+        is evaluated independently so this query can run in its own worker; callers
+        should also reconcile against the displayed Continue cards when both finish.
+        """
+        if limit <= 0:
+            return []
+        continued = {(card['library_type'], card['title_key']) for card in
+                     self.continue_titles(continue_limit, session_state=session_state,
+                                          window_active=window_active)}
+        result = []
+        seen = set(continued)
+        for entry in self.watching_entries():
+            card = entry['card']
+            if not entry['available'] or card is None:
+                continue
+            identity = (card['library_type'], card['title_key'])
+            if identity in seen:
+                continue
+            files, progress = self.watch_state_data(*identity)
+            action = next_action(card, files, progress, session_state, window_active=window_active)
+            if action.kind not in {'unplayed', 'finished_next'} or action.primary is None:
+                continue
+            backdrop = self.metadata_backdrop(*identity)
+            card['backdrop_path'] = backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None
+            card['progress'] = progress
+            card['watch_files'] = files
+            card['next_action'] = action
+            card['watch_state'] = action.watch_state
+            card['watch_detail'] = action.watch_detail
+            seen.add(identity)
+            result.append(card)
+            if len(result) >= limit:
+                break
+        return result

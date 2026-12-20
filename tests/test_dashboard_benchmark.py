@@ -58,6 +58,9 @@ class DashboardBenchmarkTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         title, media, _ = fixture.index("Example")
         fixture.repo.set_title_progress(title, media, position_ms=31000, duration_ms=120000)
+        fixture.repo.set_watching(title, True)
+        next_title, _, _ = fixture.index("Next")
+        fixture.repo.set_watching(next_title, True)
         favorites = fixture.root / "personal_favorites.json"
         favorites.write_text(json.dumps({"favorites": [{"rank": 1, "title": "Example"}]}))
         user = fixture.root / "user.db"
@@ -76,11 +79,13 @@ class DashboardBenchmarkTests(unittest.TestCase):
         self.assertEqual(benchmark.signatures(paths), before)
         self.assertEqual(result["dataset"]["ranked_entries"], 1)
         rows = {item["name"]: item for item in result["timings"]}
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 8)
         self.assertEqual(rows["home_personal_favorites"]["result_counts"], {"items": 1})
         self.assertEqual(rows["continue_titles"]["result_counts"], {"items": 1})
+        self.assertEqual(rows["up_next_titles"]["result_counts"], {"items": 1})
+        self.assertGreater(result["up_next_watch_state_per_title"]["samples"], 0)
         self.assertEqual(rows["favorites_page_load"]["result_counts"]["cards"], 1)
-        self.assertEqual(rows["add_title_picker_scan"]["result_counts"], {"items": 0})
+        self.assertEqual(rows["add_title_picker_scan"]["result_counts"], {"items": 1})
         for row in rows.values():
             self.assertGreaterEqual(row["median_ms"], row["min_ms"])
             self.assertLessEqual(row["median_ms"], row["max_ms"])

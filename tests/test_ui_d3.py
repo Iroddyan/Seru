@@ -70,7 +70,7 @@ class D3InterfaceTests(unittest.TestCase):
         with patch('seru.ui.home.dashboard_task', wraps=__import__(
                 'seru.ui.home', fromlist=['dashboard_task']).dashboard_task) as task:
             page.refresh_continue(); self.wait(lambda: not page._pending)
-            self.assertEqual(task.call_count, 1)
+            self.assertEqual(task.call_count, 2)  # Continue and independent Up Next
         self.assertEqual(page._pick['anime_id'], original)
         page._roll_pick(); self.wait(lambda: not page._pending)
         self.assertNotEqual(page._pick['anime_id'], original)
@@ -93,6 +93,20 @@ class D3InterfaceTests(unittest.TestCase):
         self.assertEqual(watching.get_label(), 'Remove from Watching')
         self.assertEqual(calls[0]['title_key'], 'pick')
         self.assertEqual(calls[1][1], ('tv', 'pick'))
+
+    def test_up_next_is_separate_and_reconciles_with_continue(self):
+        title, _, _ = self.index('Waiting', position=None)
+        self.f.repo.set_watching(title, True)
+        page = self.home()
+        self.assertTrue(page._slots['up_next'].get_visible())
+        self.assertFalse(page._slots['continue'].get_visible())
+        card = page._up_next_cards[0]
+        page._continue_cards = [card]
+        page._render_up_next()
+        self.assertFalse(page._slots['up_next'].get_visible())
+        page._continue_cards = []
+        page._render_up_next()
+        self.assertTrue(page._slots['up_next'].get_visible())
 
     def test_empty_one_seven_and_missing_backdrop(self):
         page = self.home()

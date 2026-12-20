@@ -15,7 +15,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from .library import format_size
-from ..presentation.wording import ACTIONS, DESTINATIONS
+from ..presentation.wording import ACTIONS, DESTINATIONS, UP_NEXT
 from ..presentation.waiting import home_favorites_with_waiting
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
@@ -579,6 +579,7 @@ class HomePage(Gtk.ScrolledWindow):
                     if error is None and self._pick is card:
                         self._pick_watching = active
                         watching.set_label(ACTIONS['remove_from_watching'] if active else ACTIONS['add_to_watching'])
+                        self.refresh_up_next()
                 self._on_toggle_watching(int(card['anime_id']), identity, done)
             watching.connect("clicked", toggled)
             actions.append(watching)
@@ -641,13 +642,45 @@ class HomePage(Gtk.ScrolledWindow):
         if slot is None:
             return
         def ready(cards):
+            self._continue_cards = cards
             while child := slot.get_first_child():
                 slot.remove(child)
             slot.set_visible(bool(cards))
             if cards:
                 slot.append(self._continue_section(cards))
+            self._render_up_next()
+        snapshot, active = self._session_state, self._window_active
         self._load("continue", lambda repo: repo.continue_titles(
-            7, session_state=self._session_state, window_active=self._window_active), ready, slot)
+            7, session_state=snapshot, window_active=active), ready, slot)
+        self.refresh_up_next()
+
+    def refresh_up_next(self) -> None:
+        slot = getattr(self, '_slots', {}).get('up_next')
+        if slot is None:
+            return
+        snapshot, active = self._session_state, self._window_active
+        def ready(cards):
+            self._up_next_cards = cards
+            self._render_up_next()
+        self._load('up_next', lambda repo: repo.up_next_titles(
+            session_state=snapshot, window_active=active), ready, slot)
+
+    def _render_up_next(self) -> None:
+        slot = getattr(self, '_slots', {}).get('up_next')
+        if slot is None:
+            return
+        continued = {(card['library_type'], card['title_key']) for card in self._continue_cards}
+        cards = [card for card in self._up_next_cards
+                 if (card['library_type'], card['title_key']) not in continued]
+        while child := slot.get_first_child():
+            slot.remove(child)
+        slot.set_visible(bool(cards))
+        if cards:
+            row = PosterRow(UP_NEXT, self)
+            callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
+            for card in cards:
+                row.strip.append(ContinueCard(card, callback))
+            slot.append(row)
 
     def reload(self) -> None:
         self.stop()
@@ -664,7 +697,8 @@ class HomePage(Gtk.ScrolledWindow):
         self.summary.add_css_class("dim-label")
         self.content.append(self.summary)
         self._slots = {}
-        for name in ("continue", "recent", "pick", "favorites", "rated"):
+        self._continue_cards, self._up_next_cards = [], []
+        for name in ("continue", "up_next", "recent", "pick", "favorites", "rated"):
             slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             slot.set_visible(False)
             self.content.append(slot)

@@ -54,3 +54,4 @@ SETTINGS_GROUPS = MappingProxyType({
 
 UNKNOWN_YEAR = "Year Unknown"
 ALSO_IN_WATCHED = "Also in Watched"
+UP_NEXT = "Up Next"
