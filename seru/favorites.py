@@ -329,7 +329,7 @@ def dropped_off() -> list[dict[str, Any]]:
             for item in _history_or_empty()["dropped"] if not ranked & _names(item["entry"])]
 
 
-def _record(before: list[str], ranked: list[dict[str, Any]],
+def _record(before: list[str], before_entries: list[dict[str, Any]], ranked: list[dict[str, Any]],
             dropped: list[tuple[int, dict[str, Any]]]) -> str | None:
     """Write one edit into the history. Returns the previous text, for Undo."""
     text, history = _read_history()
@@ -339,9 +339,9 @@ def _record(before: list[str], ranked: list[dict[str, Any]],
     if sessions and sessions[-1].get("id") == session:
         current = sessions[-1]
     else:
-        current = {"id": session, "before": before}
+        current = {"id": session, "before": before, "before_entries": deepcopy(before_entries)}
         sessions.append(current)
-    current.update(date=date.today().isoformat(), after=after)
+    current.update(date=date.today().isoformat(), after=after, after_entries=deepcopy(ranked))
     # A session that ends where it began changed nothing, so the one before it still counts.
     if [_title_key(t) for t in current["before"]] == [_title_key(t) for t in after]:
         sessions.pop()
@@ -495,6 +495,10 @@ def _commit(before: str | None, order: list[str], document: dict[str, Any],
             dropped: list[tuple[int, dict[str, Any]]] | None = None) -> Snapshot:
     """Save the new ranking, then log it. `order` is the titles as they were before."""
     dropped = dropped or []
+    # `document` and its entries may already have been edited in place. Reconstruct the
+    # old full entries from the original text so history keeps aliases and unknown keys.
+    old_document = json.loads(before) if before is not None else {"favorites": []}
+    before_entries, _old_stray = _split(old_document)
     for position, entry in enumerate(ranked, start=1):
         entry["rank"] = position
     document["favorites"] = [*ranked, *stray]
@@ -502,7 +506,7 @@ def _commit(before: str | None, order: list[str], document: dict[str, Any],
     _write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
     snapshot = Snapshot(before, tuple(str(entry["title"]) for _rank, entry in dropped))
     try:
-        history = _record(order, ranked, dropped)
+        history = _record(order, before_entries, ranked, dropped)
     except (OSError, ValueError, FavoritesEditError) as error:
         return snapshot._replace(warning=f"History was not saved: {error}")
     return snapshot._replace(history=history, history_saved=True)

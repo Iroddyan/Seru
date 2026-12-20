@@ -40,6 +40,7 @@ from ..favorites import (
     restore_favorites, sessions, rank_history,
 )
 from ..metadata.genre_aliases import normalize_genres
+from ..favorites_restore import RestorePreview, prepare_restore, restore_preview
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
 from ..presentation.waiting import waiting_for_files
@@ -442,16 +443,129 @@ def _two_line_bar(name: str, value: str, fraction: float) -> Gtk.Widget:
 # -- "This or that?" ----------------------------------------------------------------------
 
 
+class _RestoreDialog(Adw.Dialog):
+    """Preview a past ranking; only the explicit Restore button writes it."""
+
+    __gtype_name__ = "SeruFavoritesRestoreDialog"
+
+    def __init__(self, session_index: int, expected: dict,
+                 on_restored: Callable[[Snapshot], None]) -> None:
+        super().__init__(title="Preview Restore", content_width=500, content_height=580)
+        self._generation = 0
+        self._on_restored = on_restored
+        self.preview: RestorePreview | None = None
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                            margin_top=12, margin_bottom=18, margin_start=18, margin_end=18)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      child=self.body)
+        self.cancel_button = Gtk.Button(label="Cancel")
+        self.cancel_button.connect("clicked", lambda _button: self.close())
+        self.restore_button = Gtk.Button(label="Restore Ranking", sensitive=False)
+        self.restore_button.add_css_class("destructive-action")
+        self.restore_button.connect("clicked", self._confirm)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8,
+                          halign=Gtk.Align.END, margin_top=8, margin_bottom=12,
+                          margin_start=18, margin_end=18)
+        actions.append(self.cancel_button)
+        actions.append(self.restore_button)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(scroller)
+        content.append(actions)
+        view = Adw.ToolbarView(content=content)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        self.connect("closed", self._closed)
+        self.body.append(_label("Preparing preview…", "dim-label", wrap=True))
+        self._generation += 1
+        generation = self._generation
+
+        def work() -> None:
+            try:
+                preview = prepare_restore(session_index, expected_record=expected)
+                error = None
+            except Exception as caught:
+                preview, error = None, str(caught)
+            GLib.idle_add(self._show_preview, generation, preview, error)
+
+        _FAVORITES_WORKERS.submit(work)
+
+    def _closed(self, _dialog: Adw.Dialog) -> None:
+        self._generation += 1
+
+    def _show_preview(self, generation: int, preview: RestorePreview | None,
+                      error: str | None) -> bool:
+        if generation != self._generation:
+            return GLib.SOURCE_REMOVE
+        _clear(self.body)
+        if error is not None or preview is None:
+            self.body.append(_label(f"Could not prepare restore: {error or 'Please try again.'}",
+                                    "error", wrap=True))
+            return GLib.SOURCE_REMOVE
+        self.preview = preview
+        self.body.append(_label("Restore this ranking?", "heading", wrap=True))
+        if preview.legacy:
+            self.body.append(_label(
+                "This older session saved titles only. Entry details were reconstructed from "
+                "the current ranking and dropped entries where possible.", "dim-label", wrap=True))
+        warnings = {int(item["rank"]): str(item["reason"]) for item in preview.warnings}
+        for entry in preview.entries:
+            rank = int(entry["rank"])
+            self.body.append(_label(f"#{rank}  {entry['title']}", wrap=True,
+                                    wrap_mode=Pango.WrapMode.WORD_CHAR))
+            if rank in warnings:
+                explanation = ("No saved entry details were found" if warnings[rank] == "missing"
+                               else "Multiple saved entries match")
+                self.body.append(_label(f"{explanation}; only the title can be restored.",
+                                        "error", "caption", wrap=True))
+        self.restore_button.set_sensitive(True)
+        return GLib.SOURCE_REMOVE
+
+    def _confirm(self, _button: Gtk.Button) -> None:
+        if self.preview is None:
+            return
+        self.restore_button.set_sensitive(False)
+        self.cancel_button.set_sensitive(False)
+        self.set_can_close(False)
+        preview = self.preview
+        generation = self._generation
+
+        def work() -> None:
+            try:
+                snapshot, error = restore_preview(preview), None
+            except Exception as caught:
+                snapshot, error = None, str(caught)
+            GLib.idle_add(self._finished, generation, snapshot, error)
+
+        _FAVORITES_WORKERS.submit(work)
+
+    def _finished(self, generation: int, snapshot: Snapshot | None, error: str | None) -> bool:
+        if error is None and snapshot is not None:
+            if generation == self._generation:
+                self.set_can_close(True)
+                self.close()
+            self._on_restored(snapshot)
+            return GLib.SOURCE_REMOVE
+        if generation != self._generation:
+            return GLib.SOURCE_REMOVE
+        if error is not None or snapshot is None:
+            self.body.append(_label(f"Could not restore: {error or 'Please try again.'}",
+                                    "error", wrap=True))
+            self.set_can_close(True)
+            self.cancel_button.set_sensitive(True)
+            return GLib.SOURCE_REMOVE
+
+
 class _HistoryDialog(Adw.Dialog):
     """Read-only history, loaded independently of the ranking page."""
 
     __gtype_name__ = "SeruFavoritesHistoryDialog"
 
-    def __init__(self) -> None:
+    def __init__(self, on_restored: Callable[[Snapshot], None]) -> None:
         super().__init__(title="Ranking History", content_width=560, content_height=620)
         self._generation = 0
         self._records: list[dict] = []
         self._titles: list[str] = []
+        self._on_restored = on_restored
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                             margin_top=12, margin_bottom=18, margin_start=18, margin_end=18)
         self.scroller = Gtk.ScrolledWindow(vexpand=True,
@@ -515,8 +629,8 @@ class _HistoryDialog(Adw.Dialog):
             self._selected_title(self.title_select, None)
 
         self.body.append(_label("Sessions", "heading", margin_top=8))
-        for record in records:
-            self.body.append(self._session_row(record))
+        for index, record in enumerate(records):
+            self.body.append(self._session_row(record, len(records) - index - 1))
         return GLib.SOURCE_REMOVE
 
     @staticmethod
@@ -534,8 +648,12 @@ class _HistoryDialog(Adw.Dialog):
                      f"#{rank}" if rank is not None else "Not ranked")
             self.rank_list.append(_label(f"{self._date(record)} · {value}", wrap=True))
 
-    def _session_row(self, record: dict) -> Gtk.Widget:
+    def _session_row(self, record: dict, session_index: int) -> Gtk.Widget:
         row = Adw.ExpanderRow(title=GLib.markup_escape_text(self._date(record)))
+        restore = Gtk.Button(label="Restore…", valign=Gtk.Align.CENTER,
+                             sensitive=not record.get("incomplete"))
+        restore.connect("clicked", lambda _button: self._open_restore(session_index, record))
+        row.add_suffix(restore)
         if record.get("incomplete"):
             row.set_subtitle("Older session: final ranking unavailable")
             return row
@@ -550,6 +668,13 @@ class _HistoryDialog(Adw.Dialog):
                                       subtitle=f"{label} · {detail}")
                 row.add_row(child)
         return row
+
+    def _open_restore(self, session_index: int, record: dict) -> None:
+        def restored(snapshot: Snapshot) -> None:
+            self.close()
+            self._on_restored(snapshot)
+        self.restore_dialog = _RestoreDialog(session_index, record, restored)
+        self.restore_dialog.present(self)
 
 
 class _PlacementDialog(Adw.Dialog):
@@ -787,7 +912,10 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
     # -- data ---------------------------------------------------------------------------
 
     def _open_history(self) -> None:
-        self.history_dialog = _HistoryDialog()
+        def restored(snapshot: Snapshot) -> None:
+            self.reload()
+            self._notify("Ranking restored", snapshot)
+        self.history_dialog = _HistoryDialog(restored)
         self.history_dialog.present(self)
 
     def _load(self) -> dict[str, object]:
