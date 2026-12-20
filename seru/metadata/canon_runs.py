@@ -10,6 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 import re
 
+from ..models.episode import Episode
+
 
 def _numbers(*ranges: tuple[int, int] | int) -> frozenset[int]:
     result: set[int] = set()
@@ -31,22 +33,18 @@ class CanonRun:
         return len(self.episodes)
 
     def present(self, episode_ranges: Iterable[tuple[int | None, int | None]]) -> int:
-        found: set[int] = set()
-        for first, last in episode_ranges:
-            if first is None:
-                continue
-            end = max(first, last if last is not None else first)
-            found.update(range(first, end + 1))
-        return len(found & self.episodes)
+        return len(self.indexed(episode_ranges) & self.episodes)
 
     def complete(self, episode_ranges: Iterable[tuple[int | None, int | None]]) -> bool:
+        return self.episodes <= self.indexed(episode_ranges)
+
+    @staticmethod
+    def indexed(episode_ranges: Iterable[tuple[int | None, int | None]]) -> set[int]:
+        """Expand indexed episode entries without counting duplicate files twice."""
         found: set[int] = set()
         for first, last in episode_ranges:
-            if first is None:
-                continue
-            end = max(first, last if last is not None else first)
-            found.update(range(first, end + 1))
-        return self.episodes <= found
+            found.update(Episode(first, last).numbers())
+        return found
 
 
 _NARUTO = _numbers((1, 25), (27, 96), (98, 100), (107, 135), (141, 142), 220)
