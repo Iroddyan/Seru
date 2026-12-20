@@ -42,6 +42,7 @@ from ..favorites import (
 from ..favorites_restore import RestorePreview, prepare_restore, restore_preview
 from ..favorites_export import serialize_favorites, write_export
 from ..favorites import _history_path, _user_favorites_path
+from .library_favorites import LibraryFavoritesDialog
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
 from ..presentation.favorites_filter import filter_favorites, filter_honorable_mentions, watched_library_summary
@@ -834,6 +835,9 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                                          tooltip_text="Show ranking history")
         self.history_button.connect("clicked", lambda _button: self._open_history())
         self.header.actions.append(self.history_button)
+        library_lists_button = Gtk.Button(label="Library Top 20", valign=Gtk.Align.CENTER)
+        library_lists_button.connect("clicked", self._open_library_lists)
+        self.header.actions.append(library_lists_button)
         export_choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                                  margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         for label, format_name in (("Markdown", "markdown"), ("JSON", "json")):
@@ -1003,6 +1007,15 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.add_breakpoint(narrow_header)
 
     # -- data ---------------------------------------------------------------------------
+
+    def _open_library_lists(self, *_args: object) -> None:
+        if self._loaded_data is None:
+            self._notify("Wait for your library to finish loading")
+            return
+        try:
+            LibraryFavoritesDialog(self._loaded_data["available"]).present(self)
+        except Exception as error:
+            self._notify(f"Could not open library rankings: {error}")
 
     def _choose_export(self, format_name: str) -> None:
         """Capture the full ranking before presenting the local save chooser."""

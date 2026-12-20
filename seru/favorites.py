@@ -647,8 +647,23 @@ def add_favorite(title: str, position: int | None = None) -> Snapshot:
 
 
 def restore_favorites(snapshot: Snapshot) -> None:
-    """Put the files back exactly as they were before the edit that returned `snapshot`."""
-    _restore_file(_editable_favorites_path(), snapshot.text)
+    """Undo a global ranking edit while preserving newer per-library list changes."""
+    # The independent library lists may have been edited since this global
+    # ranking snapshot. Undoing the global list must never erase those edits.
+    _current_text, current = _read_document()
+    previous = json.loads(snapshot.text) if snapshot.text is not None else {"favorites": []}
+    marker = object()
+    current_lists = current.get("library_lists", marker)
+    previous_lists = previous.get("library_lists", marker)
+    if current_lists != previous_lists:
+        if current_lists is marker:
+            previous.pop("library_lists", None)
+        else:
+            previous["library_lists"] = current_lists
+        text = json.dumps(previous, indent=2, ensure_ascii=False) + "\n"
+    else:
+        text = snapshot.text
+    _restore_file(_editable_favorites_path(), text)
     if snapshot.history_saved:
         _restore_file(_history_path(), snapshot.history)
 
