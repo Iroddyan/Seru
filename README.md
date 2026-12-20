@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v8.9** (Commit-089).
+Current version: **v9.0** (Commit-090).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,15 +8,13 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-**Commit-089 / v8.9:** Restyled Home playback tiles to match Favorites and kept the Favorites summary panels compact. Display review is pending.
-
-**Commit-088 / v8.8:** Kept scans and metadata updates in the background without navigating away from the page in use. Display review is pending.
-
-**Commit-087 / v8.7:** Aligned card highlights and rounded the title detail menu. Display review is pending.
+Recent updates: Commit-087 aligns card highlights and rounds the detail menu; Commit-088 keeps scanning and metadata updates in the background; Commit-089 restyles Home's Continue tiles and fixes the Favorites summary-panel width; Commit-090 makes Watching an extended automatic Continue view while preserving the saved Up Next queue. Display review of these changes remains pending.
 
 Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 20, 2026**.
 
-Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
+Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a Watching page populated from playback. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
+
+Personal Favorites keeps the Taste summary and Share of library panels at a compact width, shrinking them when necessary on narrow windows. Their height follows their contents.
 
 Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library, PIN-gated Advanced, About and App Info sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
@@ -32,7 +30,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 
 | Area | Direction | Status |
 | --- | --- | --- |
-| Watching | A persistent list the user manages | Implemented and verified in M4 |
+| Watching | An extended automatic Continue view, with separately saved Up Next entries | Implemented; visual review pending |
 | Playback progress | Capture an observed item and position, show it in Watching, and resume an available incomplete item | Implemented; see playback progress below |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
@@ -42,7 +40,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoff 06 storage statistics/history is implemented in Commit-049, and Handoff 07 Collections in Commit-050.
+M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, and shared title-card rules are active. The original manual Watching list is now preserved as the optional Up Next queue alongside the automatic playback view. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoff 06 storage statistics/history is implemented in Commit-049, and Handoff 07 Collections in Commit-050.
 
 ### Milestones
 
@@ -85,7 +83,7 @@ D2 verification: **198 tests passed**, including display-backed GTK checks using
 ### D3 — Home, Watching and Statistics
 
 - Home now orders **Continue**, **Recently Added**, **Pick for me**, **Personal Favorites** (top eight with See All), and **Top Rated**. Its summary explicitly covers All titles. Library/State filters use Any, Watched and Unwatched; Pick Another is the only shuffle button.
-- Continue uses available, incomplete saved playback with a positive position, independently of Watching membership. The newest item gets a backdrop hero; up to six more appear below. Artwork is decoded to bounded sizes, with a poster/plain-panel fallback. The section is hidden when no item qualifies. Resume rereads the latest saved item through the detail-page playback path and verifies file identity before launch.
+- Continue uses playback progress independently of Watching membership, including available next or replay actions. Up to seven titles appear as landscape tiles matching Personal Favorites, with progress and a playback action; Up Next uses the same tile style. Artwork is decoded to bounded sizes, with a poster fallback. The section is hidden when no item qualifies. Playback rereads the latest saved item through the detail-page path and verifies file identity before launch.
 - Dashboard queries run off GTK in a dedicated pool, with independent sections, stale-result guards and Refresh on errors. Slow artwork or Favorites work does not block Continue.
 - Statistics now reads **all libraries and both folder sides**, fixing the old selected-library/Watched-only empty result. It contains the six scoped tiles, Titles added, Storage, Quality and Largest Titles. **Library Runtime** sums known file durations, with probe coverage; Watching figures count manual membership and saved last-item records, including unavailable titles. Neither is claimed as viewing time. Titles added uses the first indexed month. Storage charts cover indexed files; free space names its drive. Charts use fixed named libadwaita colors and text legends.
 - Watching adds compact captions, **In Progress** and **Recently Watched**, retaining Library, Availability and search. Titles without progress sort last; unavailable titles remain filterable.
@@ -133,11 +131,13 @@ M2 verification: **47 tests passed**, including **13 display-backed integration 
 
 M3 verification: **60 tests passed**, including **19 display-backed interface cases**. Populated fixtures were rendered and inspected at normal and 150% text size with long/Japanese titles, missing artwork, mixed content, inset backdrops, and comparison choices. A read-only check accepted **259 existing titles** (257 cached provider years, two unknowns), plus Home/favorites/ranking records. Validation used temporary app fixtures and did not modify live settings, databases, or media. The dedicated Years page was delivered in M7; a year-correction interface remains a separate proposed addition.
 
-### M4 delivery
+### M4 delivery (historical manual-list design)
 
-- Watching sits directly after Home. Add titles through **Add Titles…**, **Add to Watching** on title details, or the card menu (secondary click, Menu key, or Shift+F10). Remove membership from details/card menus or the Watching page; media files stay in place.
-- The page reuses shared title cards and provides search, library/availability filters, Recently Added/Title sorting, and clear empty, filtered-empty, loading, error, and unavailable states. The searchable picker covers all indexed libraries and displays up to 200 matches at once.
-- Membership is explicit and separate from Favorites, Personal Favorites, launches, and Watched/Unwatched placement. The initial list is empty. Opening titles and moving files between sides do not add or remove membership.
+The original M4 manual list is now the optional Up Next queue. Watching also includes automatic Continue entries, using the same playback rules as Home without its seven-title limit; opening it does not add those titles to the saved queue.
+
+- Watching sits directly after Home and shows playback progress automatically. Its saved Up Next entries can also be managed through **Save for Up Next** on title details or the card menu (secondary click, Menu key, or Shift+F10). Removing a saved entry does not delete progress or media.
+- The page provides playback cards, search, library/availability filters, Continue Order/Title/Recently Watched sorting, and empty, filtered-empty, loading, error, and unavailable states. The searchable Up Next picker covers all indexed libraries and displays up to 200 matches at once.
+- The Up Next queue is explicit and separate from Favorites, playback progress, and Watched/Unwatched placement. Playback does not add or remove saved entries.
 - User database schema 5 stores stable membership IDs, saved title facts, identity aliases, and file associations. The existing migration path backs up an older user database before upgrading it. Index rebuilds and missing roots retain entries and their original added dates; unavailable entries show last-known facts and remain removable.
 - Unambiguous moves/renames/reclassification reconnect through unchanged file identity while preserving membership. **Relink Title…** explicitly reconnects unavailable entries after a copy to another filesystem or an ambiguous change. Similar names alone do not merge titles; relinking refuses a title already in another Watching entry.
 - Watching page/picker loading, availability checks, and membership writes run outside the interface thread. Search/filter changes use loaded records; stale results are ignored, duplicate actions are guarded, and failed writes preserve membership and restore controls.

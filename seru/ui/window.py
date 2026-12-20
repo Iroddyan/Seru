@@ -230,20 +230,21 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         )
         self.collections_page.set_playback_snapshot(
             self.playback_backend.snapshot, window_active=self.is_active())
-        self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
+        self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites,
+                                          on_resume=self._resume_home_title)
         self.wishlist_page = WishlistPage(self.database_path, self.show_title)
         self.watching_page.set_playback_snapshot(self.playback_backend.snapshot, window_active=self.is_active())
         self.detail_page.set_window_active(self.is_active())
         self.connect("notify::is-active", self._window_active_changed)
         self._watching_busy = set()
         self._closing = False
-        self.home_page.display_name = self.settings.data.get("display_name", "")
         self._background_library_refresh_pending = False
         self._background_refresh_source = 0
         self._background_refresh_view: str | None = None
         self.connect("notify::focus-widget", self._background_focus_changed)
         for page in (self.watched_library_page, self.downloads_library_page):
             page.filter_control.popover.connect("notify::visible", self._background_focus_changed)
+        self.home_page.display_name = self.settings.data.get("display_name", "")
         self.stack.add_named(self.setup_page, "setup")
         self.stack.add_named(self.watched_library_page, "watched-library")
         self.stack.add_named(self.downloads_library_page, "downloads-library")
@@ -261,8 +262,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.stack.add_named(self.rankings_page, "rankings")
         self.stack.add_named(self.years_page, "years")
         self.stack.add_named(self.collections_page, "collections")
-        self.toasts = Adw.ToastOverlay(child=toolbar)
         self.stack.connect("notify::visible-child-name", self._background_view_changed)
+        self.toasts = Adw.ToastOverlay(child=toolbar)
         self.set_content(self.toasts)
 
         if self._building_setup:
@@ -476,14 +477,14 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             repository.close()
         if title is None:
             self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
-            self.home_page.reload()
+            (self.watching_page if self.active_view == "watching" else self.home_page).reload()
             return
         self.show_title(int(title['title_id']), card.get('collection'))
         # Detail reloads the saved record and verifies the exact file again before launch.
         identity = (str(card['library_type']), str(card['title_key']))
         if self.detail_page.watching_identity != identity:
             self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
-            self.home_page.reload()
+            (self.watching_page if self.active_view == "watching" else self.home_page).reload()
             return
         if self.detail_page._next_action and self.detail_page._next_action.primary:
             self.detail_page._primary_playback(None)
@@ -522,7 +523,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                     self.detail_page.watching = active
                     self.detail_page._update_watching_button()
             self.toasts.add_toast(Adw.Toast.new(f"Could not update Watching: {error}" if error else
-                                              "Added to Watching" if active else "Removed from Watching"))
+                                              "Saved for Up Next" if active else "Removed from Up Next"))
             if error is None and self.active_view == "watching":
                 self.watching_page.reload()
         watching_task(self.database_path, work, done)
@@ -761,9 +762,9 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
 
     def _finish_scan(self, result: object | None, error: str | None) -> bool:
         self._rescan_running = False
-        self.rescan_button.set_sensitive(True)
         if self._closing:
             return GLib.SOURCE_REMOVE
+        self.rescan_button.set_sensitive(True)
         if error:
             self.status.set_label("Library update failed")
             self.status.set_tooltip_text(error)
@@ -794,7 +795,6 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self._start_metadata_sync()
         return GLib.SOURCE_REMOVE
 
-    def _start_metadata_sync(self) -> None:
     def _background_focus_changed(self, *_args: object) -> None:
         if self._background_library_refresh_pending and not self._background_refresh_source:
             self._background_refresh_source = GLib.idle_add(self._flush_background_library_refresh)
@@ -855,6 +855,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         else:
             self.show_active_view()
 
+    def _start_metadata_sync(self) -> None:
         if self._metadata_sync_running or self._backdrop_sync_running:
             return
         self._metadata_cancelled = False
@@ -883,9 +884,9 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
     def _metadata_sync_finished(self, report: object | None, error: Exception | None) -> None:
         self._metadata_sync_running = False
         self._metadata_sync_worker = None
-        if error:
         if self._closing:
             return
+        if error:
             self.metadata_control.set_idle("Failed", str(error))
             return
         if report is None:
@@ -971,9 +972,9 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
     def _details_sync_finished(self, report: object | None, error: Exception | None) -> None:
         self._details_sync_running = False
         self._details_sync_worker = None
-        if error:
         if self._closing:
             return
+        if error:
             self.details_control.set_idle("Failed", f"Detail update failed: {error}")
             return
         if report is None:
@@ -1604,7 +1605,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             home.set_playback_snapshot(snapshot, window_active=active)
         watching = getattr(self, "watching_page", None)
         if watching is not None:
-            watching.set_playback_snapshot(snapshot, window_active=active, refresh=False)
+            watching.set_playback_snapshot(snapshot, window_active=active)
         collections = getattr(self, "collections_page", None)
         if collections is not None:
             collections.set_playback_snapshot(snapshot, window_active=active)

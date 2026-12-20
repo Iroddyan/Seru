@@ -1,14 +1,10 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.9 (Commit-089)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v9.0 (Commit-090)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
-**Commit-089 / v8.9:** Restyled Home playback tiles to match Favorites and kept the Favorites summary panels compact. Display review is pending.
-
-**Commit-088 / v8.8:** Kept scans and metadata updates in the background without navigating away from the page in use. Display review is pending.
-
-**Commit-087 / v8.7:** Aligned card highlights and rounded the title detail menu. Display review is pending.
+**Recent interface updates (Commits 087–090):** Card highlights match their content, and the detail menu has rounded edges. Scanning and metadata updates no longer navigate away from the current page. Home's Continue and Up Next use landscape tiles styled like Personal Favorites, while keeping playback actions and progress. Personal Favorites' Taste summary and Share of library panels are capped at their compact width, with a narrower layout when necessary. Watching extends Home's automatic Continue results without the seven-title limit. Existing manual entries remain a separate optional Up Next queue and are not created or removed by playback. Display testing and visual review are deferred at the owner's request.
 
 **A1 — headless test CI (Commit-052 / v5.2):** GitHub Actions runs the discovered unittest suite on pushes and pull requests with GTK dependencies installed and no display; existing display-dependent cases remain visible as skips. Local headless verification: 300 tests, 218 passed and 82 skipped (79 display-dependent interface tests and 3 unavailable image-loader checks). The [hosted run](https://github.com/Iroddyan/Seru/actions/runs/50615160778) passed: 300 tests, 221 passed and 79 display-dependent skips.
 
@@ -196,7 +192,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | --- | --- |
 | Libraries | Four types, configurable roots, additional Animated Movies roots, watched/unwatched locations |
 | Setup | Local display name, location selection, optional starter folders, saved settings |
-| Browsing | Home, user-managed Watching, shared library/title cards, search, sorting, details, genres, studios, collections, rankings, statistics |
+| Browsing | Home, automatic Watching with an optional saved Up Next queue, shared library/title cards, search, sorting, details, genres, studios, collections, rankings, statistics |
 | Favorites | Starred favorites and a separate ranked Personal Favorites list with comparison/edit history |
 | Playback | One monitored Celluloid session, launch history, current-item progress, IPC episode switching, and resume for an available incomplete item |
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |

@@ -88,9 +88,9 @@ class D3InterfaceTests(unittest.TestCase):
         page.reload(); self.wait(lambda: not page._pending)
         buttons = [w for w in children(page._pick_result) if isinstance(w, Gtk.Button)]
         play = next(w for w in buttons if w.get_label() == 'Play')
-        watching = next(w for w in buttons if w.get_label() == 'Add to Watching')
+        watching = next(w for w in buttons if w.get_label() == 'Save for Up Next')
         play.emit('clicked'); watching.emit('clicked')
-        self.assertEqual(watching.get_label(), 'Remove from Watching')
+        self.assertEqual(watching.get_label(), 'Remove from Up Next')
         self.assertEqual(calls[0]['title_key'], 'pick')
         self.assertEqual(calls[1][1], ('tv', 'pick'))
 

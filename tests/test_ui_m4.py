@@ -83,6 +83,24 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertEqual(self.page.empty.get_title(), "Nothing in Watching")
         self.assertTrue(self.page.add_button.get_sensitive())
 
+    def test_playback_progress_appears_automatically_and_can_be_resumed(self):
+        title_id, _ = self.fixture.index()
+        media_id = self.fixture.repo.connection.execute(
+            "SELECT m.media_file_id FROM media_files m JOIN episodes e ON e.episode_id=m.episode_id "
+            "WHERE e.title_id=?", (title_id,)).fetchone()[0]
+        self.fixture.repo.set_title_progress(title_id, media_id, position_ms=60_000, duration_ms=120_000)
+        calls = []
+        self.page.on_resume = calls.append
+        self.window.show_watching()
+        self.loaded()
+        self.assertEqual(len(self.page.records), 1)
+        self.assertIsNone(self.page.records[0]['watching_id'])
+        tile = self.page._visible_tiles[('tv', 'example')]
+        self.assertTrue(tile.resume.get_sensitive())
+        tile.resume.emit('clicked')
+        self.assertEqual(calls[0]['title_id'], title_id)
+        self.assertFalse(self.fixture.repo.is_watching('tv', 'example'))
+
     def test_detail_add_remove_and_back_to_watching(self):
         title_id, path = self.fixture.index()
         self.window.show_watching()
@@ -91,9 +109,9 @@ class M4InterfaceTests(unittest.TestCase):
         detail = self.window.detail_page
         self.wait_for(lambda: detail.get_mapped())
         self.assertEqual(self.window.stack.get_visible_child_name(), "detail")
-        self.assertEqual(detail.watching_button.get_label(), "Add to Watching")
+        self.assertEqual(detail.watching_button.get_label(), "Save for Up Next")
         detail.watching_button.emit("clicked")
-        self.wait_for(lambda: detail.watching_button.get_label() == "Remove from Watching")
+        self.wait_for(lambda: detail.watching_button.get_label() == "Remove from Up Next")
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
         self.assertTrue(path.exists())
         detail.on_back()
@@ -102,7 +120,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertEqual(len(self.page.records), 1)
         self.window.show_title(title_id)
         detail.watching_button.emit("clicked")
-        self.wait_for(lambda: detail.watching_button.get_label() == "Add to Watching")
+        self.wait_for(lambda: detail.watching_button.get_label() == "Save for Up Next")
         self.assertFalse(self.fixture.repo.is_watching("tv", "example"))
 
     def test_picker_search_add_and_duplicate_state(self):
@@ -117,10 +135,10 @@ class M4InterfaceTests(unittest.TestCase):
         picker._fill()
         self.assertIn("Second", self.labels(picker.rows))
         self.assertNotIn("First", self.labels(picker.rows))
-        add = next(node for node in children(picker.rows) if isinstance(node, Gtk.Button) and node.get_label() == "Add")
+        add = next(node for node in children(picker.rows) if isinstance(node, Gtk.Button) and node.get_label() == "Save")
         add.emit("clicked")
         self.wait_for(lambda: self.fixture.repo.is_watching("tv", "second") and not picker.busy)
-        self.assertIn("In Watching", self.labels(picker.rows))
+        self.assertIn("Saved", self.labels(picker.rows))
         self.loaded()
         self.assertEqual(len(self.page.records), 1)
 
@@ -226,7 +244,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertFalse(any(isinstance(node, Gtk.Button) and node.get_label() == "Remove"
                              for node in children(self.page.grid)))
         action = menus[0].get_popover().get_child()
-        self.assertEqual(action.get_label(), "Remove from Watching")
+        self.assertEqual(action.get_label(), "Remove from Up Next")
         action.emit("clicked")
         self.wait_for(lambda: not self.page._busy_ids)
         self.loaded()
@@ -287,7 +305,7 @@ class M4InterfaceTests(unittest.TestCase):
                     if isinstance(controllers.get_item(index), Gtk.EventControllerKey))
         self.assertTrue(keys.emit("key-pressed", Gdk.KEY_F10, 0, Gdk.ModifierType.SHIFT_MASK))
         menu = next(node for node in children(card) if isinstance(node, Gtk.Popover))
-        self.assertEqual(menu.get_child().get_label(), "Add to Watching")
+        self.assertEqual(menu.get_child().get_label(), "Save for Up Next")
         menu.get_child().emit("clicked")
         self.wait_for(lambda: self.fixture.repo.is_watching("tv", "example") and not self.window._watching_busy)
         self.window.show_title(title_id)
@@ -296,7 +314,7 @@ class M4InterfaceTests(unittest.TestCase):
             detail.watching_button.emit("clicked")
             self.wait_for(lambda: not self.window._watching_busy)
         self.assertTrue(detail.watching_button.get_sensitive())
-        self.assertEqual(detail.watching_button.get_label(), "Remove from Watching")
+        self.assertEqual(detail.watching_button.get_label(), "Remove from Up Next")
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
 
     def test_loading_ignores_old_results_and_stats_run_off_main_thread(self):

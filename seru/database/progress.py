@@ -196,11 +196,11 @@ class ProgressRepositoryMixin:
             with self.user_connection:
                 self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
 
-    def continue_titles(self, limit: int = 7, *, session_state: object | None = None,
+    def continue_titles(self, limit: int | None = 7, *, session_state: object | None = None,
                         window_active: bool = True) -> list[dict]:
         """Return saved or active titles with their shared next-action interpretation."""
         result = []
-        if limit <= 0:
+        if limit is not None and limit <= 0:
             return result
         rows = self.user_connection.execute(
             """SELECT library_type,title_key,updated_at FROM title_progress
@@ -237,7 +237,7 @@ class ProgressRepositoryMixin:
             card['watch_state'] = action.watch_state
             card['watch_detail'] = action.watch_detail
             result.append(card)
-            if len(result) >= limit:
+            if limit is not None and len(result) >= limit:
                 break
         return result
 

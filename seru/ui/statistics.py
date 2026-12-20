@@ -137,7 +137,7 @@ class StatisticsPage(Gtk.ScrolledWindow):
             'All saved records, including unavailable titles. Progress is recorded for playback started '
             'from Seru. Only the last item per title is retained.'))
         progress = insights['watching']
-        for title, key in (('Watching list · manual membership', 'members'),
+        for title, key in (('Saved for Up Next', 'members'),
                            ('Titles with incomplete saved playback', 'in_progress'),
                            ('Titles whose last saved item is complete', 'completed_items')):
             row = Adw.ActionRow(title=title)

@@ -187,7 +187,7 @@ class WatchingTests(unittest.TestCase):
         self.repo.set_watching(first_id, True)
         self.repo.set_watching(second_id, True)
         entries = self.repo.watching_entries()
-        with self.assertRaisesRegex(ValueError, "already in Watching"):
+        with self.assertRaisesRegex(ValueError, "already saved for Up Next"):
             self.repo.relink_watching(entries[1]["watching_id"], second_id)
         self.assertEqual(len(self.repo.watching_entries()), 2)
 

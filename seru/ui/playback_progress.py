@@ -2,8 +2,35 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
 
 from ..presentation.watch_state import COMPLETE_FRACTION, RESUME_MIN_SECONDS
+
+
+def display_playback_progress(progress, action, snapshot, identity):
+    """Use the live position only for the exact active title and resolved file."""
+    session_identity = getattr(snapshot, 'title_ref', None)
+    if (action is None or action.kind not in {'playing', 'paused'} or action.current_file is None
+            or getattr(snapshot, 'state', None) != action.kind
+            or not isinstance(session_identity, (tuple, list))
+            or tuple(session_identity) != tuple(identity)):
+        return progress, action
+    file = action.current_file
+    media_path = getattr(snapshot, 'media_path', None)
+    episode_ref = getattr(snapshot, 'episode_ref', None)
+    same_path = (media_path is not None and file.get('root_path') is not None
+                 and file.get('relative_path') is not None
+                 and str(Path(str(file['root_path'])) / str(file['relative_path'])) == str(media_path))
+    same_episode = (media_path is None and episode_ref is not None
+                    and file.get('episode_id') == episode_ref)
+    if not (same_path or same_episode):
+        return progress, action
+    current = {key: file.get(key) for key in
+               ('item_kind', 'season_number', 'episode_number', 'episode_end_number', 'movie_title')}
+    current.update(position_ms=getattr(snapshot, 'position_ms', None),
+                   duration_ms=getattr(snapshot, 'duration_ms', None), completed=False, available=True)
+    return current, replace(action, progress_matches_current=True)
 
 
 def format_time(milliseconds: int) -> str:

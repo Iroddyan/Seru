@@ -6,6 +6,7 @@ from pathlib import Path
 import uuid
 
 from ..presentation.cards import TitleCardData
+from ..presentation.watch_state import next_action
 
 
 def _snapshot(card: dict) -> dict:
@@ -18,6 +19,50 @@ def _snapshot(card: dict) -> dict:
 
 
 class WatchingRepositoryMixin:
+    def watching_overview(self, *, session_state: object | None = None,
+                          window_active: bool = True) -> list[dict]:
+        """Combine all Continue titles with separately saved Up Next entries.
+
+        Playback is never inserted into the durable manual membership table.
+        Existing unavailable entries and their identities remain recoverable.
+        """
+        saved = self.watching_entries()
+        saved_by_identity = {
+            (entry['snapshot']['library_type'], entry['snapshot']['title_key']): entry
+            for entry in saved
+        }
+        result = []
+        seen = set()
+        for card in self.continue_titles(None, session_state=session_state, window_active=window_active):
+            identity = (card['library_type'], card['title_key'])
+            entry = saved_by_identity.get(identity)
+            if entry is None:
+                entry = {'watching_id': None, 'created_at': None, 'reason': ''}
+            else:
+                entry = dict(entry)
+            entry.update(snapshot=_snapshot(card), card=card, available=True, automatic=True,
+                         progress=card.get('progress'), watch_files=card.get('watch_files', ()),
+                         next_action=card.get('next_action'))
+            result.append(entry)
+            seen.add(identity)
+        for saved_entry in saved:
+            snapshot = saved_entry['snapshot']
+            identity = (snapshot['library_type'], snapshot['title_key'])
+            if identity in seen:
+                continue
+            entry = dict(saved_entry)
+            files, progress = self.watch_state_data(*identity)
+            action = next_action(snapshot, files, progress, session_state, window_active=window_active)
+            entry.update(automatic=False, progress=progress, watch_files=files, next_action=action)
+            if entry['card']:
+                card = dict(entry['card'])
+                backdrop = self.metadata_backdrop(*identity)
+                card.update(backdrop_path=backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None,
+                            progress=progress, watch_files=files, next_action=action)
+                entry['card'] = card
+            result.append(entry)
+        return result
+
     def is_watching(self, library_type: str, title_key: str) -> bool:
         return self.user_connection.execute(
             "SELECT 1 FROM watching_aliases WHERE library_type=? AND title_key=?",
@@ -105,7 +150,7 @@ class WatchingRepositoryMixin:
             owner = self.user_connection.execute(
                 "SELECT watching_id FROM watching_aliases WHERE library_type=? AND title_key=?", identity).fetchone()
             if owner is not None and owner[0] != watching_id:
-                raise ValueError("This title is already in Watching.")
+                raise ValueError("This title is already saved for Up Next.")
             self.user_connection.execute(
                 "INSERT OR IGNORE INTO watching_aliases(library_type,title_key,watching_id) VALUES(?,?,?)",
                 (*identity, watching_id))

@@ -1,4 +1,4 @@
-"""The user-managed Watching page and offline title picker."""
+"""Playback-based Watching overview and optional Up Next title picker."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -10,10 +10,12 @@ from ..presentation.cards import TitleCardData
 from ..presentation.watch_state import next_action
 from ..presentation.wording import ACTIONS
 from .library_gi import Adw, GLib, Gtk, Pango
-from .library_cards import poster_card, unavailable_title_card
+from .card_grid import align_card_grid
+from .library_cards import unavailable_title_card
 from .library_data import open_repository
-from .playback_progress import progress_caption, in_progress
+from .playback_progress import display_playback_progress, progress_caption, in_progress
 from .page_header import PageHeader
+from .continue_card import ContinueCard, continue_tile_slot
 
 
 WATCHING_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="SeruWatching")
@@ -50,7 +52,7 @@ def _clear(box):
 class WatchingPicker(Adw.Dialog):
     def __init__(self, database_path: Path, on_changed: Callable[[], None],
                  *, watching_id: str | None = None) -> None:
-        super().__init__(title="Relink Title" if watching_id else "Add Titles", content_width=620, content_height=620)
+        super().__init__(title="Relink Title" if watching_id else "Save for Up Next", content_width=620, content_height=620)
         self.database_path, self.on_changed, self.watching_id = database_path, on_changed, watching_id
         self.records = []
         self.busy = False
@@ -94,16 +96,16 @@ class WatchingPicker(Adw.Dialog):
                  if not needle or needle in str(record["title"]).casefold()
                  or needle in str(record["title_key"]).casefold()]
         self.status.set_label("No matching titles" if not found else
-                              "All matching titles are already in Watching." if all(record.get("watching") for record in found) else
+                              "All matching titles are already saved for Up Next." if all(record.get("watching") for record in found) else
                               (f"Showing 200 of {len(found)} titles. Refine the search." if len(found) > 200 else
-                               "Choose the title to reconnect." if self.watching_id else "Add titles from any library."))
+                               "Choose the title to reconnect." if self.watching_id else "Save titles from any library for Up Next."))
         for record in found[:200]:
             data = TitleCardData.from_record(record)
             row = Adw.ActionRow(title=data.title, subtitle=f"{data.facts} · {LIBRARY_LABELS[data.library_type]}")
             row.set_use_markup(False)
             row.set_title_lines(2)
             row.set_subtitle_lines(2)
-            button = Gtk.Button(label="In Watching" if record.get("watching") else "Relink" if self.watching_id else "Add",
+            button = Gtk.Button(label="Saved" if record.get("watching") else "Relink" if self.watching_id else "Save",
                                 valign=Gtk.Align.CENTER)
             button.set_sensitive(not record.get("watching") and not self.busy)
             button.set_tooltip_text(ACTIONS["add_to_watching"] if not self.watching_id else "Relink Title")
@@ -140,10 +142,12 @@ class WatchingPicker(Adw.Dialog):
 
 
 class WatchingPage(Gtk.Box):
-    def __init__(self, database_path: Path, on_open: Callable, on_open_personal_favorites: Callable | None = None):
+    def __init__(self, database_path: Path, on_open: Callable, on_open_personal_favorites: Callable | None = None,
+                 *, on_resume: Callable | None = None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.database_path, self.on_open = database_path, on_open
         self.on_open_personal_favorites = on_open_personal_favorites
+        self.on_resume = on_resume
         self.records, self.search_text = [], ""
         self._generation = 0
         self._closed = False
@@ -151,12 +155,13 @@ class WatchingPage(Gtk.Box):
         self._loading_timeout = 0
         self._session_state = None
         self._window_active = True
+        self._visible_tiles = {}
         self.sort_direction = "desc"
-        self.header = PageHeader("Watching", "Titles you’re watching.")
+        self.header = PageHeader("Watching", "Your playback progress and titles saved for Up Next.")
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Watching")
         refresh.connect("clicked", lambda *_: self.reload())
         self.header.actions.append(refresh)
-        self.add_button = Gtk.Button(label="Add Titles…")
+        self.add_button = Gtk.Button(label="Save for Up Next…")
         self.add_button.add_css_class("suggested-action")
         self.add_button.connect("clicked", lambda *_: self.open_picker())
         self.header.actions.append(self.add_button)
@@ -166,7 +171,7 @@ class WatchingPage(Gtk.Box):
                                column_spacing=12, row_spacing=8, margin_start=14, margin_end=14)
         self.library_filter = Gtk.DropDown.new_from_strings(["All Libraries", *[LIBRARY_LABELS[key] for key in LIBRARY_TYPES]])
         self.availability_filter = Gtk.DropDown.new_from_strings(["All Titles", "Available", "Unavailable"])
-        self.sort = Gtk.DropDown.new_from_strings(["Recently Added", "Title", "Recently Watched"])
+        self.sort = Gtk.DropDown.new_from_strings(["Continue Order", "Title", "Recently Watched"])
         for label, widget in (("Library", self.library_filter), ("Availability", self.availability_filter)):
             box = Gtk.Box(spacing=8)
             box.append(Gtk.Label(label=label))
@@ -200,11 +205,13 @@ class WatchingPage(Gtk.Box):
         status_row.append(self.retry_button)
         self.append(status_row)
         self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                                min_children_per_line=1, max_children_per_line=30,
+                                min_children_per_line=1, max_children_per_line=4,
                                 row_spacing=18, column_spacing=18, valign=Gtk.Align.START,
                                 margin_start=18, margin_end=18, margin_top=6, margin_bottom=18)
+        align_card_grid(self.grid)
+        self.grid.add_css_class("favorites-flat")
         self.empty = Adw.StatusPage(title="Nothing in Watching", icon_name="view-list-symbolic",
-                                   description="Add titles from your library using Add Titles or Add to Watching on a title page. Progress is recorded for playback started from Seru.")
+                                   description="Titles you play from Seru appear here automatically. You can also save titles for Up Next.")
         self.content = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.content.add_named(self.empty, "empty")
         self.content.add_named(Gtk.ScrolledWindow(child=self.grid, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
@@ -229,17 +236,28 @@ class WatchingPage(Gtk.Box):
 
     def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None,
                               refresh: bool = True) -> None:
+        def active_identity(state):
+            return getattr(state, 'title_ref', None) if getattr(state, 'state', None) in {'playing', 'paused'} else None
+        previous_identity = active_identity(self._session_state)
+        new_identity = active_identity(snapshot)
         self._session_state = snapshot
         if window_active is not None:
             self._window_active = bool(window_active)
-        if refresh and self.records and not self._closed:
+        if refresh and not self._closed:
+            if previous_identity != new_identity and getattr(snapshot, 'state', None) != 'ended':
+                # A newly started title may not yet have durable progress; one
+                # background read adds it without rebuilding on every tick.
+                self.reload()
+                return
             for entry in self.records:
                 data = entry["snapshot"]
                 entry["next_action"] = next_action(data, entry.get("watch_files", ()),
                                                    entry.get("progress"), self._session_state,
                                                    window_active=self._window_active)
-            if self.status.get_text() != "Loading Watching…":
-                self._fill()
+                identity = (data['library_type'], data['title_key'])
+                tile = self._visible_tiles.get(identity)
+                if tile is not None:
+                    self._update_tile(entry, tile)
 
     def reload(self):
         if self._closed:
@@ -280,15 +298,7 @@ class WatchingPage(Gtk.Box):
                     self.retry_button.set_visible(True)
         session_state, window_active = self._session_state, self._window_active
         def read_entries(repo):
-            entries = repo.watching_entries()
-            for entry in entries:
-                snapshot = entry["snapshot"]
-                files, progress = repo.watch_state_data(snapshot["library_type"], snapshot["title_key"])
-                entry["progress"] = progress
-                entry["watch_files"] = files
-                entry["next_action"] = next_action(snapshot, files, progress, session_state,
-                                                   window_active=window_active)
-            return entries
+            return repo.watching_overview(session_state=session_state, window_active=window_active)
         watching_task(self.database_path, read_entries, done)
 
     def _watching_timed_out(self, generation: int) -> bool:
@@ -300,6 +310,7 @@ class WatchingPage(Gtk.Box):
 
     def _fill(self):
         _clear(self.grid)
+        self._visible_tiles = {}
         library_index = self.library_filter.get_selected()
         library = LIBRARY_TYPES[library_index - 1] if library_index else None
         availability = self.availability_filter.get_selected()
@@ -322,16 +333,14 @@ class WatchingPage(Gtk.Box):
                        reverse=self.sort_direction == "desc")
             unknown.sort(key=lambda entry: entry["snapshot"]["title"].casefold())
             records = [*known, *unknown]
-        else:
-            records.sort(key=lambda entry: (entry.get("created_at") or "",
-                                            entry["snapshot"]["title"].casefold()),
-                         reverse=self.sort_direction == "desc")
+        elif self.sort_direction == "asc":
+            records.reverse()
         self.status.set_label(f"{len(records)} title{'s' if len(records) != 1 else ''}" +
                               (f" · {len(self.records)} in Watching" if len(records) != len(self.records) else ""))
         if not records:
             self.empty.set_title("No Matching Titles" if self.records else "Nothing in Watching")
             self.empty.set_description("Try another filter or clear the search." if self.records else
-                                       "Add titles from your library using Add Titles or Add to Watching on a title page. Progress is recorded for playback started from Seru.")
+                                       "Titles you play from Seru appear here automatically. You can also save titles for Up Next.")
             self.content.set_visible_child_name("empty")
             return
         self.content.set_visible_child_name("results")
@@ -339,42 +348,38 @@ class WatchingPage(Gtk.Box):
             card = entry["card"]
             progress = entry.get("progress")
             action = entry.get("next_action")
-            fraction = None
             progress_matches = bool(progress and (action is None or action.progress_matches_current))
             progress_needs_caption = bool(progress and (progress_matches or not progress.get("available", True)))
-            if progress_matches and progress.get("position_ms") is not None and progress.get("duration_ms"):
-                fraction = int(progress["position_ms"]) / int(progress["duration_ms"])
             action_status = action.status if action is not None else None
-            captions = [LIBRARY_LABELS[entry["snapshot"]["library_type"]]]
-            if progress_needs_caption and not (action is not None and action.kind.startswith("finished")):
-                label = action.current_label if action and progress_matches else None
-                captions.append(progress_caption(progress, label))
-            if action_status:
-                captions.append(action_status)
             if card:
-                poster = poster_card(card, lambda title_id, side=card.get("collection"): self.on_open(title_id, side),
-                                     self.on_open_personal_favorites, progress=fraction, captions=captions)
-                container = Gtk.Overlay(child=poster, halign=Gtk.Align.START, valign=Gtk.Align.FILL)
+                def open_title(item):
+                    self.on_open(int(item['title_id']), item.get('collection'))
+                tile = ContinueCard(card, self.on_resume or open_title, on_open=open_title)
+                self._update_tile(entry, tile)
+                identity = (entry['snapshot']['library_type'], entry['snapshot']['title_key'])
+                self._visible_tiles[identity] = tile
+                container = Gtk.Overlay(child=continue_tile_slot(tile), halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
                 container.add_css_class("watching-card")
-                menu = Gtk.MenuButton(icon_name="view-more-symbolic", halign=Gtk.Align.END,
-                                      valign=Gtk.Align.START, margin_top=6, margin_end=6,
-                                      tooltip_text="Watching actions")
-                menu.add_css_class("watching-menu")
-                menu.update_property([Gtk.AccessibleProperty.LABEL], ["Watching actions"])
-                popover = Gtk.Popover()
-                remove = Gtk.Button(label="Remove from Watching")
-                remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
-                remove.connect("clicked", lambda _button, item=entry, pop=popover: (pop.popdown(), self.remove(item)))
-                popover.set_child(remove)
-                menu.set_popover(popover)
-                container.add_overlay(menu)
+                if entry['watching_id']:
+                    menu = Gtk.MenuButton(icon_name="view-more-symbolic", halign=Gtk.Align.START,
+                                          valign=Gtk.Align.START, margin_top=6, margin_start=6,
+                                          tooltip_text="Up Next actions")
+                    menu.add_css_class("watching-menu")
+                    menu.update_property([Gtk.AccessibleProperty.LABEL], ["Up Next actions"])
+                    popover = Gtk.Popover()
+                    remove = Gtk.Button(label="Remove from Up Next")
+                    remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
+                    remove.connect("clicked", lambda _button, item=entry, pop=popover: (pop.popdown(), self.remove(item)))
+                    popover.set_child(remove)
+                    menu.set_popover(popover)
+                    container.add_overlay(menu)
                 self.grid.append(container)
             else:
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                              halign=Gtk.Align.START, valign=Gtk.Align.START)
+                              halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
                 box.add_css_class("card")
-                box.append(unavailable_title_card(entry["snapshot"], entry["reason"]))
-                unavailable_captions = [LIBRARY_LABELS[entry["snapshot"]["library_type"]]]
+                box.append(unavailable_title_card(entry["snapshot"], entry["reason"], fill=True))
+                unavailable_captions = [LIBRARY_LABELS[entry["snapshot"]["library_type"]], "Saved for Up Next"]
                 if progress_needs_caption \
                         and not (action is not None and action.kind.startswith("finished")):
                     label = action.current_label if action and progress_matches else None
@@ -398,6 +403,24 @@ class WatchingPage(Gtk.Box):
                 remove.connect("clicked", lambda _button, item=entry: self.remove(item))
                 box.append(remove)
                 self.grid.append(box)
+
+    def _update_tile(self, entry, tile):
+        card = entry['card']
+        identity = (entry['snapshot']['library_type'], entry['snapshot']['title_key'])
+        progress, action = display_playback_progress(entry.get('progress'), entry.get('next_action'),
+                                                     self._session_state, identity)
+        card['progress'] = progress
+        card['next_action'] = action
+        tile.update_action(card)
+        details = [LIBRARY_LABELS[entry['snapshot']['library_type']]]
+        if not entry.get('automatic'):
+            details.append('Saved for Up Next')
+        if action and action.status:
+            details.append(action.status)
+        if progress and (action is None or action.progress_matches_current) and not progress.get('completed'):
+            details.append(progress_caption(progress, action.current_label if action else None))
+        tile.caption.set_label('\n'.join(details))
+        tile._resize_to_fit()
 
     def _on_sort_changed(self, *_args) -> None:
         self.sort_direction = "asc" if self.sort.get_selected() == 1 else "desc"
