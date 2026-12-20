@@ -40,6 +40,8 @@ from ..favorites import (
     restore_favorites, sessions, rank_history, set_note,
 )
 from ..favorites_restore import RestorePreview, prepare_restore, restore_preview
+from ..favorites_export import serialize_favorites, write_export
+from ..favorites import _history_path, _user_favorites_path
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
 from ..presentation.favorites_filter import filter_favorites, watched_library_summary
@@ -830,6 +832,19 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                                          tooltip_text="Show ranking history")
         self.history_button.connect("clicked", lambda _button: self._open_history())
         self.header.actions.append(self.history_button)
+        export_choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                                 margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
+        for label, format_name in (("Markdown", "markdown"), ("JSON", "json")):
+            choice = Gtk.Button(label=label)
+            choice.connect("clicked", lambda _button, fmt=format_name: self._choose_export(fmt))
+            export_choices.append(choice)
+        export_help = _label("Includes ranks, titles and notes from the full list.",
+                             "dim-label", wrap=True, max_width_chars=28)
+        export_choices.append(export_help)
+        self.export_popover = Gtk.Popover(child=export_choices)
+        self.export_button = Gtk.MenuButton(label="Export…", valign=Gtk.Align.CENTER,
+                                            popover=self.export_popover)
+        self.header.actions.append(self.export_button)
         self.header.actions.append(self.add_menu)
         self.header.actions.append(self.edit_button)
         column.append(self.header)
@@ -977,6 +992,51 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
     # -- data ---------------------------------------------------------------------------
 
+    def _choose_export(self, format_name: str) -> None:
+        """Capture the full ranking before presenting the local save chooser."""
+        self.export_popover.popdown()
+        entries = deepcopy(self._loaded_entries)
+        content = serialize_favorites(entries, format_name)
+        extension = "md" if format_name == "markdown" else "json"
+        root = self.get_root()
+        chooser = Gtk.FileChooserNative(title="Export Top 20", action=Gtk.FileChooserAction.SAVE,
+                                        transient_for=root if isinstance(root, Gtk.Window) else None,
+                                        accept_label="Export", cancel_label="Cancel")
+        chooser.set_current_name(f"seru-top-20.{extension}")
+        file_filter = Gtk.FileFilter()
+        file_filter.set_name("Markdown" if format_name == "markdown" else "JSON")
+        file_filter.add_pattern(f"*.{extension}")
+        chooser.add_filter(file_filter)
+        self._export_chooser = chooser
+
+        def response(dialog: Gtk.FileChooserNative, response_id: int) -> None:
+            selected = dialog.get_file() if response_id == Gtk.ResponseType.ACCEPT else None
+            dialog.destroy()
+            self._export_chooser = None
+            if selected is None:
+                return
+            destination = selected.get_path()
+            if destination is None:
+                self._notify("Choose a local file to export")
+                return
+            protected = [_user_favorites_path(), _history_path()]
+            if self.database_path is not None:
+                protected.extend((self.database_path, self.database_path.with_name("user.db")))
+
+            def save() -> None:
+                try:
+                    write_export(Path(destination), content, protected_paths=protected)
+                except (OSError, ValueError) as error:
+                    message = f"Could not export Top 20: {error}"
+                else:
+                    message = "Top 20 exported"
+                GLib.idle_add(self._notify, message)
+
+            _FAVORITES_WORKERS.submit(save)
+
+        chooser.connect("response", response)
+        chooser.show()
+
     def _open_history(self) -> None:
         def restored(snapshot: Snapshot) -> None:
             self.reload()
@@ -1059,6 +1119,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
     def _render_results(self, entries: list[dict[str, object]], data: dict[str, object]) -> None:
         self._edit_widgets.clear()
         self._ranked_count = len(entries)
+        self.export_button.set_sensitive(bool(entries))
         entries, cards, starred = filter_favorites(
             entries, data["cards"], data["starred"], self._library_filter)  # type: ignore[arg-type]
         extras: dict[int, dict[str, object]] = data["extras"]  # type: ignore[assignment]
