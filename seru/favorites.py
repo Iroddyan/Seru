@@ -20,6 +20,8 @@ _LEGACY_HISTORY_PATH = Path(__file__).with_name("personal_favorites_history.json
 _logger = logging.getLogger(__name__)
 MAX_RANKED = 20  # adding a title past this many drops whatever falls off the bottom
 MAX_SESSIONS = 200  # editing sessions kept in the history file
+MAX_NOTE_LENGTH = 500
+_ANY_NOTE = object()
 _session: str | None = None  # the editing session that edits are currently counted under
 
 
@@ -59,6 +61,12 @@ def _names(entry: dict[str, Any]) -> set[str]:
     aliases = entry.get("aliases", [])
     names = [entry.get("title", ""), *(aliases if isinstance(aliases, list) else [])]
     return {_title_key(name) for name in names} - {""}
+
+
+def _same_saved_entry(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """Match a stored entry only when its complete recoverable data is identical."""
+    return ({key: value for key, value in first.items() if key != "rank"}
+            == {key: value for key, value in second.items() if key != "rank"})
 
 
 def rank_for(title: object, title_key: object = "") -> int | None:
@@ -174,7 +182,8 @@ def _editable_favorites_path() -> Path:
 def _read_history() -> tuple[str | None, dict[str, list[Any]]]:
     """The history file's text and contents. Raises if it exists but cannot be understood."""
     try:
-        text = _readable_history_path().read_text(encoding="utf-8")
+        with _readable_history_path().open(encoding="utf-8", newline="") as source:
+            text = source.read()
     except FileNotFoundError:
         return None, {"sessions": [], "dropped": []}
     document = json.loads(text)
@@ -323,14 +332,16 @@ def dropped_off() -> list[dict[str, Any]]:
 
     Each is {"title", "rank" (where it was), "date" (ISO)}.
     """
-    ranked = set().union(*(_names(entry) for entry in favorites()))
+    ranked = favorites()
     return [{"title": str(item["entry"]["title"]), "rank": item.get("rank"),
              "date": str(item.get("date", ""))}
-            for item in _history_or_empty()["dropped"] if not ranked & _names(item["entry"])]
+            for item in _history_or_empty()["dropped"]
+            if not any(_same_saved_entry(item["entry"], entry) for entry in ranked)]
 
 
 def _record(before: list[str], before_entries: list[dict[str, Any]], ranked: list[dict[str, Any]],
-            dropped: list[tuple[int, dict[str, Any]]]) -> str | None:
+            dropped: list[tuple[int, dict[str, Any]]],
+            removed: list[tuple[int, dict[str, Any]]] | None = None) -> str | None:
     """Write one edit into the history. Returns the previous text, for Undo."""
     text, history = _read_history()
     after = [str(entry["title"]) for entry in ranked]
@@ -347,11 +358,14 @@ def _record(before: list[str], before_entries: list[dict[str, Any]], ranked: lis
         sessions.pop()
     del sessions[:-MAX_SESSIONS]
 
-    back = set().union(*(_names(entry) for entry in ranked),
-                       *(_names(entry) for _rank, entry in dropped))
-    kept = [item for item in history["dropped"] if not back & _names(item["entry"])]
+    saved = [*dropped, *(removed or [])]
+    # Aliases are not unique identities. Only remove an older saved copy when the
+    # same complete data is still available in the ranking or the new saved records.
+    available = [*ranked, *(entry for _rank, entry in saved)]
+    kept = [item for item in history["dropped"]
+            if not any(_same_saved_entry(item["entry"], entry) for entry in available)]
     new = [{"entry": {key: value for key, value in entry.items() if key != "rank"},
-            "rank": rank, "date": date.today().isoformat()} for rank, entry in dropped]
+            "rank": rank, "date": date.today().isoformat()} for rank, entry in saved]
     history["dropped"] = [*new, *kept]
     _write_text(json.dumps(history, indent=2, ensure_ascii=False) + "\n", _history_path())
     return text
@@ -432,7 +446,8 @@ def _read_document() -> tuple[str | None, dict[str, Any]]:
     path = _editable_favorites_path()
     name = path.name
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as source:
+            text = source.read()
     except FileNotFoundError:
         return None, {"favorites": []}
     except (OSError, UnicodeDecodeError) as error:
@@ -492,13 +507,21 @@ def _split(document: dict[str, Any]) -> tuple[list[dict[str, Any]], list[Any]]:
 
 def _commit(before: str | None, order: list[str], document: dict[str, Any],
             ranked: list[dict[str, Any]], stray: list[Any],
-            dropped: list[tuple[int, dict[str, Any]]] | None = None) -> Snapshot:
+            dropped: list[tuple[int, dict[str, Any]]] | None = None,
+            removed: list[tuple[int, dict[str, Any]]] | None = None) -> Snapshot:
     """Save the new ranking, then log it. `order` is the titles as they were before."""
     dropped = dropped or []
     # `document` and its entries may already have been edited in place. Reconstruct the
     # old full entries from the original text so history keeps aliases and unknown keys.
     old_document = json.loads(before) if before is not None else {"favorites": []}
     before_entries, _old_stray = _split(old_document)
+    if removed:
+        # A removed entry's only recoverable copy will be in history. Refuse to remove it
+        # when that history cannot be read, and roll the ranking back if saving it fails.
+        try:
+            _read_history()
+        except (OSError, ValueError) as error:
+            raise FavoritesEditError(f"Could not preserve the removed title in history: {error}") from error
     for position, entry in enumerate(ranked, start=1):
         entry["rank"] = position
     document["favorites"] = [*ranked, *stray]
@@ -506,8 +529,17 @@ def _commit(before: str | None, order: list[str], document: dict[str, Any],
     _write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
     snapshot = Snapshot(before, tuple(str(entry["title"]) for _rank, entry in dropped))
     try:
-        history = _record(order, before_entries, ranked, dropped)
+        history = _record(order, before_entries, ranked, dropped, removed)
     except (OSError, ValueError, FavoritesEditError) as error:
+        if removed:
+            try:
+                _restore_file(_user_favorites_path(), before)
+            except FavoritesEditError as rollback_error:
+                raise FavoritesEditError(
+                    f"Could not save the removed title in history ({error}); "
+                    f"ranking rollback also failed: {rollback_error}") from error
+            raise FavoritesEditError(
+                f"Could not save the removed title in history; the ranking was restored: {error}") from error
         return snapshot._replace(warning=f"History was not saved: {error}")
     return snapshot._replace(history=history, history_saved=True)
 
@@ -546,8 +578,33 @@ def remove_favorite(rank: int, title: str) -> Snapshot:
     before, document = _read_document()
     ranked, stray = _split(document)
     order = _order(ranked)
-    ranked.pop(_index_of(ranked, rank, title))
-    return _commit(before, order, document, ranked, stray)
+    index = _index_of(ranked, rank, title)
+    removed = dict(ranked.pop(index))
+    return _commit(before, order, document, ranked, stray, removed=[(index + 1, removed)])
+
+
+def set_note(rank: int, title: str, note: str, *, expected_note: object = _ANY_NOTE) -> Snapshot | None:
+    """Save or clear a short note without altering the ranking's session history."""
+    if not isinstance(note, str):
+        raise FavoritesEditError("The note must be text.")
+    note = note.strip()
+    if len(note) > MAX_NOTE_LENGTH:
+        raise FavoritesEditError(f"Notes can be at most {MAX_NOTE_LENGTH} characters.")
+    before, document = _read_document()
+    ranked, stray = _split(document)
+    entry = ranked[_index_of(ranked, rank, title)]
+    if expected_note is not _ANY_NOTE and entry.get("note", "") != expected_note:
+        raise FavoritesEditError("The note changed since this editor was opened. Open it again to edit.")
+    if (note and entry.get("note") == note) or (not note and "note" not in entry):
+        return None
+    if note:
+        entry["note"] = note
+    else:
+        entry.pop("note", None)
+    document["favorites"] = [*ranked, *stray]
+    _backup()
+    _write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    return Snapshot(before)
 
 
 def add_favorite(title: str, position: int | None = None) -> Snapshot:
@@ -564,8 +621,17 @@ def add_favorite(title: str, position: int | None = None) -> Snapshot:
     ranked, stray = _split(document)
     key = _title_key(title)
     # A title that dropped off earlier comes back with its aliases and any other saved keys.
-    saved = next((item["entry"] for item in _history_or_empty()["dropped"]
-                  if key in _names(item["entry"])), {"title": title})
+    matches = [item["entry"] for item in _history_or_empty()["dropped"]
+               if key in _names(item["entry"])]
+    exact = [entry for entry in matches if _title_key(entry["title"]) == key]
+    candidates = exact or matches
+    unique: list[dict[str, Any]] = []
+    for candidate in candidates:
+        if not any(_same_saved_entry(candidate, entry) for entry in unique):
+            unique.append(candidate)
+    if len(unique) > 1:
+        raise FavoritesEditError(f"More than one saved entry matches {title}; its details are ambiguous.")
+    saved = unique[0] if unique else {"title": title}
     for entry in ranked:
         if _names(saved) & _names(entry) or title.casefold() == str(entry["title"]).casefold():
             raise FavoritesEditError(f"{title} is already ranked at #{entry['rank']}.")

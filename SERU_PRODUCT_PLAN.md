@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v6.8 (Commit-068)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v6.9 (Commit-069)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -47,6 +47,10 @@ Automated coverage was added for validation, normalization, persistence, clear/f
 Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
 
 The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
+
+## C7 — Per-entry Favorites notes (Commit-069 / v6.9)
+
+Ranked entries can carry a short note, shown on matched and missing tile tooltips and edited through the ranking controls. Note edits preserve unrelated JSON, create the existing backup and offer Undo. The editor rejects stale saves and preserves long existing notes without truncation. Removed entries retain their full data in Dropped; ambiguous alias matches are preserved and rejected instead of guessing, and removal rolls back if history cannot be saved. The full display-backed suite passed 394 tests with isolated settings and fixture data. It exposed a narrow-width header allocation warning and a restore-dialog forced-close warning; both were fixed afterward. Fourteen affected display-backed tests then passed with GTK criticals treated as failures, including 360-pixel width at 150% text. Normal desktop review remains open.
 
 ## C6 — Library filter on Favorites (Commit-068 / v6.8)
 

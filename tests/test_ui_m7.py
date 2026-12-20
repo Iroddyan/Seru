@@ -195,6 +195,8 @@ class FavoritesLoadingTests(unittest.TestCase):
         self.assertTrue(self.page.add_menu.get_visible())
         self.assertTrue(self.page.add_menu.grab_focus())
         self.assertLessEqual(self.page.get_width(), 360)
+        self.pump_until(lambda: self.page.header.get_orientation() == Gtk.Orientation.VERTICAL)
+        self.assertLessEqual(self.page.content.measure(Gtk.Orientation.HORIZONTAL, -1)[0], 360)
 
         gate = self.threading.Event()
         started = self.threading.Event()

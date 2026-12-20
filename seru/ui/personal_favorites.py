@@ -36,9 +36,9 @@ from gi.repository import GLib
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from ..database.repository import LibraryRepository
 from ..favorites import (
-    MAX_RANKED, FavoritesEditError, Placement, Snapshot, add_favorite, begin_session,
+    MAX_NOTE_LENGTH, MAX_RANKED, FavoritesEditError, Placement, Snapshot, add_favorite, begin_session,
     dropped_off, end_session, favorites, move_favorite, movements, name_key, remove_favorite,
-    restore_favorites, sessions, rank_history,
+    restore_favorites, sessions, rank_history, set_note,
 )
 from ..metadata.genre_aliases import normalize_genres
 from ..favorites_restore import RestorePreview, prepare_restore, restore_preview
@@ -318,7 +318,7 @@ def _defer(callback: Callable[[], None]) -> None:
 def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, object],
                  on_open: Callable[[], None],
                  controls: Gtk.Widget | None = None,
-                 marker: tuple[str, str] | None = None) -> Gtk.Widget:
+                 marker: tuple[str, str] | None = None, note: str = "") -> Gtk.Widget:
     """Backdrop tile: rank and movement top-left, rating and Downloads badge top-right,
     title and facts over a gradient."""
     # Titles with no backdrop fall back to their poster, cropped to the tile.
@@ -386,6 +386,8 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
         descriptions = [f"{match['title']} · {LIBRARY_LABELS.get(str(match['library_type']), str(match['library_type']))}"
                         for match in matches]
         tooltip += "\nThis rank matches multiple titles:\n" + "\n".join(descriptions)
+    if note:
+        tooltip += f"\nNote: {note}"
     button.set_tooltip_text(tooltip)
     button.connect("clicked", lambda _button: on_open())
     attach_watching_menu(button, int(card["anime_id"]), (data.library_type, data.title_key))
@@ -393,7 +395,8 @@ def _ranked_tile(rank: int, card: Mapping[str, object], extras: Mapping[str, obj
     return _slot(_with_controls(button, controls), height)
 
 
-def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None) -> Gtk.Widget:
+def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None,
+                  note: str = "") -> Gtk.Widget:
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                   halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_start=8, margin_end=8)
     box.append(_label(str(rank), "favorites-missing-rank", xalign=0.5))
@@ -406,6 +409,9 @@ def _missing_tile(rank: int, title: str, controls: Gtk.Widget | None = None) -> 
     card.set_overflow(Gtk.Overflow.HIDDEN)
     card.add_css_class("card")
     card.add_css_class("favorites-missing")
+    if note:
+        card.set_tooltip_text(f"#{rank} {title}\nNote: {note}")
+        card.set_focusable(True)
     return _slot(_with_controls(card, controls))
 
 
@@ -446,6 +452,52 @@ def _two_line_bar(name: str, value: str, fraction: float) -> Gtk.Widget:
     box.append(top)
     box.append(_bar(fraction))
     return box
+
+
+# -- notes ------------------------------------------------------------------------------
+
+
+class _NoteDialog(Adw.Dialog):
+    """Edit one short note; an empty value removes it."""
+
+    def __init__(self, title: str, note: str, on_save: Callable[[str], None]) -> None:
+        super().__init__(title="Edit Note", content_width=440)
+        self.note_entry = Gtk.Entry(text=note, placeholder_text="Why is this a favorite?")
+        self.note_entry.set_hexpand(True)
+        note_label = Gtk.Label(label="_Note", use_underline=True, xalign=0)
+        note_label.set_mnemonic_widget(self.note_entry)
+        self.note_error = _label("", "error", wrap=True, visible=False)
+        self.save_button = Gtk.Button(label="Save")
+        self.save_button.add_css_class("suggested-action")
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _button: self.close())
+
+        def save(*_args: object) -> None:
+            value = self.note_entry.get_text()
+            if len(value.strip()) > MAX_NOTE_LENGTH:
+                self.note_error.set_label(f"Notes can be at most {MAX_NOTE_LENGTH} characters.")
+                self.note_error.set_visible(True)
+                return
+            self.close()
+            _defer(lambda: on_save(value))
+
+        self.save_button.connect("clicked", save)
+        self.note_entry.connect("activate", save)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8,
+                          halign=Gtk.Align.END)
+        actions.append(cancel)
+        actions.append(self.save_button)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                       margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        body.append(_label(title, "heading", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR))
+        body.append(_label("Leave blank to remove the note.", "dim-label", wrap=True))
+        body.append(note_label)
+        body.append(self.note_entry)
+        body.append(self.note_error)
+        body.append(actions)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
 
 
 # -- "This or that?" ----------------------------------------------------------------------
@@ -548,7 +600,7 @@ class _RestoreDialog(Adw.Dialog):
 
     def _finished(self, generation: int, snapshot: Snapshot | None, error: str | None) -> bool:
         if error is None and snapshot is not None:
-            if generation == self._generation:
+            if generation == self._generation and self.get_parent() is not None:
                 self.set_can_close(True)
                 self.close()
             self._on_restored(snapshot)
@@ -939,7 +991,20 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             breakpoint_.add_setter(self.side, "orientation", side_orientation)
             breakpoint_.add_setter(self.side, "homogeneous", side_orientation == horizontal)
             breakpoint_.add_setter(self.side, "width-request", -1)
+            if limit == NARROW_BELOW:
+                breakpoint_.add_setter(self.header, "orientation", vertical)
+                breakpoint_.add_setter(self.header.actions, "halign", Gtk.Align.START)
             self.add_breakpoint(breakpoint_)
+        narrow_header = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse("max-width: 480px"))
+        narrow_header.add_setter(self.body, "orientation", vertical)
+        narrow_header.add_setter(self.side, "orientation", vertical)
+        narrow_header.add_setter(self.side, "homogeneous", False)
+        narrow_header.add_setter(self.side, "width-request", -1)
+        narrow_header.add_setter(self.header, "orientation", vertical)
+        narrow_header.add_setter(self.header.actions, "halign", Gtk.Align.START)
+        narrow_header.add_setter(self.header.actions, "orientation", vertical)
+        self.add_breakpoint(narrow_header)
 
     # -- data ---------------------------------------------------------------------------
 
@@ -1050,17 +1115,20 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         total = len(first_entry)
         for position, rank in enumerate(sorted(first_entry), start=1):
             entry_title = str(first_entry[rank]["title"])
+            value = first_entry[rank].get("note")
+            note = value if isinstance(value, str) else ""
             matches = by_rank.get(rank, [])
             if not matches:
                 missing += 1
                 self.tiles.append(_missing_tile(
                     rank, entry_title,
-                    self._edit_controls(position, rank, entry_title, total, corner=True)))
+                    self._edit_controls(position, rank, entry_title, total, corner=True,
+                                        note=note), note=note))
             for card in matches:
                 self.tiles.append(_ranked_tile(
                     rank, card, extras[int(card["anime_id"])], self._opener(card),
-                    self._edit_controls(position, rank, entry_title, total),
-                    _marker(changes, entry_title)))
+                    self._edit_controls(position, rank, entry_title, total, note=note),
+                    _marker(changes, entry_title), note=note))
         unique_cards = list({int(card["title_id"]): card for card in cards}.values())
         self._fill_taste(unique_cards, extras)
         self._fill_share(unique_cards, extras, library)
@@ -1146,23 +1214,27 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.content.set_visible_child_name("results" if showing else "empty")
 
     def _edit_controls(self, position: int, rank: int, title: str, total: int,
-                       corner: bool = False) -> Gtk.Widget:
-        """Move up / move down / move to a rank / re-place / remove, as a bar over the tile.
+                       corner: bool = False, note: str = "") -> Gtk.Widget:
+        """Move, compare, remove, or edit a note using controls over the tile.
 
         `position` is where the tile sits in the list (1 = first); `rank` and `title` are what
         the file holds for it, which the edit checks so a stale page cannot hit the wrong entry.
         """
-        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
+        bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                       halign=Gtk.Align.END if corner else Gtk.Align.CENTER,
                       valign=Gtk.Align.START if corner else Gtk.Align.CENTER,
                       margin_top=8 if corner else 0, margin_end=8 if corner else 0)
         bar.add_css_class("favorites-edit-bar")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
+                      halign=Gtk.Align.CENTER)
+        bar.append(row)
 
-        def tool(icon: str, tip: str, action: Callable[[], None], enabled: bool = True) -> None:
+        def tool(icon: str, tip: str, action: Callable[[], None], enabled: bool = True,
+                 parent: Gtk.Box = row) -> None:
             button = Gtk.Button(icon_name=icon, tooltip_text=tip, sensitive=enabled,
                                 has_frame=False)
             button.connect("clicked", lambda _button: _defer(action))
-            bar.append(button)
+            parent.append(button)
 
         tool("go-previous-symbolic", "Move up one place",
              lambda: self._apply(lambda: move_favorite(rank, title, position - 1)),
@@ -1170,18 +1242,26 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         tool("go-next-symbolic", "Move down one place",
              lambda: self._apply(lambda: move_favorite(rank, title, position + 1)),
              position < total)
-        bar.append(self._move_to_button(position, rank, title, total))
+        row.append(self._move_to_button(position, rank, title, total))
         versus = Gtk.Button(label="vs", tooltip_text=ACTIONS["compare_titles"],
                             sensitive=total > 1, has_frame=False)
         versus.connect("clicked", lambda _button: _defer(
             lambda: self._compare_ranked(rank, title)))
-        bar.append(versus)
+        row.append(versus)
         tool("user-trash-symbolic", "Remove from ranking",
              lambda: self._apply(lambda: remove_favorite(rank, title),
                                  f"Removed {title} from your ranking"))
+        tool("document-edit-symbolic", "Edit note…",
+             lambda: self._open_note(rank, title, note), parent=bar)
         bar.set_visible(self._editing)
         self._edit_widgets.append(bar)
         return bar
+
+    def _open_note(self, rank: int, title: str, note: str) -> None:
+        self.note_dialog = _NoteDialog(
+            title, note, lambda value: self._apply(
+                lambda: set_note(rank, title, value, expected_note=note), "Note saved"))
+        self.note_dialog.present(self)
 
     def _move_to_button(self, position: int, rank: int, title: str,
                         total: int) -> Gtk.MenuButton:
