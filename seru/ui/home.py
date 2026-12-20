@@ -15,7 +15,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
+from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
 from .library import format_size
 from ..presentation.wording import (ACTIONS, DESTINATIONS, UP_NEXT,
                                     home_review_status, home_unwatched_status)
@@ -25,6 +25,7 @@ from .library_cards import (personal_favorite_card, personal_rank_link, poster_c
 from .page_header import PageHeader
 from .dashboard_tasks import dashboard_task
 from .continue_card import ContinueCard
+from .home_sections import HomeSectionsDialog
 
 # Home fills the window like the library pages (same 18px inset) and only clamps on
 # very wide displays. The threshold sits just under the maximum because Adw.Clamp eases
@@ -293,10 +294,12 @@ class HomePage(Gtk.ScrolledWindow):
                  on_toggle_watching: Callable[..., None] | None = None,
                  on_open_unwatched: Callable[[], None] | None = None,
                  on_open_review: Callable[[], None] | None = None,
-                 session_state: object | None = None, window_active: bool = True) -> None:
+                 session_state: object | None = None, window_active: bool = True,
+                 settings: Settings | None = None) -> None:
         super().__init__(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         _install_home_css()
         self.database_path = database_path
+        self.settings = settings or Settings()
         # Kept because the window still sets it; Home itself always spans every library.
         self.location_id = "default"
         self.display_name = ""
@@ -791,6 +794,9 @@ class HomePage(Gtk.ScrolledWindow):
         self.header = PageHeader("Home", welcome, inset=False)
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Home")
         refresh.connect("clicked", lambda *_: self.reload())
+        customize = Gtk.Button(icon_name="view-list-symbolic", tooltip_text="Customize Home")
+        customize.connect("clicked", self._customize_home)
+        self.header.actions.append(customize)
         self.header.actions.append(refresh)
         self.content.append(self.header)
         self.summary = Gtk.Label(label="Loading library…", xalign=0, wrap=True)
@@ -802,6 +808,7 @@ class HomePage(Gtk.ScrolledWindow):
         status.add_css_class('home-flow')
         status.set_visible(False)
         self.content.append(status)
+        self._sections_anchor = status
         location = self.location_id
         def status_ready(counts):
             unwatched, review = counts
@@ -816,13 +823,21 @@ class HomePage(Gtk.ScrolledWindow):
                 status.append(button)
             status.set_visible(status.get_first_child() is not None)
         self._slots = {}
+        self._section_containers = {}
         self._taste_matches = []
         self._continue_cards, self._up_next_cards = [], []
         self._continue_widgets, self._up_next_widgets = [], []
-        for name in ("continue", "up_next", "recent", "pick", "favorites", "taste", "rated"):
+        order, hidden = self.settings.home_sections()
+        self._hidden_sections = hidden
+        for name in order:
+            container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            container.set_visible(False)
             slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             slot.set_visible(False)
-            self.content.append(slot)
+            slot.connect("notify::visible", self._section_visibility_changed, name, container)
+            container.append(slot)
+            self.content.append(container)
+            self._section_containers[name] = container
             self._slots[name] = slot
         def overview_ready(overview):
             self.summary.set_label(self._summary_line(overview))
@@ -856,6 +871,26 @@ class HomePage(Gtk.ScrolledWindow):
             self._render_taste()
         self._load('taste', lambda repo: repo.home_ranked_recommendations(),
                    taste_ready, self._slots['taste'])
+
+    def _customize_home(self, *_args: object) -> None:
+        order, hidden = self.settings.home_sections()
+        dialog = HomeSectionsDialog(order, hidden, self._save_home_sections)
+        dialog.present(self)
+
+    def _save_home_sections(self, order: list[str], hidden: set[str]) -> None:
+        self.settings.set_home_sections(order, hidden)
+        order, hidden = self.settings.home_sections()
+        self._hidden_sections = hidden
+        previous = self._sections_anchor
+        for key in order:
+            section = self._section_containers[key]
+            self.content.reorder_child_after(section, previous)
+            section.set_visible(key not in hidden and self._slots[key].get_visible())
+            previous = section
+
+    def _section_visibility_changed(self, slot: Gtk.Widget, _property: object,
+                                    key: str, container: Gtk.Widget) -> None:
+        container.set_visible(key not in self._hidden_sections and slot.get_visible())
 
     def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None) -> None:
         self._session_state = snapshot

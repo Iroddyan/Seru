@@ -12,6 +12,12 @@ LIBRARY_TYPES = ("anime", "tv", "movies", "cartoons")
 LIBRARY_LABELS = {"anime": "Anime", "tv": "TV Shows", "movies": "Movies", "cartoons": "Cartoons"}
 LIBRARY_SORT_KEYS = {"title", "recent", "episodes", "size", "year", "rating", "runtime",
                      "recently_watched"}
+HOME_SECTION_ORDER = ("continue", "up_next", "recent", "pick", "favorites", "taste", "rated")
+HOME_SECTION_LABELS = {
+    "continue": "Continue", "up_next": "Up Next", "recent": "Recently Added",
+    "pick": "Pick for me", "favorites": "Personal Favorites",
+    "taste": "Because You Ranked…", "rated": "Top Rated",
+}
 # Subfolders of the "Unwatched folder" and the library each one belongs to.
 UNWATCHED_SUBFOLDERS = {
     "anime": ("Anime",),
@@ -48,6 +54,40 @@ class Settings:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         temporary.replace(self.path)
+
+    def home_sections(self) -> tuple[list[str], set[str]]:
+        """Return valid section preferences, appending sections added in newer versions."""
+        value = self.data.get("home_sections")
+        if not isinstance(value, dict):
+            return list(HOME_SECTION_ORDER), set()
+        stored_order = value.get("order")
+        order: list[str] = []
+        if isinstance(stored_order, list):
+            for key in stored_order:
+                if isinstance(key, str) and key in HOME_SECTION_ORDER and key not in order:
+                    order.append(key)
+        order.extend(key for key in HOME_SECTION_ORDER if key not in order)
+        stored_hidden = value.get("hidden")
+        hidden = ({key for key in stored_hidden if isinstance(key, str) and key in HOME_SECTION_ORDER}
+                  if isinstance(stored_hidden, list) else set())
+        return order, hidden
+
+    def set_home_sections(self, order: list[str], hidden: set[str]) -> None:
+        """Persist preferences without leaving an in-memory change if saving fails."""
+        previous = self.data.get("home_sections")
+        existed = "home_sections" in self.data
+        self.data["home_sections"] = {"order": list(order), "hidden": list(hidden)}
+        try:
+            clean_order, clean_hidden = self.home_sections()
+            self.data["home_sections"] = {"order": clean_order,
+                                          "hidden": [key for key in clean_order if key in clean_hidden]}
+            self.save()
+        except Exception:
+            if existed:
+                self.data["home_sections"] = previous
+            else:
+                self.data.pop("home_sections", None)
+            raise
 
     def library_sort(self, library_type: str) -> tuple[str, str]:
         """Return a validated per-library sort preference, defaulting to title ascending."""

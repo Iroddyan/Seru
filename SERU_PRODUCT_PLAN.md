@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v7.2 (Commit-072)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v7.3 (Commit-073)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -47,6 +47,12 @@ Automated coverage was added for validation, normalization, persistence, clear/f
 Genre aliases are canonicalized only when read: **Action & Adventure → Action**, **Science Fiction / Sci-Fi & Fantasy → Sci-Fi**, and **War & Politics → War**. The Genres directory aggregates each title once per canonical category and searches across both the display label and its known aliases. The same labels feed title-detail genre chips, library filters and tag results, and the Personal Favorites Taste panel. Unknown provider genre labels pass through unchanged. Provider payloads in `metadata_cache` and rows in the index are not rewritten.
 
 The existing directory regression checks were updated to expect merged counts and alias-based search. The suite was not run locally for this change. Live GTK interaction remains unverified. Manual check: search Genres for “Science Fiction”; one Sci-Fi tile should appear with titles carrying any of its aliases. Open it and verify results include titles tagged with each variant. Check the Taste panel and a library Genre filter for one merged label.
+
+## E5 — Home section controls (Commit-073 / v7.3)
+
+Home's Customize Home control lets users show or hide Continue, Up Next, Recently Added, Pick for me, Personal Favorites, Because You Ranked and Top Rated, reorder them, and restore the defaults. Preferences are saved in the existing local settings file. Section availability still follows its own data; hidden sections remain hidden through background and playback updates. Continue is still computed when hidden so Up Next retains its existing exclusion behavior. Newly introduced sections are appended to older saved layouts.
+
+**Verification:** 426 tests passed with a desktop display and isolated settings and data. The new checks cover actual dialog controls and section order, persistence and malformed preferences, save failure, asynchronous results and errors, playback updates, empty sections, and Continue/Up Next deduplication. The focused GTK checks also passed with GTK criticals treated as failures. The full run logged a GTK focus warning and a handled missing-TMDB-credential error. Human review on the normal desktop remains open.
 
 ## D3 — Recommendations from ranked Favorites (Commit-072 / v7.2)
 

@@ -214,7 +214,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             on_toggle_watching=self.toggle_title_watching,
             on_open_unwatched=self._show_home_unwatched,
             on_open_review=self._show_home_review,
-            session_state=self.playback_backend.snapshot, window_active=self.is_active())
+            session_state=self.playback_backend.snapshot, window_active=self.is_active(),
+            settings=self.settings)
         self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
         self.genres_page = GenresPage(self.show_tag_page, self.database_path)
         self.personal_favorites_page = PersonalFavoritesPage(
