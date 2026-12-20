@@ -1439,6 +1439,14 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         found = self._title_cards("WHERE t.title_id=?", (title_id,), limit=1, side=side)
         return found[0] if found else None
 
+    def home_pick_action(self, card, *, session_state=None, window_active=True):
+        """Resolve a pick's available playback action and Watching membership."""
+        from ..presentation.watch_state import next_action
+        identity = (str(card['library_type']), str(card['title_key']))
+        files, progress = self.watch_state_data(*identity)
+        return (next_action(card, files, progress, session_state, window_active=window_active),
+                self.is_watching(*identity))
+
     def home_title_facts(self, title_id: int, side: str = "preferred") -> dict[str, object]:
         """Summarize a title's seasons, episode runtimes, codecs and resolutions."""
         filter_sql, filter_args = self._collection_filter(side)

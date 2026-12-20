@@ -15,7 +15,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from .library import format_size
-from ..presentation.wording import DESTINATIONS
+from ..presentation.wording import ACTIONS, DESTINATIONS
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
 from .page_header import PageHeader
@@ -286,6 +286,7 @@ class HomePage(Gtk.ScrolledWindow):
                  on_open_title: Callable[..., None] | None = None,
                  on_resume_title: Callable[[dict], None] | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
+                 on_toggle_watching: Callable[..., None] | None = None,
                  session_state: object | None = None, window_active: bool = True) -> None:
         super().__init__(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         _install_home_css()
@@ -295,6 +296,7 @@ class HomePage(Gtk.ScrolledWindow):
         self.display_name = ""
         self._on_open_title = on_open_title
         self._on_resume_title = on_resume_title
+        self._on_toggle_watching = on_toggle_watching
         self._session_state = session_state
         self._window_active = bool(window_active)
         self._generation = 0
@@ -309,6 +311,8 @@ class HomePage(Gtk.ScrolledWindow):
         self._pick_side = "downloads"
         self._pick: dict[str, object] | None = None
         self._pick_facts: dict[str, object] | None = None
+        self._pick_action = None
+        self._pick_watching = False
         self._pick_result: Gtk.Box | None = None
         self._recent_row: PosterRow | None = None
         self.content = Gtk.Box(
@@ -463,12 +467,15 @@ class HomePage(Gtk.ScrolledWindow):
             if card is None:
                 card = repository.home_random_title(library, previous, side)
             facts = None
+            action, watching = None, False
             if card:
                 card["rating"] = repository.home_title_rating(int(card["anime_id"]))
                 facts = repository.home_title_facts(int(card["anime_id"]), side)
-            return card, facts
+                action, watching = repository.home_pick_action(
+                    card, session_state=self._session_state, window_active=self._window_active)
+            return card, facts, action, watching
         def ready(result):
-            self._pick, self._pick_facts = result
+            self._pick, self._pick_facts, self._pick_action, self._pick_watching = result
             self._render_pick()
             if self._pick is None:
                 self._pick_result.set_visible(True)
@@ -552,6 +559,28 @@ class HomePage(Gtk.ScrolledWindow):
             technical_label.add_css_class("dim-label")
             technical_label.add_css_class("home-pick-facts")
             side.append(technical_label)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        primary = self._pick_action.primary if self._pick_action else None
+        if primary is not None and self._on_resume_title is not None:
+            play = Gtk.Button(label="Resume" if primary.kind == "continue" else primary.label)
+            play.connect("clicked", lambda *_: self._on_resume_title(self._pick))
+            actions.append(play)
+        if self._on_toggle_watching is not None:
+            watching = Gtk.Button(label=ACTIONS['remove_from_watching'] if self._pick_watching
+                                  else ACTIONS['add_to_watching'])
+            card = self._pick
+            identity = (str(card['library_type']), str(card['title_key']))
+            def toggled(_button):
+                watching.set_sensitive(False)
+                def done(active, error):
+                    watching.set_sensitive(True)
+                    if error is None and self._pick is card:
+                        self._pick_watching = active
+                        watching.set_label(ACTIONS['remove_from_watching'] if active else ACTIONS['add_to_watching'])
+                self._on_toggle_watching(int(card['anime_id']), identity, done)
+            watching.connect("clicked", toggled)
+            actions.append(watching)
+        side.append(actions)
         box.append(side)
 
     # -- page ------------------------------------------------------------

@@ -75,6 +75,25 @@ class D3InterfaceTests(unittest.TestCase):
         page._roll_pick(); self.wait(lambda: not page._pending)
         self.assertNotEqual(page._pick['anime_id'], original)
 
+    def test_pick_actions_update_without_home_reload(self):
+        self.index('Pick', position=None)
+        calls = []
+        def toggle(title_id, identity, done):
+            calls.append((title_id, identity))
+            done(True, None)
+        page = HomePage(self.f.database, on_resume_title=lambda card: calls.append(card),
+                        on_toggle_watching=toggle)
+        self.pages.append(page)
+        page._pick_side = 'preferred'
+        page.reload(); self.wait(lambda: not page._pending)
+        buttons = [w for w in children(page._pick_result) if isinstance(w, Gtk.Button)]
+        play = next(w for w in buttons if w.get_label() == 'Play')
+        watching = next(w for w in buttons if w.get_label() == 'Add to Watching')
+        play.emit('clicked'); watching.emit('clicked')
+        self.assertEqual(watching.get_label(), 'Remove from Watching')
+        self.assertEqual(calls[0]['title_key'], 'pick')
+        self.assertEqual(calls[1][1], ('tv', 'pick'))
+
     def test_empty_one_seven_and_missing_backdrop(self):
         page = self.home()
         self.assertFalse(page._slots['continue'].get_visible())

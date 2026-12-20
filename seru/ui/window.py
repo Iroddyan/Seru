@@ -211,6 +211,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
             on_open_personal_favorites=self.show_personal_favorites,
+            on_toggle_watching=self.toggle_title_watching,
             session_state=self.playback_backend.snapshot, window_active=self.is_active())
         self.review_page = ScanReviewPage(self.database_path, self._update_review_badge)
         self.genres_page = GenresPage(self.show_tag_page, self.database_path)
@@ -916,8 +917,11 @@ class SeruWindow(Adw.ApplicationWindow):
             active = row is not None and repository.is_watching(*row)
         return ACTIONS["remove_from_watching"] if active else ACTIONS["add_to_watching"]
 
-    def toggle_title_watching(self, title_id: int, identity: tuple[str, str] | None = None) -> None:
+    def toggle_title_watching(self, title_id: int, identity: tuple[str, str] | None = None,
+                              on_done=None) -> None:
         if title_id in self._watching_busy:
+            if on_done is not None:
+                on_done(None, "Already updating")
             return
         self._watching_busy.add(title_id)
         if self.detail_page.anime_id == title_id:
@@ -932,6 +936,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self._watching_busy.discard(title_id)
             if self._closing:
                 return
+            if on_done is not None:
+                on_done(active, error)
             if self.detail_page.anime_id == title_id:
                 self.detail_page.watching_button.set_sensitive(True)
                 if error is None:
