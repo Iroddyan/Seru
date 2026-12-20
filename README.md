@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v4.9** (Commit-049).
+Current version: **v5.0** (Commit-050).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,9 +8,9 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 19, 2026**.
+Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 20, 2026**.
 
-Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
+Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
 
 Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
@@ -36,7 +36,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 | Fonts | Cantarell by default; Dosis, Ubuntu, and Comic Relief selectable in Settings | Implemented and verified in M2 |
 | Navigation | One row per library with a Watched/Unwatched switch; shared page headers and in-window Settings | M2 foundation; D2 structure applied |
 
-M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoff 06 storage statistics/history is implemented in Commit-049; Handoff 07 remains queued in the product plan.
+M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual review was closed by the owner on December 18, 2026, with no issues reported so far. Fonts, navigation, Settings maintenance controls, shared title-card rules, and the user-managed Watching list are active. D3 includes the separately authorized Cartoons source/documentation changes. The follow-on Handoff 03 watch-state work is implemented in Commit-042 and refined in Commit-048; the detail-page restyle is in Commit-043 with refinements in Commit-047 and Commit-048. Handoff 06 storage statistics/history is implemented in Commit-049, and Handoff 07 Collections in Commit-050.
 
 ### Milestones
 
@@ -207,6 +207,12 @@ Statistics keeps the existing index-based figures clearly labeled as indexed med
 Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; a Settings page control for it remains a separate follow-up.
 
 Commit-049 verification: **294 tests total; 212 passed and 82 display-dependent GTK tests were skipped** because this environment has no display. The copied real `user.db` migrated from schema 7 to 8 with all existing rows preserved; the live database remained unchanged. The actual walker completed the full Theatre tree in **24.0 seconds** (849 directories, 7,759 files) and matched `du --apparent-size` exactly for Main and Sub. Live visual interaction, including Cancel during a scan, remains to be checked in a display session.
+
+### Commit-050 — Added cached and manual movie collections
+
+Collections groups currently indexed Movies and Cartoons films by cached TMDB `belongs_to_collection` data without making network requests. Automatic groups appear once at least two owned films are indexed, unless a manual collection references that group. Manual collections and their title/group memberships, ordering, rename overrides, and hidden flags are stored in durable `user.db`; title members use stable library type/title key identity. Nested collections are limited to one child level. Collection cards show a local poster fallback, film count, and effective watched count. Details show films in release order, child groups as sections, and a Continue action based on shared next-action logic. Movie detail pages offer “Add to collection…”. Unmatched local films can also be added to manual collections.
+
+Commit-050 verification: **300 tests total; 218 passed and 82 display-dependent GTK tests were skipped** because this environment has no usable GTK display. A backup copy of the real `user.db` migrated from schema 8 to 9; favorites, playback progress, launch history, metadata cache, and storage history row counts were preserved, while the live database remained at schema 8. The current cached library produced the expected 12 automatic groups, all in Movies with the expected counts. GTK page construction could not be smoke-tested because the isolated GTK process had no default display.
 
 ## Install the Fedora RPM
 

@@ -750,7 +750,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                  player_backend: PlayerBackend | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
                  on_mark_watched: Callable[[int], None] | None = None,
-                 on_switch_side: Callable[[int, str], None] | None = None) -> None:
+                 on_switch_side: Callable[[int, str], None] | None = None,
+                 on_add_to_collection: Callable[[tuple[str, str]], None] | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         install_detail_css()
         self.database_path, self.library_root, self.on_back = database_path, library_root, on_back
@@ -758,6 +759,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.on_switch_side = on_switch_side
         self.on_open_personal_favorites = on_open_personal_favorites
         self.on_mark_watched = on_mark_watched
+        self.on_add_to_collection = on_add_to_collection
         self.location_id = "default"
         self.folder_filter: str | None = None
         self.player_backend = player_backend or CelluloidBackend()
@@ -819,7 +821,25 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.mark_watched_button.set_visible(False)
         self.mark_watched_button.connect("clicked", self._mark_as_watched)
         header.pack_end(self.mark_watched_button)
+        self.collection_menu_button = Gtk.MenuButton(icon_name="view-more-symbolic",
+                                                     tooltip_text="More title actions")
+        self.collection_menu_button.add_css_class("show-detail-control")
+        self.collection_menu = Gtk.Popover()
+        collection_actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                                     margin_top=6, margin_bottom=6,
+                                     margin_start=6, margin_end=6)
+        self.add_to_collection_button = Gtk.Button(label="Add to collection…")
+        self.add_to_collection_button.connect("clicked", self._add_to_collection)
+        collection_actions.append(self.add_to_collection_button)
+        self.collection_menu.set_child(collection_actions)
+        self.collection_menu_button.set_popover(self.collection_menu)
+        header.pack_end(self.collection_menu_button)
         return header
+
+    def _add_to_collection(self, _button: Gtk.Button) -> None:
+        self.collection_menu.popdown()
+        if self.watching_identity is not None and self.on_add_to_collection is not None:
+            self.on_add_to_collection(self.watching_identity)
 
     def _mark_as_watched(self, _button: Gtk.Button) -> None:
         if self.anime_id is not None and self.on_mark_watched is not None:
@@ -894,6 +914,10 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             return
         self._show_header(data)
         self.watching_identity = (str(data.anime["library_type"]), str(data.anime["title_key"]))
+        self.collection_menu_button.set_visible(
+            data.anime["library_type"] in {"movies", "cartoons"}
+            and str(data.anime["kind"]) == "movie"
+            and self.on_add_to_collection is not None)
         self.watching = bool(data.anime["watching"])
         self._update_watching_button()
         self.favorite = bool(data.anime["favorite"])
@@ -925,6 +949,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._watch_files = ()
         self._next_action = None
         self.watching_identity = None
+        self.collection_menu_button.set_visible(False)
         self.mark_watched_button.set_visible(False)
         self._fact_summary = self._fact_size = self._fact_specs = ""
         self._fact_year, self._fact_rating = None, None

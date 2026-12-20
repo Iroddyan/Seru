@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 8
+USER_SCHEMA_VERSION = 9
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -269,4 +269,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS user_storage_snapshots_day_idx
     ON storage_snapshots(substr(taken_at,1,10));
 CREATE INDEX IF NOT EXISTS user_storage_snapshots_root_time_idx
     ON storage_snapshots(root,taken_at);
+CREATE TABLE IF NOT EXISTS collections (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS collection_members (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    member_type TEXT NOT NULL CHECK(member_type IN ('title','collection')),
+    member_ref TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(collection_id,member_type,member_ref)
+);
+CREATE INDEX IF NOT EXISTS user_collection_members_order_idx
+    ON collection_members(collection_id,position,member_type,member_ref);
+CREATE TABLE IF NOT EXISTS collection_overrides (
+    tmdb_collection_id TEXT PRIMARY KEY,
+    hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
+    custom_name TEXT
+);
 """

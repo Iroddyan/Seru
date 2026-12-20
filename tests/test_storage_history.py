@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from seru.database.repository import LibraryRepository
+from seru.database.schema import USER_SCHEMA_VERSION
 from seru.library.storage_history import (deltas_for_top_level, last_scanned_label,
                                           snapshot_is_stale, snapshots_in_window,
                                           sparkline_values)
@@ -83,7 +84,7 @@ class StorageHistoryRepositoryTests(unittest.TestCase):
         finally:
             rebuilt.close()
 
-    def test_user_schema_eight_migration_preserves_existing_user_rows(self):
+    def test_user_schema_upgrade_preserves_existing_user_rows(self):
         self.repo.user_connection.execute(
             "INSERT INTO favorites(library_type,title_key) VALUES('anime','saved')")
         self.repo.user_connection.commit()
@@ -100,7 +101,8 @@ class StorageHistoryRepositoryTests(unittest.TestCase):
 
         migrated = LibraryRepository(self.index, self.user)
         try:
-            self.assertEqual(migrated.user_connection.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(migrated.user_connection.execute("PRAGMA user_version").fetchone()[0],
+                             USER_SCHEMA_VERSION)
             self.assertEqual(migrated.user_connection.execute(
                 "SELECT COUNT(*) FROM storage_snapshots").fetchone()[0], 0)
             self.assertEqual(migrated.user_connection.execute(

@@ -47,6 +47,7 @@ from .statistics import StatisticsPage
 from .settings import SettingsPage
 from .studios import ProductionStudiosPage
 from .years import YearsPage
+from .collections import CollectionsPage
 
 APP_ICON_PATH = Path(__file__).resolve().parents[2] / "seru-icon.svg"
 _navigation_css_provider: Gtk.CssProvider | None = None
@@ -196,6 +197,7 @@ class SeruWindow(Adw.ApplicationWindow):
             on_open_personal_favorites=self.show_personal_favorites,
             on_mark_watched=self._review_mark_watched,
             on_switch_side=self.show_title,
+            on_add_to_collection=lambda identity: self.collections_page.open_add_title_dialog(identity),
         )
         self.tag_results_page = TagResultsPage(
             self.database_path, self.show_title, self._tag_page_back,
@@ -219,6 +221,12 @@ class SeruWindow(Adw.ApplicationWindow):
             self.database_path, self.show_title, self.show_personal_favorites,
         )
         self.years_page = YearsPage(self.database_path, self.show_tag_page)
+        self.collections_page = CollectionsPage(
+            self.database_path, on_open_title=self._open_collection_title,
+            on_continue=self._continue_collection_title,
+        )
+        self.collections_page.set_playback_snapshot(
+            self.playback_backend.snapshot, window_active=self.is_active())
         self.watching_page = WatchingPage(self.database_path, self.show_title, self.show_personal_favorites)
         self.watching_page.set_playback_snapshot(self.playback_backend.snapshot, window_active=self.is_active())
         self.detail_page.set_window_active(self.is_active())
@@ -241,6 +249,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.personal_favorites_page, "personal-favorites")
         self.stack.add_named(self.rankings_page, "rankings")
         self.stack.add_named(self.years_page, "years")
+        self.stack.add_named(self.collections_page, "collections")
         self.toasts = Adw.ToastOverlay(child=toolbar)
         self.set_content(self.toasts)
 
@@ -348,6 +357,7 @@ class SeruWindow(Adw.ApplicationWindow):
             ("studio", DESTINATIONS["studio"], "applications-graphics-symbolic"),
             ("genres", DESTINATIONS["genres"], "tag-symbolic"),
             ("years", DESTINATIONS["years"], "x-office-calendar-symbolic"),
+            ("collections", "Collections", "folder-symbolic"),
             ("rankings", DESTINATIONS["rankings"], "view-list-ordered-symbolic"),
         ):
             row = self._navigation_row(label, icon)
@@ -857,6 +867,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_genres()
         elif self.active_view in {"years", "placeholder"}:
             self.show_years()
+        elif self.active_view == "collections":
+            self.show_collections()
         elif self.active_view == "personal-favorites":
             self.show_personal_favorites()
         elif self.active_view == "rankings":
@@ -971,6 +983,39 @@ class SeruWindow(Adw.ApplicationWindow):
         self.years_page.reload(self.search.get_text())
         self.stack.set_visible_child_name("years")
 
+    def show_collections(self) -> None:
+        self.active_view = "collections"
+        self._select_navigation("collections")
+        self.search.set_visible(True)
+        self.collections_page.reload(self.search.get_text())
+        self.stack.set_visible_child_name("collections")
+
+    def _open_collection_title(self, title_id: int) -> None:
+        self.active_view = "collections"
+        self.show_title(title_id)
+
+    def _continue_collection_title(self, film: dict[str, object]) -> None:
+        identity = (str(film["library_type"]), str(film["title_key"]))
+        with open_repository(self.database_path) as repository:
+            row = repository.connection.execute(
+                "SELECT title_id FROM titles WHERE library_type=? AND title_key=?", identity).fetchone()
+        if row is None:
+            self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
+            self.collections_page.reload(self.search.get_text())
+            return
+        self.active_view = "collections"
+        action = film.get("next_action")
+        primary = getattr(action, "primary", None)
+        target = getattr(primary, "file", None)
+        location_id = str(target.get("location_id", "")) if target else ""
+        side = "downloads" if location_id.startswith("unwatched:") else "watched"
+        self.show_title(int(row["title_id"]), side)
+        if self.detail_page.watching_identity != identity:
+            self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
+            return
+        if self.detail_page._next_action and self.detail_page._next_action.primary:
+            self.detail_page._primary_playback(None)
+
     def _on_navigation_selected(self, _box: Gtk.ListBox, row: Adw.ActionRow | None) -> None:
         if self._syncing_navigation:
             return
@@ -998,6 +1043,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.show_rankings()
         elif view == "years":
             self.show_years()
+        elif view == "collections":
+            self.show_collections()
 
     def _activate_selected_navigation(self, box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         if self.stack.get_visible_child_name() in {"detail", "tag-results", "global-search"}:
@@ -1035,6 +1082,8 @@ class SeruWindow(Adw.ApplicationWindow):
             self.genres_page.reload(self.search.get_text())
         elif visible == "years":
             self.years_page.reload(self.search.get_text())
+        elif visible == "collections":
+            self.collections_page.set_search(self.search.get_text())
         elif visible != "setup":
             if query.strip():
                 if self._global_search_origin is None:
@@ -1047,12 +1096,15 @@ class SeruWindow(Adw.ApplicationWindow):
                 if visible == "global-search":
                     self.stack.set_visible_child_name(origin)
                     destination = {"home": "home", "statistics": "statistics", "years": "years",
+                                   "collections": "collections",
                                    "personal-favorites": "personal-favorites", "rankings": "rankings",
                                    "review": "review", "settings": "settings"}.get(origin)
                     if destination:
                         self._select_navigation(destination)
                     if origin in {"years", "placeholder"}:
                         self.years_page.reload("")
+                    if origin == "collections":
+                        self.collections_page.reload("")
 
     def _end_global_search(self, *, clear_query: bool = False) -> None:
         self._global_search_origin = None
@@ -1941,6 +1993,7 @@ class SeruWindow(Adw.ApplicationWindow):
         self.home_page.stop()
         self.statistics_page.stop()
         self.years_page.stop()
+        self.collections_page.stop()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
             if worker is not None:
                 worker.cancel()
@@ -1965,6 +2018,11 @@ class SeruWindow(Adw.ApplicationWindow):
             watching.set_playback_snapshot(snapshot, window_active=active)
             if self.active_view == "watching":
                 watching.reload()
+        collections = getattr(self, "collections_page", None)
+        if collections is not None:
+            collections.set_playback_snapshot(snapshot, window_active=active)
+            if self.stack.get_visible_child_name() == "collections" and snapshot.state == "ended":
+                collections.reload(self.search.get_text())
 
     def _window_active_changed(self, *_args: object) -> None:
         active = self.is_active()
@@ -1982,3 +2040,8 @@ class SeruWindow(Adw.ApplicationWindow):
             watching.set_playback_snapshot(snapshot, window_active=active)
             if self.active_view == "watching":
                 watching.reload()
+        collections = getattr(self, "collections_page", None)
+        if collections is not None:
+            collections.set_playback_snapshot(snapshot, window_active=active)
+            if self.stack.get_visible_child_name() == "collections":
+                collections.reload(self.search.get_text())

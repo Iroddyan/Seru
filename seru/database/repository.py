@@ -12,6 +12,7 @@ import sqlite3
 import uuid
 
 from .watching import WatchingRepositoryMixin
+from .collections import CollectionsRepositoryMixin
 from .progress import ProgressRepositoryMixin
 from .title_transfer import TitleTransferRepositoryMixin
 from .migrations import (
@@ -124,7 +125,8 @@ def _metadata_studios(payload: object) -> list[dict[str, object]]:
     return result
 
 
-class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, WatchingRepositoryMixin):
+class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
+                        WatchingRepositoryMixin, CollectionsRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
     ``database_path`` is the rebuildable index. The adjacent ``user.db`` owns
@@ -1040,7 +1042,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin, W
         filter_sql, filter_args = self._collection_filter(folder_filter)
         row = self.connection.execute(
             f"""SELECT t.title_id AS anime_id,t.title_id,t.library_type,t.title_key,
-                 t.display_title AS title,t.year,t.kind,COUNT(m.media_file_id) AS file_count,
+                 t.display_title AS title,t.year,{_CARD_KIND_SQL} AS kind,COUNT(m.media_file_id) AS file_count,
                  COUNT(DISTINCT m.episode_id) AS episode_count,COUNT(DISTINCT m.movie_id) AS movie_count,
                  COALESCE(SUM(m.file_size),0) AS total_size
                  FROM titles t JOIN media_files m
