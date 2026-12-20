@@ -45,6 +45,9 @@ from .library_style import (
 )
 from .library_widgets import HeroBackdrop
 from .year_correction import YearCorrectionDialog
+from .file_coverage import FileCoverageDialog
+from ..database.coverage import library_file_coverage
+from ..metadata.canon_runs import canon_run
 
 logger = logging.getLogger(__name__)
 
@@ -836,6 +839,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.correct_year_button = Gtk.Button(label="Correct release year…")
         self.correct_year_button.connect("clicked", self._correct_year)
         collection_actions.append(self.correct_year_button)
+        self.file_coverage_button = Gtk.Button(label="Library file coverage…")
+        self.file_coverage_button.connect("clicked", self._show_file_coverage)
+        collection_actions.append(self.file_coverage_button)
         self.collection_menu.set_child(collection_actions)
         self.collection_menu_button.set_popover(self.collection_menu)
         header.pack_end(self.collection_menu_button)
@@ -866,6 +872,15 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             self.show_anime(title_id, self.folder_filter)
 
         YearCorrectionDialog(self.window_title.get_title(), correction, save).present(self)
+
+    def _show_file_coverage(self, _button: Gtk.Button) -> None:
+        self.collection_menu.popdown()
+        if self.anime_id is None:
+            return
+        with open_repository(self.database_path) as repository:
+            coverage = library_file_coverage(repository, self.anime_id)
+        if coverage is not None:
+            FileCoverageDialog(self.window_title.get_title(), coverage).present(self)
 
     def _mark_as_watched(self, _button: Gtk.Button) -> None:
         if self.anime_id is not None and self.on_mark_watched is not None:
@@ -941,6 +956,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._show_header(data)
         self.watching_identity = (str(data.anime["library_type"]), str(data.anime["title_key"]))
         self.collection_menu_button.set_visible(True)
+        self.file_coverage_button.set_visible(canon_run(*self.watching_identity) is not None)
         self.add_to_collection_button.set_visible(
             data.anime["library_type"] in {"movies", "cartoons"}
             and str(data.anime["kind"]) == "movie"
