@@ -16,7 +16,7 @@ library gets a dimmed "Not in library" tile at its rank, so a typo or a missing 
 instead of leaving a silent gap.
 
 "Edit ranking" adds controls to each tile (move up, move down, move to a rank, re-place,
-remove), an "Add title..." picker for any library title, an "Add to ranking" button on each
+remove), an "Add Title…" picker for any library title, an "Add to ranking" button on each
 starred title and "Add back" on each dropped one. Adding takes either a typed rank or "This or
 that?" comparisons; when the ranking is full, the last title drops off.
 Every change rewrites the JSON file (see favorites.py) and offers Undo where it matters.
@@ -560,7 +560,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.header.actions.append(self.edit_button)
         column.append(self.header)
         self.rank_hint = _label(
-            "Nothing is ranked yet. Use Add title\u2026 above, or Add to ranking on a starred "
+            "Nothing is ranked yet. Use Add Title… above, or Add to ranking on a starred "
             "title below.", "dim-label", wrap=True, visible=False)
         column.append(self.rank_hint)
 
@@ -622,7 +622,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.empty = Adw.StatusPage(
             icon_name="starred-symbolic",
             title="No Personal Favorites yet",
-            description="Rank titles in personal_favorites.json, or star a title on its page.",
+            description="Choose Start Ranking to add titles to your ranking, or star a title on its page.",
         )
         start = Gtk.Button(label="Start Ranking", halign=Gtk.Align.CENTER)
         start.add_css_class("suggested-action")
@@ -1035,7 +1035,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             return
         self.reload()
 
-    # -- "Add title..." picker ------------------------------------------------------------
+    # -- "Add Title…" picker ------------------------------------------------------------
 
     def _build_add_popover(self) -> Gtk.Popover:
         self.add_search = Gtk.SearchEntry(placeholder_text="Search your library")

@@ -15,7 +15,8 @@ Every numbered commit must update the application's declared version and the cur
 ## Commit format and scope
 
 - Use `Commit-NNN: Concise description` as the commit subject across projects. Continue from the target repository's existing sequence unless the owner explicitly directs otherwise.
-- In Seru, implement, commit, and push each D# or M# as its own change set. Do not combine separate phases or move to the next phase without a request.
+- In Seru, implement, commit, and push each lettered roadmap item (A1, B5, and so on), design phase, product milestone, or feature/tweak phase as its own change set. Do not combine separate phases or move to the next phase without a request.
+- Push after every commit. This rule overrides any conflicting roadmap instruction.
 - Keep the README and product plan current when behavior, implementation status, or accepted scope changes. Mark what is implemented and what has actually been verified.
 - Do not rewrite or force-push published history just to repair a numbering or naming mistake. Preserve the history and correct the record in a later numbered commit.
 

@@ -1339,28 +1339,6 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         ).fetchone()[0])
         return cards, total
 
-    def home_recently_opened(self, limit: int = 12) -> list[dict[str, object]]:
-        """Titles from the launch history, most recently launched first. No resume data."""
-        history = self.user_connection.execute(
-            """SELECT library_type,title_key,location_id,relative_path,
-                      MAX(timestamp) AS last_opened FROM launch_history
-               GROUP BY library_type,title_key ORDER BY last_opened DESC LIMIT ?""",
-            (limit * 3,),
-        ).fetchall()
-        cards: list[dict[str, object]] = []
-        for entry in history:
-            side = "preferred"      # used when the opened file has moved since
-            if self.existing_file(entry["location_id"], entry["relative_path"]) is not None:
-                side = "downloads" if is_unwatched_location(entry["location_id"]) else "watched"
-            found = self._title_cards("WHERE t.library_type=? AND t.title_key=?",
-                                      (entry["library_type"], entry["title_key"]), limit=1,
-                                      side=side)
-            if found:                       # skip titles that have left the index since
-                cards.append(found[0])
-            if len(cards) >= limit:
-                break
-        return cards
-
     def ranked_titles(self, library_type: str | None = None,
                       limit: int | None = None) -> list[dict[str, object]]:
         """Titles with cached provider ratings, sorted highest first."""
@@ -1689,11 +1667,6 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
     def home_largest_titles(self, limit: int = 12) -> list[dict[str, object]]:
         """Titles taking the most space, biggest first."""
         return self._title_cards(order="total_size DESC,t.title_id", limit=limit, side=None)
-
-    def home_smallest_titles(self, limit: int = 12) -> list[dict[str, object]]:
-        """Titles taking the least space (empty files ignored), smallest first."""
-        return self._title_cards("WHERE m.file_size>0", order="total_size ASC,t.title_id",
-                                 limit=limit)
 
     def close_index_for_rebuild(self) -> None:
         """Close just the disposable index; user-owned records stay untouched."""

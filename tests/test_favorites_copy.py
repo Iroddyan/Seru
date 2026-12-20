@@ -1,0 +1,37 @@
+"""Check Favorites guidance against its control labels without requiring a display."""
+import ast
+from pathlib import Path
+import unittest
+
+
+class FavoritesCopyTests(unittest.TestCase):
+    def test_guidance_names_the_actual_ranking_controls(self):
+        source = Path(__file__).resolve().parents[1] / "seru/ui/personal_favorites.py"
+        module = ast.parse(source.read_text(encoding="utf-8"))
+        page = next(node for node in module.body
+                    if isinstance(node, ast.ClassDef) and node.name == "PersonalFavoritesPage")
+        constructor = next(node for node in page.body
+                           if isinstance(node, ast.FunctionDef) and node.name == "__init__")
+        # Inspect the strings passed to the widgets themselves, rather than a copy
+        # of the wording that could drift independently of the page.
+        calls = {ast.unparse(node.targets[0]): node.value for node in constructor.body
+                 if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)}
+
+        def keyword(target, name):
+            return ast.literal_eval(next(item.value for item in calls[target].keywords
+                                         if item.arg == name))
+
+        add_label = keyword("self.add_menu", "label")
+        start_label = keyword("start", "label")
+        description = keyword("self.empty", "description")
+        hint = ast.literal_eval(calls["self.rank_hint"].args[0])
+        self.assertEqual(add_label, "Add Title…")
+        self.assertEqual(start_label, "Start Ranking")
+        self.assertIn(start_label, description)
+        self.assertIn(add_label, hint)
+        self.assertNotIn("personal_favorites.json", description)
+        starred_action = next(node for node in ast.walk(page)
+                              if isinstance(node, ast.Call)
+                              and isinstance(node.func, ast.Attribute)
+                              and node.func.attr == "_add_menu_button")
+        self.assertIn(ast.literal_eval(starred_action.args[1]), hint)

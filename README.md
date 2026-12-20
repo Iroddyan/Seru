@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v5.2** (Commit-052).
+Current version: **v5.3** (Commit-053).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -50,7 +50,7 @@ M1–M7 and D1–D3 are implemented. M7 was delivered in Commit-033; its visual 
 | M6 — Library Organization | Reviewed cross-library migration, association preservation, recovery, and Mark as Watched | Implemented; reviewed live outcomes verified December 18 |
 | M7 — Browsing and Stabilization | Years page and agreed data-storage, availability, performance, and accessibility improvements | Implemented; automated checks pass; owner visual review closed with no issues reported so far |
 
-M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is implemented in Commit-033; its visual review is closed per the owner's report, while the skipped automated GTK checks remain recorded below. Suggested additions remain recommendations until agreed. Deliver each future D or M phase in its own commit and push; update both documents with implementation and validation progress.
+M6 used M5's safe file operations and preserves the user-managed Watching model established in M4. M7 is implemented in Commit-033; its visual review is closed per the owner's report, while the skipped automated GTK checks remain recorded below. Suggested additions remain recommendations until agreed. Deliver each lettered roadmap item, design phase, or product milestone in its own commit and push; update both documents with implementation and validation progress.
 
 ### Settings page
 
@@ -267,6 +267,8 @@ Runtime follow-up verification: **73 tests passed**, including all **19 interfac
 
 ## Development and validation
 
+A2 local headless verification: **301 tests total; 219 passed and 82 skipped** (79 display-dependent interface tests and 3 image-loader checks unavailable in the sandbox). The new string check compares the Favorites guidance with the labels passed to its controls. Live GTK interaction was not performed.
+
 ```bash
 python -m unittest discover -s tests -v
 ```
@@ -299,7 +301,7 @@ Seru honors XDG directory variables. Defaults are:
 
 - Settings: `~/.config/seru/settings.json`.
 - Rebuildable index: `~/.local/share/seru/index.db`.
-- Durable user data: `~/.local/share/seru/user.db` (schema 7 includes Watching membership, playback progress and file corrections, with identity/file associations).
+- Durable user data: `~/.local/share/seru/user.db` (schema 9 includes Watching membership, playback progress, file corrections, storage history, and collections, with identity/file associations).
 - Organization manifests: `~/.local/share/seru/operations/`.
 - Artwork: `~/.local/share/seru/artwork/`.
 - Episode thumbnails and titles: `~/.cache/seru/`.

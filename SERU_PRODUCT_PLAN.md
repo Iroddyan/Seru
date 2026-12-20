@@ -1,10 +1,14 @@
 # Seru Product Plan
 
-Updated **December 19, 2026**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v5.3 (Commit-053)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
-**A1 — headless test CI (Commit-052 / v5.2):** GitHub Actions runs the discovered unittest suite on pushes and pull requests with GTK dependencies installed and no display; existing display-dependent cases remain visible as skips. Local headless verification: 300 tests, 218 passed and 82 skipped. The hosted run remains to be verified after push.
+**A1 — headless test CI (Commit-052 / v5.2):** GitHub Actions runs the discovered unittest suite on pushes and pull requests with GTK dependencies installed and no display; existing display-dependent cases remain visible as skips. Local headless verification: 300 tests, 218 passed and 82 skipped (79 display-dependent interface tests and 3 unavailable image-loader checks). The [hosted run](https://github.com/Iroddyan/Seru/actions/runs/50615160778) passed: 300 tests, 221 passed and 79 display-dependent skips.
+
+**A2 — housekeeping (Commit-053 / v5.3):** Favorites now directs users to Start Ranking and names the Add Title… control exactly. Removed the two unused Home queries for recently opened and smallest titles; retained the To Watch and attention queries pending Q1. README now describes user schema 9 and distinguishes interface skips from unavailable image-loader checks. Project Rules explicitly covers each lettered roadmap item and requires a push after every commit, overriding conflicting roadmap instructions.
+
+A2 local headless verification: **301 tests total; 219 passed and 82 skipped** (79 display-dependent interface tests and 3 image-loader checks unavailable in the sandbox). The new string check compares the Favorites guidance with the labels passed to its controls. Live GTK interaction was not performed. No runtime, test, or script references to the removed queries remain. No schema migration or live data change was needed.
 
 ## Product direction and baseline
 
