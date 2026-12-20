@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v5.0** (Commit-050).
+Current version: **v5.1** (Commit-051).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -214,6 +214,10 @@ Collections groups currently indexed Movies and Cartoons films by cached TMDB `b
 
 Commit-050 verification: **300 tests total; 218 passed and 82 display-dependent GTK tests were skipped** because this environment has no usable GTK display. A backup copy of the real `user.db` migrated from schema 8 to 9; favorites, playback progress, launch history, metadata cache, and storage history row counts were preserved, while the live database remained at schema 8. The current cached library produced the expected 12 automatic groups, all in Movies with the expected counts. GTK page construction could not be smoke-tested because the isolated GTK process had no default display.
 
+### Commit-051 — Consolidated project rules
+
+Added the tracked [Project Rules](PROJECT_RULES.md) reference for commit scope, durable data and media safety, GTK runtime work, and handoff reporting. Updated Seru to v5.1 to match Commit-051.
+
 ## Install the Fedora RPM
 
 Build the package from the committed files, then install it:
@@ -324,6 +328,8 @@ App ID: `com.iroddyan.Seru`. Target hardware: i5-4590, 8 GB RAM, Intel HD Graphi
 Repository: [Iroddyan/Seru](https://github.com/Iroddyan/Seru).
 
 Follow the established commit style, continuing the sequence from the latest repository commit: `Commit-NNN: <clear description>`. The version corresponds to the commit number divided into a major number and its final digit: Commit-023 is v2.3, Commit-024 is v2.4, and Commit-134 is v13.4. Update `seru.__version__` and the current version above in each numbered commit. Keep changes reviewable and update the README and product plan whenever implementation status or behavior changes.
+
+This mapping is a project invariant: the current app version must always match the highest numbered `Commit-NNN`. See [PROJECT_RULES.md](PROJECT_RULES.md) for commit, data-safety, runtime, and delivery rules.
 
 Obsolete patches, snapshots, duplicate assets, and one-off scripts are archived outside the project at `/home/iroddyan/Projects/Trash/Seru`. Its `_cleanup-manifest.json` records original paths and verification hashes. Earlier build milestones remain available in Git history.
 
