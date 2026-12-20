@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.3 (Commit-083)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v8.4 (Commit-084)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -51,6 +51,10 @@ The existing directory regression checks were updated to expect merged counts an
 ## Commit-081 — Versioned title bar
 
 The title bar displays Seru and the running app version without the logo. The saved Library Name remains intact; its future placement is under review in Batch F. This supersedes the earlier profile-name header behavior.
+
+## F3 — App Info (Commit-084 / v8.4)
+
+Settings → App Info reads RPM information locally and asynchronously, with unavailable states and a distinction between the running app and an installed package. Copied reports omit install date and build host by default. Ten data, display-backed page and navigation checks passed with isolated data; an installed RPM was also queried read-only from the source checkout.
 
 ## F2 — About (Commit-083 / v8.3)
 

@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v8.3** (Commit-083).
+Current version: **v8.4** (Commit-084).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -12,7 +12,7 @@ Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequentl
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
 
-Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library, PIN-gated Advanced and About sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library, PIN-gated Advanced, About and App Info sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
 Anime cards and title details recognize the canon episode runs for Naruto and Naruto: Shippuden. They show the canon total and mark the run complete only when all expected absolute episode numbers are indexed; filler files do not inflate that count.
 
@@ -225,6 +225,10 @@ Settings → Basic → Storage Statistics now has a Theatre Root folder row and 
 ### Commit-056 — Genre alias map
 
 Genre reads now merge Action & Adventure into Action, Science Fiction and Sci-Fi & Fantasy into Sci-Fi, and War & Politics into War. The directory, title-detail chips, Personal Favorites Taste panel, library filters, and genre result pages share the same read-time mapping; directory search still finds a category by any known alias. Provider metadata and index rows are not rewritten. The directory regression checks were updated for the merged counts and alias search. The test suite was not run locally; GitHub Actions will report the pushed result. Live GTK interaction remains to be checked.
+
+### Commit-084 — App Info
+
+Settings → App Info reads installed RPM details locally in the background and distinguishes them from the running app. It can copy a report, omitting install date and build host unless explicitly included; unavailable package data is labeled.
 
 ### Commit-083 — About Seru
 

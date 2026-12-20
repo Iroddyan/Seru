@@ -131,6 +131,15 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(self.dialog.sections.get_page(self.dialog.about).get_title(), "About")
         self.assertEqual(self.dialog.about.creator_row.get_title(), "Iroddyan Waykins")
 
+    def test_app_info_is_available_in_settings_navigation(self) -> None:
+        self.dialog.set_visible_page(self.dialog.app_info)
+        self.pump()
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.app_info)
+        self.assertEqual(self.dialog.sections.get_page(self.dialog.app_info).get_title(), "App Info")
+        self.wait_for(lambda: self.dialog.app_info.info is not None)
+        from seru import __version__
+        self.assertEqual(self.dialog.app_info.info.running_version, __version__)
+
     def test_settings_row_can_be_focused_and_activated(self) -> None:
         self.window.show_library()
         row = self.window.navigation_rows["settings"]
