@@ -41,6 +41,7 @@ class TitleTransferTests(unittest.TestCase):
         self.repo.set_playback_position("tv", "example", item_kind="episode", season_number=1,
                                         episode_number=1, position_ms=2000)
         self.repo.set_metadata_override("tv", "example", "tmdb", "42")
+        self.repo.set_year_correction("tv", "example", 2002)
         self.repo.set_metadata_match("tv", "example", "tmdb", "42")
         episode = self.repo.connection.execute("SELECT episode_id FROM episodes WHERE title_id=?", (title,)).fetchone()[0]
         self.repo.record_launch(title, episode, location_id="tv")
@@ -62,6 +63,7 @@ class TitleTransferTests(unittest.TestCase):
         self.assertTrue(self.repo.title_progress("cartoons", "renamed")["available"])
         self.assertEqual(self.repo.playback_position("cartoons", "renamed", item_kind="episode", season_number=1, episode_number=1)["position_ms"], 2000)
         self.assertEqual(self.repo.metadata_override("cartoons", "renamed")["provider_id"], "42")
+        self.assertEqual(self.repo.year_correction("cartoons", "renamed"), 2002)
         self.assertEqual(self.repo.metadata_match("cartoons", "renamed")["provider_id"], "42")
         history = self.repo.user_connection.execute("SELECT * FROM launch_history").fetchone()
         self.assertEqual((history["library_type"], history["title_key"], history["location_id"], history["relative_path"]),
@@ -73,6 +75,7 @@ class TitleTransferTests(unittest.TestCase):
         self.repo.transfer_title_associations(reverse, ("tv", "example"))
         self.assertTrue(self.repo.is_favorite("tv", "example"))
         self.assertEqual(self.repo.title_progress("tv", "example")["position_ms"], 2000)
+        self.assertEqual(self.repo.year_correction("tv", "example"), 2002)
         self.assertEqual(self.repo.user_connection.execute("SELECT watching_id FROM watching").fetchone()[0], watching_id)
 
     def test_conflicts_abort_without_changing_either_title(self):

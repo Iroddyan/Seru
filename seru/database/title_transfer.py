@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 
-_KEYED_TABLES = ("favorites", "playback_positions", "metadata_overrides",
+_KEYED_TABLES = ("favorites", "playback_positions", "metadata_overrides", "year_corrections",
                  "metadata_matches", "metadata_pending", "metadata_backdrops")
 _ITEM_FIELDS = ("item_kind", "season_number", "episode_number", "episode_end_number")
 

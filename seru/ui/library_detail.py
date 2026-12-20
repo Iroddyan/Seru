@@ -44,6 +44,7 @@ from .library_style import (
     install_detail_css,
 )
 from .library_widgets import HeroBackdrop
+from .year_correction import YearCorrectionDialog
 
 logger = logging.getLogger(__name__)
 
@@ -470,7 +471,8 @@ class DetailHeroMixin:
             self._fact_size = format_size(int(anime["total_size"] or 0))
         else:
             self._fact_summary = self._fact_size = ""
-        self._set_metadata_links(show.year, show.score)
+        correction = anime.get("year_correction") if anime is not None else None
+        self._set_metadata_links(str(correction) if correction is not None else show.year, show.score)
         self.hero.set_visible(True)
 
     def _show_side_switch(self, counts: Mapping[str, int] | None, current: str | None) -> None:
@@ -831,6 +833,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.add_to_collection_button = Gtk.Button(label="Add to collection…")
         self.add_to_collection_button.connect("clicked", self._add_to_collection)
         collection_actions.append(self.add_to_collection_button)
+        self.correct_year_button = Gtk.Button(label="Correct release year…")
+        self.correct_year_button.connect("clicked", self._correct_year)
+        collection_actions.append(self.correct_year_button)
         self.collection_menu.set_child(collection_actions)
         self.collection_menu_button.set_popover(self.collection_menu)
         header.pack_end(self.collection_menu_button)
@@ -840,6 +845,27 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.collection_menu.popdown()
         if self.watching_identity is not None and self.on_add_to_collection is not None:
             self.on_add_to_collection(self.watching_identity)
+
+    def _correct_year(self, _button: Gtk.Button) -> None:
+        self.collection_menu.popdown()
+        identity, title_id = self.watching_identity, self.anime_id
+        if identity is None or title_id is None:
+            return
+        with open_repository(self.database_path) as repository:
+            correction = repository.year_correction(*identity)
+
+        def save(year: int | None) -> None:
+            if self.watching_identity != identity or self.anime_id != title_id:
+                raise ValueError("The displayed title has changed. Open the editor again.")
+            with open_repository(self.database_path) as repository:
+                row = repository.connection.execute(
+                    "SELECT library_type,title_key FROM titles WHERE title_id=?", (title_id,)).fetchone()
+                if row is None or tuple(row) != identity:
+                    raise ValueError("The title is no longer in the library.")
+                repository.set_year_correction(*identity, year)
+            self.show_anime(title_id, self.folder_filter)
+
+        YearCorrectionDialog(self.window_title.get_title(), correction, save).present(self)
 
     def _mark_as_watched(self, _button: Gtk.Button) -> None:
         if self.anime_id is not None and self.on_mark_watched is not None:
@@ -914,7 +940,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             return
         self._show_header(data)
         self.watching_identity = (str(data.anime["library_type"]), str(data.anime["title_key"]))
-        self.collection_menu_button.set_visible(
+        self.collection_menu_button.set_visible(True)
+        self.add_to_collection_button.set_visible(
             data.anime["library_type"] in {"movies", "cartoons"}
             and str(data.anime["kind"]) == "movie"
             and self.on_add_to_collection is not None)
@@ -969,6 +996,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             if anime is None:
                 return _TitleData(None, episodes)
             identity = (anime["library_type"], anime["title_key"])
+            anime["year_correction"] = repository.year_correction(*identity)
             backdrop = repository.metadata_backdrop(*identity)
             source = (repository.metadata_override(*identity)
                       or repository.metadata_match(*identity))

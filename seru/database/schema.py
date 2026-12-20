@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 10
+USER_SCHEMA_VERSION = 11
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -294,6 +294,13 @@ CREATE TABLE IF NOT EXISTS wishlist (
     title_key TEXT NOT NULL,
     title TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(library_type,title_key)
+);
+CREATE TABLE IF NOT EXISTS year_corrections (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    year INTEGER NOT NULL CHECK(year BETWEEN 1800 AND 2199),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(library_type,title_key)
 );
 """

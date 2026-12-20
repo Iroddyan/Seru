@@ -696,6 +696,28 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
             (library_type, title_key),
         ).fetchone()
 
+    def year_correction(self, library_type: str, title_key: str) -> int | None:
+        row = self.user_connection.execute(
+            "SELECT year FROM year_corrections WHERE library_type=? AND title_key=?",
+            (library_type, title_key)).fetchone()
+        return int(row[0]) if row else None
+
+    def set_year_correction(self, library_type: str, title_key: str, year: int | None) -> None:
+        if library_type not in LIBRARY_TYPES or not isinstance(title_key, str) or not title_key.strip():
+            raise ValueError("A library and title are required")
+        if year is not None and (isinstance(year, bool) or not isinstance(year, int) or not 1800 <= year <= 2199):
+            raise ValueError("Enter a year between 1800 and 2199")
+        with self.user_connection:
+            if year is None:
+                self.user_connection.execute("DELETE FROM year_corrections WHERE library_type=? AND title_key=?",
+                                             (library_type, title_key))
+            else:
+                self.user_connection.execute(
+                    """INSERT INTO year_corrections(library_type,title_key,year) VALUES(?,?,?)
+                       ON CONFLICT(library_type,title_key) DO UPDATE SET
+                       year=excluded.year,updated_at=CURRENT_TIMESTAMP""",
+                    (library_type, title_key, year))
+
     def cache_metadata(self, provider: str, provider_id: str, payload_json: str,
                        artwork_path: str | None = None) -> None:
         self.user_connection.execute(
@@ -1229,7 +1251,8 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                 "provider": source["provider"], "payload_json": None, "artwork_path": source_art}
             match["artwork_path"] = match.get("artwork_path") or source_art
         item["release_year"] = resolve_release_year(
-            kind=str(item["kind"]), payload=match["payload_json"] if match else None,
+            kind=str(item["kind"]), override=self.year_correction(*identity),
+            payload=match["payload_json"] if match else None,
             indexed=item.get("year"))
         if item["release_year"].value is None:
             # Basenames only; conflicting explicit film years cannot date a whole title.
