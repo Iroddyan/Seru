@@ -132,6 +132,10 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.activity_button.add_css_class("flat")
         self.activity_button.connect("clicked", lambda _button: self._open_settings(section="maintenance"))
         header.pack_end(self.activity_button)
+        self.refresh_view_button = Gtk.Button(label="Refresh view", visible=False,
+                                              tooltip_text="Show the latest library updates on this page")
+        self.refresh_view_button.connect("clicked", self._refresh_background_view)
+        header.pack_end(self.refresh_view_button)
         self.status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
                                 max_width_chars=60, visible=False, margin_start=12, margin_end=12,
                                 margin_top=8, margin_bottom=8)
@@ -234,6 +238,12 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self._watching_busy = set()
         self._closing = False
         self.home_page.display_name = self.settings.data.get("display_name", "")
+        self._background_library_refresh_pending = False
+        self._background_refresh_source = 0
+        self._background_refresh_view: str | None = None
+        self.connect("notify::focus-widget", self._background_focus_changed)
+        for page in (self.watched_library_page, self.downloads_library_page):
+            page.filter_control.popover.connect("notify::visible", self._background_focus_changed)
         self.stack.add_named(self.setup_page, "setup")
         self.stack.add_named(self.watched_library_page, "watched-library")
         self.stack.add_named(self.downloads_library_page, "downloads-library")
@@ -252,6 +262,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.stack.add_named(self.years_page, "years")
         self.stack.add_named(self.collections_page, "collections")
         self.toasts = Adw.ToastOverlay(child=toolbar)
+        self.stack.connect("notify::visible-child-name", self._background_view_changed)
         self.set_content(self.toasts)
 
         if self._building_setup:
@@ -751,6 +762,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
     def _finish_scan(self, result: object | None, error: str | None) -> bool:
         self._rescan_running = False
         self.rescan_button.set_sensitive(True)
+        if self._closing:
+            return GLib.SOURCE_REMOVE
         if error:
             self.status.set_label("Library update failed")
             self.status.set_tooltip_text(error)
@@ -767,7 +780,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             if result.errors: details.append(f"{result.errors:,} errors")
             self.status.set_label(" · ".join(details))
             self._update_review_badge()
-            self.show_active_view()
+            self._refresh_library_in_background()
         if self._full_scan_requested:
             self._full_scan_requested = False
             self._deferred_paths.clear()     # the full scan covers them
@@ -782,6 +795,66 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _start_metadata_sync(self) -> None:
+    def _background_focus_changed(self, *_args: object) -> None:
+        if self._background_library_refresh_pending and not self._background_refresh_source:
+            self._background_refresh_source = GLib.idle_add(self._flush_background_library_refresh)
+
+    def _flush_background_library_refresh(self) -> bool:
+        self._background_refresh_source = 0
+        if not self._closing and self._background_library_refresh_pending:
+            self._refresh_library_in_background()
+        return GLib.SOURCE_REMOVE
+
+    def _refresh_library_in_background(self) -> None:
+        """Update an unobstructed library without navigating or replacing a focused card.
+
+        Other pages load their data when the user opens them. In particular, a
+        title or a nested collection must not be replaced by its parent view.
+        """
+        visible = self.stack.get_visible_child_name()
+        if visible == "watched-library":
+            page = self.watched_library_page
+        elif visible == "downloads-library":
+            page = self.downloads_library_page
+        else:
+            self._background_library_refresh_pending = False
+            if visible not in {None, "setup", "settings"}:
+                self._background_refresh_view = visible
+                self.refresh_view_button.set_visible(True)
+            return
+        focus = self.get_focus()
+        if (page.filter_control.popover.get_visible() or
+                (focus is not None and (focus == page.poster_grid or focus.is_ancestor(page.poster_grid)))):
+            self._background_library_refresh_pending = True
+            return
+        self._background_library_refresh_pending = False
+        if visible == "watched-library":
+            page.reload(self.search.get_text(), "watched", self.favorites_only)
+        else:
+            page.reload(self.search.get_text(), favorites_only=self.favorites_only)
+
+    def _background_view_changed(self, *_args: object) -> None:
+        if self.stack.get_visible_child_name() != self._background_refresh_view:
+            self._background_refresh_view = None
+            self.refresh_view_button.set_visible(False)
+
+    def _refresh_background_view(self, _button: Gtk.Button) -> None:
+        visible = self.stack.get_visible_child_name()
+        if visible != self._background_refresh_view:
+            return
+        self._background_refresh_view = None
+        self.refresh_view_button.set_visible(False)
+        if visible == "detail":
+            self.detail_page.show_anime(self.detail_page.anime_id, self.detail_page.folder_filter)
+        elif visible == "global-search":
+            self.global_search_page.reload(self.search.get_text())
+        elif visible == "tag-results":
+            self.tag_results_page.reload_tag()
+        elif visible == "collections":
+            self.collections_page.reload(self.collections_page._search)
+        else:
+            self.show_active_view()
+
         if self._metadata_sync_running or self._backdrop_sync_running:
             return
         self._metadata_cancelled = False
@@ -811,6 +884,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self._metadata_sync_running = False
         self._metadata_sync_worker = None
         if error:
+        if self._closing:
+            return
             self.metadata_control.set_idle("Failed", str(error))
             return
         if report is None:
@@ -823,7 +898,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self._metadata_last_result = text
         self.metadata_control.set_idle("Cancelled · " + text if self._metadata_cancelled else text, report.summary())
         if report.matched:
-            self.show_active_view()
+            self._refresh_library_in_background()
         if not self._metadata_cancelled:
             self._start_backdrop_sync()
             self._start_details_backfill()
@@ -897,6 +972,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self._details_sync_running = False
         self._details_sync_worker = None
         if error:
+        if self._closing:
+            return
             self.details_control.set_idle("Failed", f"Detail update failed: {error}")
             return
         if report is None:
@@ -907,11 +984,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             text = f"{report.failed:,} failed" if not report.fetched else f"{text} · {report.failed} failed"
         self.details_control.set_idle("Cancelled · " + text if self._details_cancelled else text, report.summary())
         if report.fetched:
-            self.studios_page.reload(self.studios_page._search)
-            if self.tag_results_page.tag_value:
-                self.tag_results_page.reload_tag()
-            if self.active_view == "home":
-                self.home_page.reload()   # the "missing details" count just changed
+            self._refresh_library_in_background()
 
     def _backdrop_sync_finished(self, report: object | None, error: Exception | None) -> None:
         self._backdrop_sync_running = False
