@@ -1,4 +1,4 @@
-"""Basic and PIN-gated advanced preferences."""
+"""Settings navigation and PIN-gated advanced preferences."""
 from __future__ import annotations
 
 import copy
@@ -94,26 +94,35 @@ class SettingsPage(Gtk.Box):
         self.header = PageHeader(DESTINATIONS["settings"])
         self.append(self.header)
         self.sections = Adw.ViewStack(vexpand=True)
-        switcher = Adw.ViewSwitcher(stack=self.sections, halign=Gtk.Align.CENTER,
-                                    margin_bottom=12)
-        self.append(switcher)
+        # The title widget replaces its tabs with a title when they no longer
+        # fit.  Its companion bar keeps every destination reachable on narrow
+        # windows, including after more sections are added.
+        self.switcher = Adw.ViewSwitcherTitle(stack=self.sections, title="Sections",
+                                              margin_bottom=12)
+        self.switcher_bar = Adw.ViewSwitcherBar(stack=self.sections)
+        self.switcher.connect("notify::title-visible", self._switcher_visibility_changed)
+        self.append(self.switcher)
         self.append(self.sections)
+        self.append(self.switcher_bar)
         self.basic = Adw.PreferencesPage()
-        self.basic.set_title("Basic")
+        self.basic.set_title("General")
         self.basic.set_icon_name("preferences-system-symbolic")
         self.advanced = Adw.PreferencesPage()
         self.advanced.set_title("Advanced")
         self.advanced.set_icon_name("applications-engineering-symbolic")
-        self.sections.add_titled_with_icon(self.basic, "basic", "Basic", "preferences-system-symbolic")
+        self.add_settings_section(self.basic, "basic", "General", "preferences-system-symbolic")
         self.maintenance = Adw.PreferencesPage(title="Library", icon_name="folder-symbolic")
-        self.sections.add_titled_with_icon(self.maintenance, "maintenance", "Library", "folder-symbolic")
-        self.sections.add_titled_with_icon(self.advanced, "advanced", "Advanced", "applications-engineering-symbolic")
-        profile = Adw.PreferencesGroup(title=SETTINGS_GROUPS["profile"])
+        self.add_settings_section(self.maintenance, "maintenance", "Library", "folder-symbolic")
+        self.add_settings_section(self.advanced, "advanced", "Advanced", "applications-engineering-symbolic")
+        profile = Adw.PreferencesGroup(
+            title=SETTINGS_GROUPS["profile"],
+            description="Library Name is saved for future use and is not currently displayed elsewhere.")
         self.name = Adw.EntryRow(title="Display Name")
         self.name.set_text(settings.data.get("display_name", ""))
         self.name.add_suffix(self._reset_button(lambda: self.name.set_text("")))
         profile.add(self.name)
         self.library_name = Adw.EntryRow(title="Library Name")
+        self.library_name.set_tooltip_text("Saved for future use; it is not currently displayed elsewhere.")
         self.library_name.set_text(settings.data.get("library_name", ""))
         self.library_name.add_suffix(self._reset_button(lambda: self.library_name.set_text("")))
         profile.add(self.library_name)
@@ -143,7 +152,11 @@ class SettingsPage(Gtk.Box):
         locations.add(unwatched)
         locations.add(self._action_row("Apply Libraries", self._apply_locations))
         locations.add(self._action_row("Reset Libraries", self._reset_locations))
-        self.basic.add(locations)
+        self.maintenance.add(locations)
+        self.library_status = Gtk.Label(label="", xalign=0, wrap=True)
+        location_feedback = Adw.PreferencesGroup(title="Library Changes")
+        location_feedback.add(self.library_status)
+        self.maintenance.add(location_feedback)
         storage = Adw.PreferencesGroup(title="Storage Statistics", description=(
             "Choose the folder Statistics measures. Leave Theatre Root blank to use the "
             "folder two levels above Unwatched Folder. Changes apply when you next open Statistics."))
@@ -155,7 +168,7 @@ class SettingsPage(Gtk.Box):
         storage.add(self._action_row("Apply Storage", self._apply_storage))
         self.storage_status = Gtk.Label(xalign=0, wrap=True)
         storage.add(self.storage_status)
-        self.basic.add(storage)
+        self.maintenance.add(storage)
         behavior = Adw.PreferencesGroup(title="Behavior")
         self.watch = Adw.SwitchRow(title="Watch for Changes", subtitle="Monitor folders while Seru is open.")
         self.watch.set_active(bool(settings.data.get("watch_changes", True)))
@@ -226,7 +239,14 @@ class SettingsPage(Gtk.Box):
         self.advanced_group.add(self._action_row("Reset Advanced Settings", self._reset_advanced))
         self.advanced.add(self.advanced_group)
 
-    def set_visible_page(self, page: Adw.PreferencesPage) -> None:
+    def _switcher_visibility_changed(self, *_args: object) -> None:
+        self.switcher_bar.set_reveal(self.switcher.get_title_visible())
+
+    def add_settings_section(self, page: Gtk.Widget, name: str, title: str, icon: str) -> None:
+        """Add a section to both wide and compact Settings navigation."""
+        self.sections.add_titled_with_icon(page, name, title, icon)
+
+    def set_visible_page(self, page: Gtk.Widget) -> None:
         self.sections.set_visible_child(page)
 
     def get_visible_page(self) -> Gtk.Widget | None:
@@ -350,10 +370,10 @@ class SettingsPage(Gtk.Box):
         except (OSError, ValueError) as error:
             self.settings.data.clear()
             self.settings.data.update(previous)
-            self.basic_status.set_label(str(error))
+            self.library_status.set_label(str(error))
             return
         self.on_saved("libraries")
-        self.basic_status.set_label("Library locations applied.")
+        self.library_status.set_label("Library locations applied.")
 
     def _choose_folder(self, _button: Gtk.Button, kind: str) -> None:
         label = {"movies_animated": "Animated Movies", "unwatched": "Unwatched",

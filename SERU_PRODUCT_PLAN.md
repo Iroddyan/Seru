@@ -1,6 +1,6 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.1 (Commit-081)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v8.2 (Commit-082)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
@@ -51,6 +51,10 @@ The existing directory regression checks were updated to expect merged counts an
 ## Commit-081 — Versioned title bar
 
 The title bar displays Seru and the running app version without the logo. The saved Library Name remains intact; its future placement is under review in Batch F. This supersedes the earlier profile-name header behavior.
+
+## F1 / E9 — Settings structure (Commit-082 / v8.2)
+
+Settings uses adaptive section navigation. Library locations and Storage Statistics are grouped with library maintenance; General retains personal preferences and Advanced remains PIN-gated. The saved Library Name is retained and marked for future use. The source E9 screenshots were unavailable; Batch F implements the subsequently approved redesign plan instead. Display-backed settings tests passed with isolated data; normal-desktop visual and physical-keyboard review remain open.
 
 ## E8 — Top 20 by library (Commit-080 / v8.0)
 

@@ -104,6 +104,26 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(self.settings.library_paths("anime"), [self.root / "anime"])
         self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
 
+    def test_library_locations_and_storage_are_in_the_library_section(self) -> None:
+        self.assertTrue(self.is_inside(self.dialog.rows["anime"], self.dialog.maintenance))
+        self.assertTrue(self.is_inside(self.dialog.theatre_root_row, self.dialog.maintenance))
+        self.assertTrue(self.is_inside(self.dialog.library_status, self.dialog.maintenance))
+
+    def test_settings_navigation_accepts_additional_sections(self) -> None:
+        about = Adw.PreferencesPage()
+        info = Adw.PreferencesPage()
+        self.dialog.add_settings_section(about, "test-about", "About", "help-about-symbolic")
+        self.dialog.add_settings_section(info, "test-info", "App Info", "dialog-information-symbolic")
+        self.dialog.set_visible_page(info)
+        self.pump()
+        self.assertIs(self.dialog.get_visible_page(), info)
+        self.assertEqual(self.dialog.sections.get_page(info).get_title(), "App Info")
+        self.assertIs(self.dialog.switcher.get_stack(), self.dialog.sections)
+        self.assertIs(self.dialog.switcher_bar.get_stack(), self.dialog.sections)
+        self.assertEqual(self.dialog.switcher_bar.get_reveal(), self.dialog.switcher.get_title_visible())
+        self.dialog.set_visible_page(self.dialog.maintenance)
+        self.assertIs(self.dialog.get_visible_page(), self.dialog.maintenance)
+
     def test_settings_row_can_be_focused_and_activated(self) -> None:
         self.window.show_library()
         row = self.window.navigation_rows["settings"]

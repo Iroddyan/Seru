@@ -139,7 +139,7 @@ class StorageSection(Gtk.Box):
     def load(self, *, force: bool = False) -> None:
         if self.root is None:
             self.summary.set_label(
-                "Choose Theatre Root under Settings → Basic → Storage Statistics, "
+                "Choose Theatre Root under Settings → Library → Storage Statistics, "
                 "or set an Unwatched Folder to use its inferred root.")
             self.last_scanned.set_label("Not scanned yet")
             self._set_scanning(False)

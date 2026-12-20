@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v8.1** (Commit-081).
+Current version: **v8.2** (Commit-082).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -12,7 +12,7 @@ Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequentl
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a user-managed Watching page. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
 
-Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with Basic, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library and PIN-gated Advanced sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
 Anime cards and title details recognize the canon episode runs for Naruto and Naruto: Shippuden. They show the canon total and mark the run complete only when all expected absolute episode numbers are indexed; filler files do not inflate that count.
 
@@ -54,7 +54,7 @@ M6 used M5's safe file operations and preserves the user-managed Watching model 
 
 ### Settings page
 
-Settings now opens inside the main Seru window as a selectable destination. Basic, Library and Advanced remain separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
+Settings now opens inside the main Seru window as a selectable destination. General, Library and Advanced remain separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
 
 Verification: **165 tests passed** with display-backed GTK checks and temporary data. The Settings checks include navigation and focused activation, activity shortcuts, applying library locations, background refresh, and scrolling the Basic and Library sections in a short window at 150% text size. No live settings, media or databases were changed during validation.
 
@@ -108,7 +108,7 @@ M1 verification: **34 tests passed**, all **30 UI modules imported**, and the ne
 
 ### M2 delivery
 
-- Cantarell is the default. Settings → Basic → Appearance offers all four bundled families, a sample preview, pending-change feedback, Apply, and reset. Changes persist and apply to existing/new windows without restarting Seru or installing fonts system-wide.
+- Cantarell is the default. Settings → General → Appearance offers all four bundled families, a sample preview, pending-change feedback, Apply, and reset. Changes persist and apply to existing/new windows without restarting Seru or installing fonts system-wide.
 - The sidebar uses consistent top/left alignment, row spacing, and scrollable groups. Short windows no longer inherit the minimum height of hidden pages, and startup preserves the restored library selection.
 - Scan Library, Match Titles, Update Details, Organize Files…, and Undo Organization… now live under Settings → Library, outside the Advanced PIN. That page includes session results and recent operation records, and explains each action's scope.
 - A compact header activity indicator opens Library settings. It shows ongoing work and errors even while Settings is closed. Title/artwork matching and detail updates can be cancelled after the current title; scans and file moves do not claim mid-operation cancellation.
@@ -204,7 +204,7 @@ Commit-048 verification: **284 tests total; 202 passed and 82 display-dependent 
 
 Statistics keeps the existing index-based figures clearly labeled as indexed media and adds a separate expandable storage tree for the configured Theatre root. The read-only walker includes hidden files and all file types, skips symlinked directories, aggregates paths below the visible depth, and reports each folder's apparent bytes, file count, and share of its parent. Trash(Bin) appears as Reclaimable. Statistics shows drive capacity and free space, last scan time, progress, Refresh and Cancel. It scans only when Statistics opens and the cached snapshot is missing or older than 24 hours.
 
-Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; Settings → Basic → Storage Statistics lets you choose and validate the root or clear it to return to the inferred location.
+Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; Settings → Library → Storage Statistics lets you choose and validate the root or clear it to return to the inferred location.
 
 Commit-049 verification: **294 tests total; 212 passed and 82 display-dependent GTK tests were skipped** because this environment has no display. The copied real `user.db` migrated from schema 7 to 8 with all existing rows preserved; the live database remained unchanged. The actual walker completed the full Theatre tree in **24.0 seconds** (849 directories, 7,759 files) and matched `du --apparent-size` exactly for Main and Sub. Live visual interaction, including Cancel during a scan, remains to be checked in a display session.
 
@@ -225,6 +225,10 @@ Settings → Basic → Storage Statistics now has a Theatre Root folder row and 
 ### Commit-056 — Genre alias map
 
 Genre reads now merge Action & Adventure into Action, Science Fiction and Sci-Fi & Fantasy into Sci-Fi, and War & Politics into War. The directory, title-detail chips, Personal Favorites Taste panel, library filters, and genre result pages share the same read-time mapping; directory search still finds a category by any known alias. Provider metadata and index rows are not rewritten. The directory regression checks were updated for the merged counts and alias search. The test suite was not run locally; GitHub Actions will report the pushed result. Live GTK interaction remains to be checked.
+
+### Commit-082 — Settings navigation and library controls
+
+Settings uses adaptive navigation, with library locations and storage settings grouped under Library. General retains personal preferences and the saved Library Name; Advanced retains its existing PIN flow.
 
 ### Commit-081 — Versioned title bar
 
