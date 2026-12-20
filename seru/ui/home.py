@@ -24,7 +24,7 @@ from .library_cards import (personal_favorite_card, personal_rank_link, poster_c
                             poster_only_card)
 from .page_header import PageHeader
 from .dashboard_tasks import dashboard_task
-from .continue_card import ContinueCard
+from .continue_card import ContinueCard, continue_tile_slot
 from .home_sections import HomeSectionsDialog
 
 # Home fills the window like the library pages (same 18px inset) and only clamps on
@@ -683,17 +683,25 @@ class HomePage(Gtk.ScrolledWindow):
         heading.set_tooltip_text("Progress is recorded for playback started from Seru.")
         section.append(heading)
         callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
-        hero = ContinueCard(cards[0], callback, hero=True)
-        self._continue_widgets = [hero]
-        section.append(hero)
-        if len(cards) > 1:
-            row = PosterRow("More to continue", self)
-            for card in cards[1:7]:
-                widget = ContinueCard(card, callback)
-                self._continue_widgets.append(widget)
-                row.strip.append(widget)
-            section.append(row)
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                           min_children_per_line=1, max_children_per_line=4,
+                           row_spacing=12, column_spacing=12, hexpand=True,
+                           valign=Gtk.Align.START)
+        grid.add_css_class("favorites-flat")
+        self._continue_widgets = []
+        for card in cards[:7]:
+            widget = ContinueCard(card, callback, on_open=self._open_continue_title)
+            self._continue_widgets.append(widget)
+            grid.append(continue_tile_slot(widget))
+        section.append(grid)
         return section
+
+    def _open_continue_title(self, card):
+        if self._on_open_title is None:
+            if self._on_resume_title is not None:
+                self._on_resume_title(card)
+            return
+        self._open(int(card['anime_id']), card.get('collection'))
 
     def refresh_continue(self) -> None:
         """Refresh playback-dependent content without rebuilding the dashboard."""
@@ -779,9 +787,9 @@ class HomePage(Gtk.ScrolledWindow):
             row = PosterRow(UP_NEXT, self)
             callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
             for card in cards:
-                widget = ContinueCard(card, callback)
+                widget = ContinueCard(card, callback, on_open=self._open_continue_title)
                 self._up_next_widgets.append(widget)
-                row.strip.append(widget)
+                row.strip.append(continue_tile_slot(widget))
             slot.append(row)
         self.set_playback_snapshot(self._session_state, window_active=self._window_active)
 

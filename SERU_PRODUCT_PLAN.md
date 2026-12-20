@@ -1,8 +1,10 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v8.8 (Commit-088)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 20, 2026**. Current version: **v8.9 (Commit-089)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+**Commit-089 / v8.9:** Restyled Home playback tiles to match Favorites and kept the Favorites summary panels compact. Display review is pending.
 
 **Commit-088 / v8.8:** Kept scans and metadata updates in the background without navigating away from the page in use. Display review is pending.
 

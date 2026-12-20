@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v8.8** (Commit-088).
+Current version: **v8.9** (Commit-089).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-089 / v8.9:** Restyled Home playback tiles to match Favorites and kept the Favorites summary panels compact. Display review is pending.
 
 **Commit-088 / v8.8:** Kept scans and metadata updates in the background without navigating away from the page in use. Display review is pending.
 

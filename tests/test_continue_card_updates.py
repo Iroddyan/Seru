@@ -3,7 +3,8 @@ from types import SimpleNamespace
 import unittest
 
 from seru.presentation.watch_state import Action, NextAction
-from seru.ui.continue_card import ContinueCard
+from seru.ui.continue_card import ContinueCard, ContinueTileSlot
+from seru.ui.library_gi import Gtk
 
 
 class Control:
@@ -51,6 +52,36 @@ class ContinueCardUpdateTests(unittest.TestCase):
         ContinueCard.update_action(controls, {"title": "Example", "progress": {
             "duration_ms": 120000, "position_ms": None}})
         self.assertEqual(controls.bar.fraction, 0)
+
+    def test_tile_height_grows_with_content_and_resizes_its_slot(self):
+        class Measured:
+            def __init__(self, height): self.height = height
+            def measure(self, orientation, width):
+                self.asserted_measurement = (orientation, width)
+                return self.height, self.height, -1, -1
+
+        class Parent:
+            def __init__(self): self.resize_count = 0
+            def queue_resize(self): self.resize_count += 1
+
+        parent = Parent()
+        controls = SimpleNamespace(shade=Measured(90), resume=Measured(0),
+                                   ROW_WIDTH=200, get_parent=lambda: parent)
+        controls._measure_tile_height = lambda: ContinueCard._measure_tile_height(controls)
+        controls.set_size_request = lambda width, height: setattr(controls, 'request', (width, height))
+        ContinueCard._resize_to_fit(controls)
+        self.assertEqual(controls.request, (200, 180))
+        self.assertEqual(parent.resize_count, 1)
+
+        # A longer status and a larger action can arrive after playback changes.
+        controls.shade.height = 150
+        controls.resume.height = 60
+        ContinueCard._resize_to_fit(controls)
+        self.assertEqual(controls.request, (200, 234))
+        self.assertEqual(parent.resize_count, 2)
+        slot = SimpleNamespace(_child=controls)
+        self.assertEqual(ContinueTileSlot.do_measure(slot, Gtk.Orientation.VERTICAL, 200),
+                         (234, 234, -1, -1))
 
 
 if __name__ == "__main__":

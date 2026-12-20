@@ -9,7 +9,8 @@ Tiles also show how far each title moved in the latest editing session, and a "N
 (or "New movie") badge when the title has anything in Downloads & Unwatched.
 
 At 1300px or narrower the panels move under the grid and sit side by side, and at 900px or
-narrower they stack. The tile grid reflows by itself (4 -> 3 -> 2 columns) as the width shrinks.
+narrower they stack. Their compact width is capped at 300px in every layout. The tile grid
+reflows by itself (4 -> 3 -> 2 columns) as the width shrinks.
 
 The order comes from personal_favorites.json. An entry in that file that matches nothing in the
 library gets a dimmed "Not in library" tile at its rank, so a typo or a missing title shows up
@@ -58,7 +59,7 @@ from .page_header import PageHeader
 
 TILE_H = 180              # tile height; five rows come out level with the side panels
 TILE_MIN_W = 200          # natural width the tile grid plans its columns around
-SIDE_W = 300              # width of the right-hand column in the wide layout
+SIDE_W = 300              # compact maximum width of each summary panel
 PANEL_TEXT_CHARS = 28     # wrapping panel text asks for no more width than this
 WIDE_BELOW = 1300         # at or under this page width the panels move under the grid
 NARROW_BELOW = 900        # at or under this page width the panels stack
@@ -201,7 +202,8 @@ def _label(text: str, *classes: str, xalign: float = 0, wrap: bool = False,
 
 def _panel_text(text: str, *classes: str, **kwargs: object) -> Gtk.Label:
     """Wrapping text for a side panel. Without the cap, one long line widens the whole column."""
-    return _label(text, *classes, wrap=True, max_width_chars=PANEL_TEXT_CHARS, **kwargs)
+    return _label(text, *classes, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                  max_width_chars=PANEL_TEXT_CHARS, **kwargs)
 
 
 def _clear(container: Gtk.Widget) -> None:
@@ -394,7 +396,7 @@ def _panel(title: str) -> tuple[Gtk.Box, Gtk.Box]:
                     valign=Gtk.Align.START)
     panel.add_css_class("card")
     panel.add_css_class("favorites-panel")
-    panel.append(_label(title, "heading"))
+    panel.append(_panel_text(title, "heading"))
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     panel.append(body)
     return panel, body
@@ -407,7 +409,7 @@ def _bar(fraction: float) -> Gtk.ProgressBar:
 
 def _genre_row(name: str, count: int, peak: int) -> Gtk.Widget:
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    row.append(_label(name, width_chars=12, max_width_chars=12,
+    row.append(_label(name, max_width_chars=12, tooltip_text=name,
                       ellipsize=Pango.EllipsizeMode.END))
     row.append(_bar(count / peak))
     row.append(_label(str(count), "dim-label", xalign=1, width_chars=2))
@@ -416,8 +418,9 @@ def _genre_row(name: str, count: int, peak: int) -> Gtk.Widget:
 
 def _two_line_bar(name: str, value: str, fraction: float) -> Gtk.Widget:
     top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    top.append(_label(name, hexpand=True))
-    top.append(_label(value, "dim-label", xalign=1))
+    top.append(_label(name, hexpand=True, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR))
+    top.append(_label(value, "dim-label", xalign=1, wrap=True,
+                      wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=20))
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
     box.append(top)
     box.append(_bar(fraction))
@@ -908,12 +911,19 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.body.append(main)
 
         self.side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                            valign=Gtk.Align.START, hexpand=False)
+                            halign=Gtk.Align.START, valign=Gtk.Align.START, hexpand=False)
         self.side.set_size_request(SIDE_W, -1)
         taste, self.taste_body = _panel("Taste summary")
         share, self.share_body = _panel("Share of library")
-        self.side.append(taste)
-        self.side.append(share)
+        self.side_panels = []
+        for panel in (taste, share):
+            # A width request alone is only a minimum: Clamp also prevents a
+            # long line or the horizontal layout from widening the cards.
+            clamp = Adw.Clamp(maximum_size=SIDE_W, tightening_threshold=SIDE_W,
+                              child=panel)
+            clamp.set_size_request(SIDE_W, -1)
+            self.side.append(clamp)
+            self.side_panels.append(clamp)
         self.body.append(self.side)
         column.append(self.body)
 
@@ -1001,6 +1011,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         narrow_header.add_setter(self.side, "orientation", vertical)
         narrow_header.add_setter(self.side, "homogeneous", False)
         narrow_header.add_setter(self.side, "width-request", -1)
+        for panel in self.side_panels:
+            narrow_header.add_setter(panel, "width-request", -1)
         narrow_header.add_setter(self.header, "orientation", vertical)
         narrow_header.add_setter(self.header.actions, "halign", Gtk.Align.START)
         narrow_header.add_setter(self.header.actions, "orientation", vertical)
@@ -1708,14 +1720,14 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                     sorted(studio_counts.items(), key=lambda item: (-item[1], item[0]))
                     if count >= 2][:STUDIO_ROWS]
         if repeated:
-            body.append(_label("Studios with more than one favorite", "dim-label", "caption",
-                               margin_top=4))
+            body.append(_panel_text("Studios with more than one favorite", "dim-label", "caption",
+                                    margin_top=4))
             body.append(_panel_text(" · ".join(f"{name} ×{count}" for name, count in repeated)))
 
         movies = sum(1 for card in cards if _is_movie(card))
-        body.append(_label(f"{len(cards) - movies} series · {movies} "
-                           f"{'movie' if movies == 1 else 'movies'}", "dim-label", "caption",
-                           margin_top=4))
+        body.append(_panel_text(f"{len(cards) - movies} series · {movies} "
+                                f"{'movie' if movies == 1 else 'movies'}", "dim-label", "caption",
+                                margin_top=4))
 
     def _fill_share(self, cards: list[dict[str, object]],
                     extras: Mapping[int, Mapping[str, object]],
@@ -1735,7 +1747,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         total_episodes = int(library.get("episodes") or 0)
         total_size = int(library.get("size") or 0)
         if not counted or not total_titles:
-            body.append(_label("Nothing to compare yet.", "dim-label"))
+            body.append(_panel_text("Nothing to compare yet.", "dim-label"))
             return
 
         titles = len(counted)
