@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import seru.favorites as ranking
 from seru.database.repository import LibraryRepository
+from seru.presentation.favorites_snapshot import FavoriteSnapshot
 
 
 def snapshot_database(source: Path, destination: Path) -> None:
@@ -162,6 +163,7 @@ def benchmark(index: Path, user: Path, favorites: Path, repeats: int = 10) -> di
                         return repository.up_next_titles()
 
                 page = SimpleNamespace(database_path=database)
+                favorite_snapshot = FavoriteSnapshot.from_entries(ranking.favorites.__wrapped__())
                 work = [
                     ("home_overview", lambda: query("home_overview")),
                     ("continue_titles", lambda: query("continue_titles", limit=7)),
@@ -169,8 +171,8 @@ def benchmark(index: Path, user: Path, favorites: Path, repeats: int = 10) -> di
                     ("home_recent_titles", lambda: query("home_recent_titles", limit=15, side=None)),
                     ("home_personal_favorites", lambda: query("home_personal_favorites")),
                     ("home_top_rated", lambda: query("home_top_rated", limit=12)),
-                    ("favorites_page_load", lambda: page_module.PersonalFavoritesPage._load(page)),
-                    ("add_title_picker_scan", lambda: page_module.PersonalFavoritesPage._unranked_titles(page)),
+                    ("favorites_page_load", lambda: page_module.PersonalFavoritesPage._load(page, favorite_snapshot)),
+                    ("add_title_picker_scan", lambda: page_module.PersonalFavoritesPage._unranked_titles(page, favorite_snapshot)),
                 ]
                 timings = [measure(name, operation, repeats) for name, operation in work]
             finally:

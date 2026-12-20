@@ -68,10 +68,6 @@ class YearsPageTests(unittest.TestCase):
         self.wait_for(lambda: self.page.content.get_visible_child_name() == "empty")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(HAS_DISPLAY, "Favorites interface checks require a GTK display")
 class FavoritesLoadingTests(unittest.TestCase):
     def setUp(self):
@@ -83,6 +79,10 @@ class FavoritesLoadingTests(unittest.TestCase):
         self.favorites = self.favorites_patch.start()
         self.favorites.return_value = []
         self.addCleanup(self.favorites_patch.stop)
+        self.entries_patch = patch("seru.ui.personal_favorites._read_entries",
+                                   side_effect=lambda: self.favorites.return_value)
+        self.entries_patch.start()
+        self.addCleanup(self.entries_patch.stop)
         self.moves_patch = patch("seru.ui.personal_favorites.movements", return_value={})
         self.moves_patch.start()
         self.addCleanup(self.moves_patch.stop)
@@ -111,7 +111,7 @@ class FavoritesLoadingTests(unittest.TestCase):
     def test_slow_reload_keeps_input_live_and_cannot_replace_newer_content(self):
         gate = self.threading.Event()
         started = self.threading.Event()
-        def slow():
+        def slow(_snapshot):
             started.set()
             gate.wait(4)
             return self.data()
@@ -123,7 +123,7 @@ class FavoritesLoadingTests(unittest.TestCase):
         GLib.idle_add(lambda: handled.append(True) or GLib.SOURCE_REMOVE)
         self.pump_until(lambda: handled)
         self.favorites.return_value = [{"rank": 1, "title": "Unavailable"}]
-        self.page._load = self.data
+        self.page._load = lambda _snapshot: self.data()
         self.page.reload()
         self.pump_until(lambda: self.page.summary_label.get_label().startswith("1 ranked"))
         self.assertIn("not in the library", self.page.rank_hint.get_label())
@@ -136,25 +136,25 @@ class FavoritesLoadingTests(unittest.TestCase):
         self.assertTrue(self.page.summary_label.get_label().startswith("1 ranked"))
 
     def test_load_error_retry_and_picker_search_use_latest_scan(self):
-        def fail():
+        def fail(_snapshot):
             raise RuntimeError("Fixture failure")
         self.page._load = fail
         self.page.reload()
         self.pump_until(lambda: self.page.content.get_visible_child_name() == "error")
         self.assertIn("Fixture failure", self.page.error.get_description())
-        self.page._load = self.data
+        self.page._load = lambda _snapshot: self.data()
         self.page.error.get_child().emit("clicked")
         self.pump_until(lambda: self.page.content.get_visible_child_name() == "empty")
         gate = self.threading.Event()
         started = self.threading.Event()
-        def slow():
+        def slow(_snapshot):
             started.set()
             gate.wait(4)
             return ["Old title"]
         self.page._unranked_titles = slow
         self.page._fill_add_list(self.page.add_popover)
         self.assertTrue(started.wait(1))
-        self.page._unranked_titles = lambda: ["Alpha", "Beta"]
+        self.page._unranked_titles = lambda _snapshot: ["Alpha", "Beta"]
         self.page._fill_add_list(self.page.add_popover)
         self.page.add_search.set_text("Beta")
         self.pump_until(lambda: self.page.add_list.get_last_child() is not None)
@@ -172,7 +172,7 @@ class FavoritesLoadingTests(unittest.TestCase):
         self.page._fill_add_list(self.page.add_popover)
         self.pump_until(lambda: self.page.picker_retry.get_visible())
         self.assertIn("Fixture failure", self.page.picker_status.get_label())
-        self.page._unranked_titles = lambda: ["Current title"]
+        self.page._unranked_titles = lambda _snapshot: ["Current title"]
         self.page.picker_retry.emit("clicked")
         self.pump_until(lambda: self.page.add_list.get_first_child() is not None)
         self.assertEqual(self.page.add_list.get_first_child().favorite_title, "Current title")
@@ -185,7 +185,7 @@ class FavoritesLoadingTests(unittest.TestCase):
         card = dict(anime_id=7, title_id=7, library_type="movies", title_key="sample",
                     title="Sample", kind="movie", year=2014, episode_count=0,
                     movie_count=1, total_size=1024, collection="watched")
-        self.page._load = lambda: self.data([card])
+        self.page._load = lambda _snapshot: self.data([card])
         self.page.reload()
         self.pump_until(lambda: self.page.content.get_visible_child_name() == "results")
         self.assertTrue(self.page.starred_grid.get_visible())
@@ -198,7 +198,7 @@ class FavoritesLoadingTests(unittest.TestCase):
 
         gate = self.threading.Event()
         started = self.threading.Event()
-        def slow():
+        def slow(_snapshot):
             started.set()
             gate.wait(4)
             return self.data()
@@ -212,3 +212,7 @@ class FavoritesLoadingTests(unittest.TestCase):
         while GLib.MainContext.default().pending():
             GLib.MainContext.default().iteration(False)
         self.assertEqual(self.page.content.get_visible_child_name(), "loading")
+
+
+if __name__ == "__main__":
+    unittest.main()

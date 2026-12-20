@@ -45,7 +45,7 @@ class FavoritesRestoreDialogTests(unittest.TestCase):
         store.favorites.cache_clear()
         self.addCleanup(store.favorites.cache_clear)
         self.page = PersonalFavoritesPage(root / "index.db", lambda *_args: None)
-        self.page._load = lambda: {"cards": [], "extras": {}, "library": {},
+        self.page._load = lambda _snapshot: {"cards": [], "extras": {}, "library": {},
                                    "starred": [], "available": []}
         self.window = Gtk.Window(default_width=480, default_height=600)
         self.window.set_child(self.page)

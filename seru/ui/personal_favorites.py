@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import date
 import json
 from pathlib import Path
@@ -43,6 +44,8 @@ from ..metadata.genre_aliases import normalize_genres
 from ..favorites_restore import RestorePreview, prepare_restore, restore_preview
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
+from ..presentation.favorites_filter import filter_favorites, watched_library_summary
+from ..presentation.favorites_snapshot import FavoriteSnapshot
 from ..presentation.waiting import waiting_for_files
 from .library_cards import attach_watching_menu, poster_card, poster_picture
 from .library_data import open_repository
@@ -63,6 +66,11 @@ STUDIO_ROWS = 3
 CHOICE_W, CHOICE_H = 280, 160   # artwork size in the "This or that?" dialog
 BELOW_NAMES = 3           # titles named in the "below 1080p" note
 _FAVORITES_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="SeruFavorites")
+
+
+def _read_entries() -> list[dict[str, object]]:
+    """Read one independent ranking rather than an in-flight shared cache value."""
+    return deepcopy(favorites.__wrapped__())
 
 # Resolution labels as LibraryRepository.home_title_facts reports them, best first.
 _RESOLUTION_ORDER = ("2160p", "1440p", "1080p", "720p", "480p", "360p")
@@ -778,6 +786,9 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self._load_error = False
         self._generation = 0
         self._picker_generation = 0
+        self._library_filter: str | None = None
+        self._loaded_entries: list[dict[str, object]] = []
+        self._loaded_data: dict[str, object] | None = None
         self._ranked_count = 0
         self._card_faces: dict[int, tuple[str, object, str]] = {}  # title, art, facts by rank
         self._available_cards: list[dict[str, object]] = []
@@ -801,6 +812,24 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.header.actions.append(self.add_menu)
         self.header.actions.append(self.edit_button)
         column.append(self.header)
+        self.filter_buttons: dict[str | None, Gtk.ToggleButton] = {}
+        filters = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
+                              min_children_per_line=1, max_children_per_line=5,
+                              row_spacing=4, column_spacing=4, halign=Gtk.Align.START)
+        leader = None
+        for library, label in ((None, "All"), ("anime", "Anime"), ("tv", "TV"),
+                               ("movies", "Movies"), ("cartoons", "Cartoons")):
+            button = Gtk.ToggleButton(label=label)
+            button.add_css_class("pill")
+            if leader is None:
+                leader = button
+                button.set_active(True)
+            else:
+                button.set_group(leader)
+            button.connect("toggled", self._on_library_filter_toggled, library)
+            self.filter_buttons[library] = button
+            filters.append(button)
+        column.append(filters)
         self.rank_hint = _label(
             "Nothing is ranked yet. Use Add Title… above, or Add to ranking on a starred "
             "title below.", "dim-label", wrap=True, visible=False)
@@ -817,6 +846,9 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.tiles.add_css_class("favorites-flat")
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, hexpand=True)
         main.append(self.tiles)
+        self.filter_empty = _label("No ranked favorites or starred titles in this library.",
+                                   "dim-label", wrap=True, visible=False)
+        main.append(self.filter_empty)
         self.dropped_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                                    visible=False)
         self.dropped_heading = _label("", "show-section-title")
@@ -918,12 +950,14 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.history_dialog = _HistoryDialog(restored)
         self.history_dialog.present(self)
 
-    def _load(self) -> dict[str, object]:
+    def _load(self, snapshot: FavoriteSnapshot) -> dict[str, object]:
         with open_repository(self.database_path) as repository:
+            repository.set_favorites_snapshot(snapshot)
             cards = repository.home_personal_favorites()
             extras: dict[int, dict[str, object]] = {}
-            files = repository.card_files([int(card["anime_id"]) for card in cards])
-            for card in cards:
+            unique_cards = {int(card["anime_id"]): card for card in cards}
+            files = repository.card_files(list(unique_cards))
+            for card in unique_cards.values():
                 payload = _payload(repository, str(card["library_type"]), str(card["title_key"]))
                 extras[int(card["anime_id"])] = {
                     "rating": repository.home_title_rating(int(card["anime_id"])),
@@ -945,7 +979,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
     def reload(self) -> None:
         # The ranking is a hand-edited file; drop the cache so edits show without a restart.
         favorites.cache_clear()
-        entries = favorites()
+        entries = _read_entries()
+        snapshot = FavoriteSnapshot.from_entries(entries)
         self._generation += 1
         generation = self._generation
         self._loading = True
@@ -954,7 +989,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
         def work() -> None:
             try:
-                data, error = self._load(), None
+                data, error = self._load(snapshot), None
             except Exception as caught:
                 data, error = None, str(caught)
             GLib.idle_add(self._loaded, generation, entries, data, error)
@@ -971,12 +1006,30 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
             self.error.set_description(error or "Please try again.")
             self.content.set_visible_child_name("error")
             return GLib.SOURCE_REMOVE
+        self._loaded_entries = entries
+        self._loaded_data = data
+        self._render_results(entries, data)
+        return GLib.SOURCE_REMOVE
+
+    def _on_library_filter_toggled(self, button: Gtk.ToggleButton, library: str | None) -> None:
+        if not button.get_active():
+            return
+        self._library_filter = library
+        if library is not None and self.edit_button.get_active():
+            self.edit_button.set_active(False)
+        self.edit_button.set_sensitive(library is None)
+        self.edit_button.set_tooltip_text(None if library is None else "Choose All to edit the ranking")
+        if self._loaded_data is not None and not self._loading and not self._load_error:
+            self._render_results(self._loaded_entries, self._loaded_data)
+
+    def _render_results(self, entries: list[dict[str, object]], data: dict[str, object]) -> None:
         self._edit_widgets.clear()
         self._ranked_count = len(entries)
-        cards: list[dict[str, object]] = data["cards"]  # type: ignore[assignment]
+        entries, cards, starred = filter_favorites(
+            entries, data["cards"], data["starred"], self._library_filter)  # type: ignore[arg-type]
         extras: dict[int, dict[str, object]] = data["extras"]  # type: ignore[assignment]
-        starred: list[dict[str, object]] = data["starred"]  # type: ignore[assignment]
-        library: Mapping[str, object] = data["library"]  # type: ignore[assignment]
+        library: Mapping[str, object] = (data["library"] if self._library_filter is None else
+            watched_library_summary(data["available"], self._library_filter))  # type: ignore[arg-type,assignment]
 
         by_rank: dict[int, list[dict[str, object]]] = {}
         for card in cards:
@@ -1008,11 +1061,13 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                     rank, card, extras[int(card["anime_id"])], self._opener(card),
                     self._edit_controls(position, rank, entry_title, total),
                     _marker(changes, entry_title)))
-        self._fill_taste(cards, extras)
-        self._fill_share(cards, extras, library)
-        self._fill_dropped(dropped_off())
+        unique_cards = list({int(card["title_id"]): card for card in cards}.values())
+        self._fill_taste(unique_cards, extras)
+        self._fill_share(unique_cards, extras, library)
+        self._fill_dropped(dropped_off() if self._library_filter is None else [])
         self.tiles.set_visible(bool(first_entry))
-        self.body.set_visible(bool(first_entry))
+        self.filter_empty.set_visible(self._library_filter is not None and not first_entry and not starred)
+        self.body.set_visible(bool(first_entry) or self._library_filter is not None)
 
         _clear(self.starred_grid)
         for item in starred:
@@ -1028,7 +1083,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.starred_hint.set_visible(not starred)
         self.starred_grid.set_visible(bool(starred))
 
-        self.summary_label.set_label(self._summary(len(first_entry), missing, cards))
+        self.summary_label.set_label(self._summary(len(first_entry), missing, unique_cards))
         self._has_entries = bool(first_entry)
         self._has_starred = bool(starred)
         if not first_entry and starred:
@@ -1045,7 +1100,6 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
                 "title below. Stars save Honorable Mentions without ranking them.")
         self._all_missing = bool(first_entry) and missing == len(first_entry)
         self._sync_edit_mode()
-        return GLib.SOURCE_REMOVE
 
     def stop(self) -> None:
         """Discard callbacks from work still running as the window closes."""
@@ -1082,11 +1136,13 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         for widget in self._edit_widgets:
             widget.set_visible(self._editing)
         self.add_menu.set_visible(self._editing)
-        self.rank_hint.set_visible((not self._has_entries and (self._editing or self._has_starred))
-                                   or self._all_missing)
+        filtered = self._library_filter is not None
+        self.rank_hint.set_visible(not filtered and
+                                   ((not self._has_entries and (self._editing or self._has_starred))
+                                    or self._all_missing))
         if self._loading or self._load_error:
             return
-        showing = self._has_entries or self._has_starred or self._editing
+        showing = self._has_entries or self._has_starred or self._editing or filtered
         self.content.set_visible_child_name("results" if showing else "empty")
 
     def _edit_controls(self, position: int, rank: int, title: str, total: int,
@@ -1393,9 +1449,10 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.add_popover = popover
         return popover
 
-    def _unranked_titles(self) -> list[str]:
+    def _unranked_titles(self, snapshot: FavoriteSnapshot) -> list[str]:
         titles: dict[str, str] = {}
         with open_repository(self.database_path) as repository:
+            repository.set_favorites_snapshot(snapshot)
             for library_type in LIBRARY_TYPES:
                 for item in repository.list_anime(
                         library_type, folder_filter="preferred", favorites_only=False,
@@ -1407,6 +1464,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
     def _fill_add_list(self, _popover: Gtk.Popover, reset_search: bool = True) -> None:
         self._picker_generation += 1
         generation = self._picker_generation
+        snapshot = FavoriteSnapshot.from_entries(_read_entries())
         _clear(self.add_list)
         self.add_placeholder.set_label("")
         self.picker_status.set_label("Loading titles…")
@@ -1419,7 +1477,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
         def work() -> None:
             try:
-                titles, error = self._unranked_titles(), None
+                titles, error = self._unranked_titles(snapshot), None
             except Exception as caught:
                 titles, error = [], str(caught)
             GLib.idle_add(self._add_list_loaded, generation, titles, error)

@@ -20,6 +20,7 @@ class FavoritesCopyTests(unittest.TestCase):
                 page = SimpleNamespace(
                     _has_entries=ranked, _editing=editing, _edit_widgets=[Mock()],
                     _has_starred=starred, _all_missing=missing,
+                    _library_filter=None,
                     _loading=False, _load_error=False,
                     add_menu=Mock(), rank_hint=Mock(), content=Mock())
                 PersonalFavoritesPage._sync_edit_mode(page)

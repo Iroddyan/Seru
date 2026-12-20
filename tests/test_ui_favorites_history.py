@@ -33,6 +33,9 @@ class FavoritesHistoryDialogTests(unittest.TestCase):
         mocked = self.favorites.start()
         mocked.return_value = []
         self.addCleanup(self.favorites.stop)
+        self.entries = patch("seru.ui.personal_favorites._read_entries", return_value=[])
+        self.entries.start()
+        self.addCleanup(self.entries.stop)
         self.dropped = patch("seru.ui.personal_favorites.dropped_off", return_value=[])
         self.dropped.start()
         self.addCleanup(self.dropped.stop)
@@ -40,7 +43,7 @@ class FavoritesHistoryDialogTests(unittest.TestCase):
         self.moves.start()
         self.addCleanup(self.moves.stop)
         self.page = PersonalFavoritesPage(root / "index.db", lambda *_args: None)
-        self.page._load = lambda: {"cards": [], "extras": {}, "library": {},
+        self.page._load = lambda _snapshot: {"cards": [], "extras": {}, "library": {},
                                    "starred": [], "available": []}
         self.window = Gtk.Window(default_width=360, default_height=500)
         self.window.set_child(self.page)

@@ -27,6 +27,7 @@ from ..metadata.titles import preferred_display_title
 from ..metadata.genre_aliases import canonical_genre, genre_key, normalize_genres
 from ..metadata.canon_runs import canon_run
 from ..favorites import rank_for
+from ..presentation.favorites_snapshot import FavoriteSnapshot
 from ..presentation.cards import resolve_release_year
 
 
@@ -128,6 +129,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
 
     def __init__(self, database_path: Path, user_database_path: Path | None = None) -> None:
         self.database_path = Path(database_path)
+        self._favorites_snapshot: FavoriteSnapshot | None = None
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.user_database_path = Path(user_database_path or self.database_path.with_name("user.db"))
         self.user_database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -181,6 +183,15 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
             self.connection.close()
         finally:
             self.user_connection.close()
+
+    def set_favorites_snapshot(self, snapshot: FavoriteSnapshot | None) -> None:
+        """Use a fixed ranking for this repository only; None restores live matching."""
+        self._favorites_snapshot = snapshot
+
+    def _personal_rank_for(self, title: object, title_key: object = "") -> int | None:
+        if self._favorites_snapshot is not None:
+            return self._favorites_snapshot.rank_for(title, title_key)
+        return rank_for(title, title_key)
 
     def begin_scan(self, location_id: str, root_path: Path, library_type: str = "anime") -> None:
         self.connection.execute(
@@ -1051,7 +1062,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         self._add_canon_coverage(result)
         result["favorite"] = int(self.is_favorite(row["library_type"], row["title_key"]))
         result["watching"] = self.is_watching(row["library_type"], row["title_key"])
-        rank = rank_for(row["title"], row["title_key"])
+        rank = self._personal_rank_for(row["title"], row["title_key"])
         if rank is not None:
             result["personal_rank"] = rank
         match = self.user_connection.execute(
@@ -1243,7 +1254,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         item["title"] = self._external_display_title(match, str(item["title"]))
         item["watching"] = self.is_watching(*identity)
         item["favorite"] = int(self.is_favorite(str(item["library_type"]), str(item["title_key"])))
-        rank = rank_for(item["title"], item["title_key"])
+        rank = self._personal_rank_for(item["title"], item["title_key"])
         if rank is not None:
             item["personal_rank"] = rank
         item["collection"] = "downloads" if item.pop("unwatched_only", False) else "watched"
@@ -1295,7 +1306,16 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
     def home_personal_favorites(self) -> list[dict[str, object]]:
         """Indexed titles from the ordered Personal Favorites file, in rank order."""
         cards = self._title_cards(side="preferred")
-        favorites = [card for card in cards if card.get("personal_rank") is not None]
+        if self._favorites_snapshot is None:
+            favorites = [card for card in cards if card.get("personal_rank") is not None]
+        else:
+            # One indexed title may answer to more than one ranking entry's names.
+            # Keep each matching rank visible; callers aggregating titles should
+            # deduplicate these cards by title_id before calculating totals.
+            favorites = [{**card, "personal_rank": rank}
+                         for card in cards
+                         for rank in self._favorites_snapshot.ranks_for(
+                             card["title"], card["title_key"])]
         # A legacy ranking entry can match multiple indexed titles (including through
         # aliases). Keep all matches visible and identify them on each tile instead of
         # silently implying that the ranking chose one particular library title.
