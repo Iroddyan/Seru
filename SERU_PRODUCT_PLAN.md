@@ -4,6 +4,8 @@ Updated **December 19, 2026**. Original reviewed baseline: **Commit-017** (`62b5
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
+**A1 — headless test CI (Commit-052 / v5.2):** GitHub Actions runs the discovered unittest suite on pushes and pull requests with GTK dependencies installed and no display; existing display-dependent cases remain visible as skips. Local headless verification: 300 tests, 218 passed and 82 skipped. The hosted run remains to be verified after push.
+
 ## Product direction and baseline
 
 Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations under the user's December 16 decision. Existing Animated Movies folders remain supported as additional Movies roots; this does not authorize an automatic global migration. Anime remains its own library, including Anime films. Celluloid remains the external player. Online metadata and artwork are optional to core browsing and indexing.

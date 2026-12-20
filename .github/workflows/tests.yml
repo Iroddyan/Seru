@@ -1,0 +1,35 @@
+name: Headless tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    env:
+      GSETTINGS_BACKEND: memory
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-graphene-1.0 librsvg2-common
+      - name: Check GTK dependencies and headless environment
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY
+          /usr/bin/python3 - <<'PY'
+          import gi
+          for namespace, version in (("Gtk", "4.0"), ("Adw", "1"), ("PangoCairo", "1.0"), ("Graphene", "1.0")):
+              gi.require_version(namespace, version)
+          from gi.repository import Adw, Gdk, GdkPixbuf, Graphene, Gtk, PangoCairo
+          Gtk.init_check()
+          assert Gdk.Display.get_default() is None, "CI must run without a display"
+          PY
+      - name: Run all tests, reporting display-dependent skips
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY
+          /usr/bin/python3 -m unittest discover -s tests -v

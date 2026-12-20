@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v5.1** (Commit-051).
+Current version: **v5.2** (Commit-052).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -271,7 +271,7 @@ Runtime follow-up verification: **73 tests passed**, including all **19 interfac
 python -m unittest discover -s tests -v
 ```
 
-Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. The 27 M2–M4 interface cases skip automatically when no display is available. To run them with an in-memory desktop-settings backend:
+Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. Display-dependent interface cases are reported as skipped when no display is available. GitHub Actions runs the full discovered suite headlessly on pushes and pull requests, including those visible skips. To run them with an in-memory desktop-settings backend:
 
 ```bash
 GSETTINGS_BACKEND=memory python -m unittest discover -s tests -v
