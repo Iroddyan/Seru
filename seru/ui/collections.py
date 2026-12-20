@@ -13,7 +13,9 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from ..database.collections import collection_member_ref, title_member_ref
 from ..database.repository import LibraryRepository
-from .library_cards import poster_card, poster_picture
+from .collection_cover import collection_cover, collection_facts
+from .library_cards import artwork_inset, poster_card
+from .library_style import GRID_POSTER_H, GRID_POSTER_W, install_detail_css
 from .page_header import PageHeader
 
 _WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="SeruCollections")
@@ -47,8 +49,8 @@ class CollectionsPage(Gtk.Box):
         self.append(self.header)
 
         self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                                min_children_per_line=1, max_children_per_line=4,
-                                row_spacing=14, column_spacing=14, homogeneous=True,
+                                min_children_per_line=1, max_children_per_line=30,
+                                row_spacing=12, column_spacing=12, homogeneous=True,
                                 margin_start=20, margin_end=20, margin_bottom=24,
                                 halign=Gtk.Align.FILL, hexpand=True, valign=Gtk.Align.START)
         self.results_scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -137,43 +139,45 @@ class CollectionsPage(Gtk.Box):
                      if value.get("ref") == ref), None)
 
     def _collection_card(self, value: dict[str, object]) -> Gtk.Widget:
-        frame = Gtk.AspectFrame(ratio=2 / 3, obey_child=False, overflow=Gtk.Overflow.HIDDEN)
-        frame.set_size_request(112, 168)
-        frame.add_css_class("poster-art")
-        frame.set_child(poster_picture(value.get("poster_path")))
-        title = Gtk.Label(label=str(value["name"]), xalign=0, wrap=True)
-        title.set_lines(2)
-        title.set_ellipsize(Pango.EllipsizeMode.END)
-        title.add_css_class("heading")
-        count = int(value.get("count", 0))
-        watched = int(value.get("watched_count", 0))
-        subtitle = Gtk.Label(label=f"{count} films · {watched} of {count} watched", xalign=0)
-        subtitle.add_css_class("dim-label")
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        button = Gtk.Button(halign=Gtk.Align.FILL, hexpand=True)
-        card_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        card_content.append(frame)
-        card_content.append(title)
-        card_content.append(subtitle)
-        button.set_child(card_content)
-        button.add_css_class("card")
+        """A cover-only card (title and facts sit on the art); options float over the corner on hover."""
+        install_detail_css()
+        cover = collection_cover(value, GRID_POSTER_W, GRID_POSTER_H)
+        artwork_inset(cover, "poster")
+        card_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        card_content.append(cover)
+        button = Gtk.Button(child=card_content, halign=Gtk.Align.FILL, hexpand=False)
+        button.add_css_class("poster-card")
+        # Long names are cut to two lines on the cover; the tooltip always carries the whole name.
+        button.set_tooltip_text(f"{value['name']}\n" + " · ".join(collection_facts(value)))
         button.connect("clicked", lambda _button, ref=value["ref"]: self.open_collection(str(ref)))
-        body.append(button)
-        menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text="Collection options",
-                              halign=Gtk.Align.END)
+
+        # The menu is a sibling overlay, not a child of the card button: nested buttons
+        # would fight over clicks. Same hover-reveal pattern as the Watching page.
+        menu = Gtk.MenuButton(icon_name="view-more-symbolic", halign=Gtk.Align.END,
+                              valign=Gtk.Align.START, margin_top=14, margin_end=14,
+                              tooltip_text="Collection options")
+        menu.add_css_class("watching-menu")
+        menu.add_css_class("osd")
+        menu.add_css_class("circular")
+        menu.update_property([Gtk.AccessibleProperty.LABEL], ["Collection options"])
         popover = Gtk.Popover()
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6,
                           margin_bottom=6, margin_start=6, margin_end=6)
         rename = Gtk.Button(label="Rename")
+        rename.add_css_class("flat")
         rename.connect("clicked", lambda _b, item=value: (popover.popdown(), self._rename(item)))
         actions.append(rename)
         hide = Gtk.Button(label="Show" if value.get("hidden") else "Hide")
+        hide.add_css_class("flat")
         hide.connect("clicked", lambda _b, item=value: (popover.popdown(), self._set_hidden(item)))
         actions.append(hide)
         popover.set_child(actions)
         menu.set_popover(popover)
-        body.append(menu)
-        return body
+
+        container = Gtk.Overlay(child=button, halign=Gtk.Align.START, valign=Gtk.Align.FILL)
+        container.add_css_class("watching-card")  # reveals .watching-menu on hover or focus
+        container.add_overlay(menu)
+        return container
 
     def open_collection(self, ref: str) -> None:
         self._detail_ref = ref
