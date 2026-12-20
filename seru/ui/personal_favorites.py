@@ -44,7 +44,7 @@ from ..favorites_export import serialize_favorites, write_export
 from ..favorites import _history_path, _user_favorites_path
 from ..presentation.wording import ACTIONS, DESTINATIONS, UNKNOWN_YEAR
 from ..presentation.cards import TitleCardData
-from ..presentation.favorites_filter import filter_favorites, watched_library_summary
+from ..presentation.favorites_filter import filter_favorites, filter_honorable_mentions, watched_library_summary
 from ..presentation.favorites_snapshot import FavoriteSnapshot
 from ..presentation.taste import _genres, _payload, _studios
 from ..presentation.waiting import waiting_for_files
@@ -810,6 +810,8 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self._generation = 0
         self._picker_generation = 0
         self._library_filter: str | None = None
+        self._honorable_query = ""
+        self._honorable_sort = "title"
         self._loaded_entries: list[dict[str, object]] = []
         self._loaded_data: dict[str, object] | None = None
         self._ranked_count = 0
@@ -913,6 +915,16 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
 
         self.starred_heading = _label("", "show-section-title")
         column.append(self.starred_heading)
+        honorable_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.honorable_search = Gtk.SearchEntry(placeholder_text="Search Honorable Mentions",
+                                                hexpand=True)
+        self.honorable_search.connect("search-changed", self._on_honorable_search)
+        honorable_controls.append(self.honorable_search)
+        self.honorable_sort = Gtk.DropDown.new_from_strings(["Title", "Release year", "Recently added"])
+        self.honorable_sort.update_property([Gtk.AccessibleProperty.LABEL], ["Sort Honorable Mentions"])
+        self.honorable_sort.connect("notify::selected", self._on_honorable_sort)
+        honorable_controls.append(self.honorable_sort)
+        column.append(honorable_controls)
         self.starred_hint = _label(
             "Titles you star on their page appear here until you rank them.", "dim-label",
             wrap=True)
@@ -1116,12 +1128,24 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         if self._loaded_data is not None and not self._loading and not self._load_error:
             self._render_results(self._loaded_entries, self._loaded_data)
 
+    def _on_honorable_search(self, entry: Gtk.SearchEntry) -> None:
+        self._honorable_query = entry.get_text()
+        if self._loaded_data is not None and not self._loading and not self._load_error:
+            self._render_results(self._loaded_entries, self._loaded_data)
+
+    def _on_honorable_sort(self, dropdown: Gtk.DropDown, _property: object) -> None:
+        self._honorable_sort = ("title", "year", "recent")[dropdown.get_selected()]
+        if self._loaded_data is not None and not self._loading and not self._load_error:
+            self._render_results(self._loaded_entries, self._loaded_data)
+
     def _render_results(self, entries: list[dict[str, object]], data: dict[str, object]) -> None:
         self._edit_widgets.clear()
         self._ranked_count = len(entries)
         self.export_button.set_sensitive(bool(entries))
         entries, cards, starred = filter_favorites(
             entries, data["cards"], data["starred"], self._library_filter)  # type: ignore[arg-type]
+        all_starred = starred
+        starred = filter_honorable_mentions(starred, self._honorable_query, self._honorable_sort)
         extras: dict[int, dict[str, object]] = data["extras"]  # type: ignore[assignment]
         library: Mapping[str, object] = (data["library"] if self._library_filter is None else
             watched_library_summary(data["available"], self._library_filter))  # type: ignore[arg-type,assignment]
@@ -1166,7 +1190,7 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self._fill_share(unique_cards, extras, library)
         self._fill_dropped(dropped_off() if self._library_filter is None else [])
         self.tiles.set_visible(bool(first_entry))
-        self.filter_empty.set_visible(self._library_filter is not None and not first_entry and not starred)
+        self.filter_empty.set_visible(self._library_filter is not None and not first_entry and not all_starred)
         self.body.set_visible(bool(first_entry) or self._library_filter is not None)
 
         _clear(self.starred_grid)
@@ -1181,11 +1205,13 @@ class PersonalFavoritesPage(Adw.BreakpointBin):
         self.starred_heading.set_label(f"Honorable Mentions · {len(starred)}" if starred
                                        else "Honorable Mentions")
         self.starred_hint.set_visible(not starred)
+        self.starred_hint.set_label("No Honorable Mentions match this search." if all_starred and not starred
+                                    else "Titles you star on their page appear here until you rank them.")
         self.starred_grid.set_visible(bool(starred))
 
         self.summary_label.set_label(self._summary(len(first_entry), missing, unique_cards))
         self._has_entries = bool(first_entry)
-        self._has_starred = bool(starred)
+        self._has_starred = bool(all_starred)
         if not first_entry and starred:
             self.rank_hint.set_label(
                 "Stars save titles as Honorable Mentions without ranking them. Choose Edit "

@@ -7,6 +7,24 @@ from typing import Any
 from ..config.settings import LIBRARY_TYPES
 
 
+def filter_honorable_mentions(cards: Sequence[dict[str, Any]], query: str = "",
+                              sort: str = "title") -> list[dict[str, Any]]:
+    """Filter only starred cards, keeping their saved identity and ranking intact."""
+    if sort not in {"title", "year", "recent"}:
+        raise ValueError(f"Unknown Honorable Mentions sort: {sort}")
+    needle = query.strip().casefold()
+    selected = [card for card in cards if needle in str(card.get("title", "")).casefold()
+                or needle in str(card.get("title_key", "")).casefold()]
+    selected.sort(key=lambda card: (str(card.get("title", "")).casefold(),
+                                    str(card.get("library_type", "")), str(card.get("title_key", ""))))
+    if sort == "year":
+        selected.sort(key=lambda card: (getattr(card.get("release_year"), "value", None) is None,
+                                         -(getattr(card.get("release_year"), "value", None) or 0)))
+    elif sort == "recent":
+        selected.sort(key=lambda card: str(card.get("latest_added") or ""), reverse=True)
+    return selected
+
+
 def filter_favorites(entries: Sequence[dict[str, Any]],
                      cards: Sequence[dict[str, Any]],
                      starred: Sequence[dict[str, Any]],
