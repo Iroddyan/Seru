@@ -174,6 +174,23 @@ class TitleTransferRepositoryMixin:
                     "DELETE FROM file_corrections WHERE location_id=? AND relative_path=?",
                     (old["location_id"], old["relative_path"]),
                 )
+            # The destination scan has already created provisional discovery rows.
+            # Carry the original batch across the verified move so it cannot become
+            # a new title or turn existing episodes into arrivals. Retain source
+            # history for later re-imports, just like the removed-files ledger.
+            connection.execute("""
+                INSERT INTO discovery_titles
+                SELECT ?,?,first_seen,batch FROM discovery_titles WHERE library_type=? AND title_key=?
+                ON CONFLICT(library_type,title_key) DO UPDATE SET
+                    first_seen=MIN(first_seen,excluded.first_seen), batch=excluded.batch""",
+                (*destination, *source))
+            connection.execute("""
+                INSERT INTO discovery_episodes
+                SELECT ?,?,season,episode,first_seen,batch FROM discovery_episodes
+                WHERE library_type=? AND title_key=?
+                ON CONFLICT(library_type,title_key,season,episode) DO UPDATE SET
+                    first_seen=MIN(first_seen,excluded.first_seen), batch=excluded.batch""",
+                (*destination, *source))
             for table in _KEYED_TABLES:
                 if table != "playback_positions":
                     connection.execute(f"UPDATE {table} SET library_type=?,title_key=? WHERE library_type=? AND title_key=?", (*destination, *source))

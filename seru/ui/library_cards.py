@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 
 from ..presentation.cards import ARTWORK_VARIANTS, TitleCardData
+from ..presentation.filmography import filmography_caption
 from .library_format import format_size
 from .library_gi import Gdk, GLib, Gtk, Pango
 from .library_images import posters
@@ -204,9 +205,55 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
         caption_bin = FixedWidthBin(GRID_POSTER_W)
         caption_bin.set_child(label)
         content.append(caption_bin)
+    tooltip = f"{title}\n{data.details if include_size else data.facts}"
+    return _poster_button(anime, on_open, content, tooltip, fill)
+
+
+def _two_line_slot(text: str, style: str) -> Gtk.Overlay:
+    """Reserve two lines at the current font scale, even for a short label."""
+    spacer = Gtk.Label(label="Mg\nMg", opacity=0, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+    spacer.add_css_class(style)
+    slot = Gtk.Overlay(child=spacer)
+    label = Gtk.Label(label=text, xalign=0, yalign=0, wrap=True, lines=2,
+                      wrap_mode=Pango.WrapMode.WORD_CHAR, ellipsize=Pango.EllipsizeMode.END)
+    label.add_css_class(style)
+    slot.add_overlay(label)
+    return slot
+
+
+def _filmography_detail(value: str) -> Gtk.Label:
+    label = Gtk.Label(label=value, xalign=0, single_line_mode=True,
+                      ellipsize=Pango.EllipsizeMode.END)
+    label.add_css_class("caption")
+    label.add_css_class("dim-label")
+    return label
+
+
+def filmography_card(row: dict, on_open: Callable[[int], None], role: str | None) -> Gtk.Button:
+    """Keep the person's contribution prominent, with all jobs in the tooltip."""
+    install_detail_css()
+    data = TitleCardData.from_record(row)
+    caption = filmography_caption(data, row, role)
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    poster = _poster_frame(data.artwork_path)
+    artwork_inset(poster, "poster")
+    content.append(poster)
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3,
+                   margin_start=8, margin_end=8, margin_top=4, margin_bottom=10)
+    text.append(_two_line_slot(data.title, "poster-title"))
+    text.append(_filmography_detail(caption.facts))
+    text.append(_two_line_slot(caption.roles, "heading"))
+    text.append(_filmography_detail(caption.note))
+    column = FixedWidthBin(GRID_POSTER_W)
+    column.set_child(text)
+    content.append(column)
+    return _poster_button(row, on_open, content, caption.tooltip)
+
+
+def _poster_button(anime, on_open, content, tooltip, fill=False) -> Gtk.Button:
     button = Gtk.Button(child=content, halign=Gtk.Align.FILL if fill else Gtk.Align.START, hexpand=False)
     button.add_css_class("poster-card")
-    button.set_tooltip_text(f"{title}\n{data.details if include_size else data.facts}")
+    button.set_tooltip_text(tooltip)
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     attach_watching_menu(button, title_id, (str(anime["library_type"]), str(anime["title_key"])))

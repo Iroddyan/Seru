@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import threading
+import uuid
 import time
 import gi
 gi.require_version("Gdk", "4.0")
@@ -211,7 +212,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
-            on_continue_action=self._continue_action,
+            on_continue_action=self._continue_action, on_arrival=self._open_arrival,
             on_open_personal_favorites=self.show_personal_favorites,
             on_toggle_watching=self.toggle_title_watching,
             on_open_watching=self._show_continue_titles,
@@ -566,6 +567,33 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             dialog.connect("response", respond)
             dialog.present(self)
 
+    def _open_arrival(self, card, play=False):
+        """Re-resolve the title and the precise arrival before opening or playing."""
+        identity = card["library_type"], card["title_key"]
+        with open_repository(self.database_path) as repo:
+            row = repo.connection.execute(
+                "SELECT title_id FROM titles WHERE library_type=? AND title_key=?", identity).fetchone()
+        if not row:
+            self.toasts.add_toast(Adw.Toast(title="Title no longer available. Refresh Home."))
+            return
+        self.show_title(row["title_id"], card["collection"])
+        target = card.get("arrival_file")
+        if not target:
+            return
+        keys = ("location_id", "root_path", "relative_path", "season_number", "episode_number",
+                "episode_end_number", "device_id", "inode", "file_size", "modified_ns")
+        file = next((f for f in self.detail_page._watch_files if f["item_kind"] == "episode"
+                     and all(f[key] == target[key] for key in keys)), None)
+        if (self.detail_page.watching_identity != identity or not file
+                or not self.detail_page.focus_episode(file["media_file_id"])):
+            self.toasts.add_toast(Adw.Toast(title="Episode changed. Refresh Home and try again."))
+            return
+        if play:
+            if file["device_id"] is None or file["inode"] is None:
+                self.toasts.add_toast(Adw.Toast(title="Rescan the library to verify this episode."))
+                return
+            self.detail_page._play_file(file)
+
     def _resume_home_title(self, card, *, command="play") -> None:
         # Resolve identity again: a scan/rebuild can replace index IDs after Home loaded.
         repository = LibraryRepository(self.database_path)
@@ -644,6 +672,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                     self.detail_page._update_watching_button()
             self.toasts.add_toast(Adw.Toast.new(f"Could not update Watching: {error}" if error else
                                               "Saved for Up Next" if active else "Removed from Up Next"))
+            if error is None and self.active_view == "home" and self.home_page._episode_scope == "watching":
+                self.home_page.refresh_episodes()
             if error is None and self.active_view == "watching":
                 self.watching_page.reload()
         watching_task(self.database_path, work, done)
@@ -814,6 +844,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         try:
             repository = LibraryRepository(self.database_path)
             try:
+                # All roots in this scan form one import, even across library sides.
+                repository.discovery_batch = uuid.uuid4().hex
                 for kind, root, location in libraries:
                     try:
                         if (not path_available(root) and is_unwatched_location(location)
@@ -937,6 +969,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         visible = self.stack.get_visible_child_name()
         if visible == "home":
             self.home_page.refresh_continue()
+            self.home_page.refresh_discovery()
         if visible == "watched-library":
             page = self.watched_library_page
         elif visible == "downloads-library":

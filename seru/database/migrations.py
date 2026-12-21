@@ -10,6 +10,7 @@ import uuid
 
 from .schema import (
     CREDIT_SCHEMA_SQL,
+    DISCOVERY_SCHEMA_SQL,
     INDEX_BASE_SCHEMA_SQL,
     INDEX_REVIEW_SCHEMA_SQL,
     INDEX_SCHEMA_VERSION,
@@ -56,11 +57,13 @@ def initialize_user_database(connection: sqlite3.Connection) -> bool:
     version = schema_version(connection)
     if version > USER_SCHEMA_VERSION:
         raise RuntimeError(f"user.db schema version {version} is newer than this Seru build")
-    if version == USER_SCHEMA_VERSION and _table_exists(connection, "credit_fetch_state"):
+    if (version == USER_SCHEMA_VERSION and _table_exists(connection, "credit_fetch_state")
+            and _table_exists(connection, "discovery_episodes")):
         return False
     connection.execute("BEGIN IMMEDIATE")
     try:
-        _execute_script_in_transaction(connection, CREDIT_SCHEMA_SQL if version == USER_SCHEMA_VERSION else USER_SCHEMA_SQL)
+        schema = CREDIT_SCHEMA_SQL + DISCOVERY_SCHEMA_SQL if version == USER_SCHEMA_VERSION else USER_SCHEMA_SQL
+        _execute_script_in_transaction(connection, schema)
         if version < 2:
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS metadata_matches (

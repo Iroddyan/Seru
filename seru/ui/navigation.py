@@ -402,7 +402,7 @@ class NavigationMixin:
 
 
     def show_tag_page(self, tag_type: str, tag_value: str,
-                      highlight_title_id: int | None = None) -> None:
+                      highlight_title_id: int | None = None, *, library: str = "") -> None:
         if tag_type not in {"genre", "studio", "year", "rating", "person"} or not tag_value.strip():
             return
         self._tag_origin_title_id = self.detail_page.anime_id
@@ -413,7 +413,7 @@ class NavigationMixin:
             self._select_library_row(self.library_type,
                                      "downloads" if self.folder_filter == "downloads" else "watched")
         self.search.set_visible(True)
-        self.tag_results_page.show_tag(tag_type, tag_value.strip(), highlight_title_id)
+        self.tag_results_page.show_tag(tag_type, tag_value.strip(), highlight_title_id, library=library)
         self.stack.set_visible_child_name("tag-results")
         if self._tag_origin_view == "people":
             self.search.set_text("")

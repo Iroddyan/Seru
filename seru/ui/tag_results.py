@@ -6,10 +6,11 @@ from pathlib import Path
 from textwrap import shorten
 
 from ..config.settings import LIBRARY_LABELS
-from .credits import ProfileLinks, role_label
+from ..presentation.filmography import filter_filmography, role_label
+from .credits import ProfileLinks
 from .library_background import load_studio_logo, run_in_daemon_thread, run_in_pool
 from .card_grid import align_card_grid
-from .library_cards import poster_card
+from .library_cards import filmography_card, poster_card
 from .library_data import open_repository
 from .library_format import title_count
 from .library_gi import Adw, Gdk, GdkPixbuf, GLib, Gtk
@@ -17,6 +18,7 @@ from .library_pages import LibraryPageBase
 from .portraits import load_portrait, portrait_urls
 
 _HIGHLIGHT_SCROLL_ATTEMPTS = 10
+_LIBRARIES = ("", *LIBRARY_LABELS)
 
 
 class TagResultsPage(LibraryPageBase):
@@ -51,6 +53,11 @@ class TagResultsPage(LibraryPageBase):
         back_button = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="Back")
         back_button.add_css_class("circular")
         back_button.connect("clicked", lambda _button: on_back())
+        self.library_filter = Gtk.DropDown.new_from_strings(["All Libraries", *LIBRARY_LABELS.values()])
+        self.library_filter.set_visible(False)
+        self.library_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by library"])
+        self.library_filter.connect("notify::selected", self._filter_person)
+        self.header.actions.append(self.library_filter)
         self.role_filter = Gtk.DropDown.new_from_strings(["All roles"])
         self.role_filter.set_visible(False)
         self.role_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by role"])
@@ -85,9 +92,12 @@ class TagResultsPage(LibraryPageBase):
         run_in_pool(lambda: load_studio_logo(database_path, name), apply, "Studio logo lookup")
 
     def show_tag(self, tag_type: str, tag_value: str,
-                 highlight_title_id: int | None = None) -> None:
+                 highlight_title_id: int | None = None, *, library: str = "") -> None:
         self._role = None
         person = tag_type == "person"
+        self._roles = []
+        self.library_filter.set_visible(person)
+        self.library_filter.set_selected(_LIBRARIES.index(library) if library in _LIBRARIES else 0)
         self.portrait.set_visible(person)
         self.portrait.set_custom_image(None)
         self.portrait.set_text("")
@@ -162,6 +172,7 @@ class TagResultsPage(LibraryPageBase):
 
     def _load_person(self):
         path, pid, generation = self.database_path, int(self.tag_value), self._person_generation
+        self._roles = []
         self.profiles_button.set_sensitive(False)
         self.role_filter.set_visible(False)
         self.content.set_visible_child_name("results")
@@ -183,7 +194,6 @@ class TagResultsPage(LibraryPageBase):
                                        for p in profiles)
             roles = {role for row in self._person_rows for role in row["credit_roles"]}
             choices = [None, *sorted(roles, key=role_label)]
-            self._roles = []  # Ignore signals while replacing the model.
             labels = [shorten(role_label(role), width=36, placeholder="…") for role in choices[1:]]
             self.role_filter.set_model(Gtk.StringList.new(["All roles", *labels]))
             self.role_filter.set_selected(choices.index(self._role) if self._role in choices else 0)
@@ -198,23 +208,22 @@ class TagResultsPage(LibraryPageBase):
         if self.tag_type != "person" or index >= len(self._roles):
             return
         self._role = self._roles[index]
-        rows = [row for row in self._person_rows
-                if not self._role or self._role in row["credit_roles"]]
+        library = _LIBRARIES[self.library_filter.get_selected()]
+        rows = filter_filmography(self._person_rows, library, self._role)
         self._clear_grid()
         self.scroll.get_vadjustment().set_value(0)
         if not rows:
-            self._show_empty(title_count(0), "No local titles",
-                             "Run Update Details to find credits on matched titles.")
+            if self._person_rows:
+                self._show_empty(title_count(0), "No matching titles",
+                                 "Try All Libraries or change the role filter.")
+            else:
+                self._show_empty(title_count(0), "No local titles",
+                                 "Run Update Details to find credits on matched titles.")
             return
+        self.content.set_visible_child_name("results")
         self.count_label.set_label(f"{title_count(len(rows))} · {self._sources}")
         for row in rows:
-            roles = row["credit_roles"]
-            caption = (role_label(self._role) if self._role else " · ".join(map(role_label, roles[:2])))
-            caption = shorten(caption, width=50, placeholder="…")
-            if not self._role and len(roles) > 2:
-                caption += f" +{len(roles) - 2}"
-            self._append_card(poster_card(row, self.on_open_anime, self.on_open_personal_favorites,
-                                          captions=(LIBRARY_LABELS[row["library_type"]], caption)))
+            self._append_card(filmography_card(row, self.on_open_anime, self._role))
 
     def _show_rows(self, rows: Sequence[Mapping[str, object]]) -> None:
         self.content.set_visible_child_name("results")

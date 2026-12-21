@@ -1,18 +1,30 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.4 (Commit-104)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.5 (Commit-105)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
-## People (Commit-104)
+## Home discovery (Commit-105)
+
+New Episodes follows Up Next and precedes Recently Added. An existing custom layout gains New Episodes immediately before Recently Added and retains its other choices. Hidden sections skip their queries. Each row loads independently and shows at most 15 cards.
+
+New Episodes groups numbered local arrivals from the past 14 days by series, preserving gaps, ranges and named story units. The initial batch for each title is excluded, including imports across multiple roots during one full scan. State defaults to Unwatched. The shelf also filters by library, Watching membership and Personal Favorites ranking. Cards use local episode thumbnails over backdrop and poster fallbacks. Opening focuses the earliest qualifying episode. Play checks title identity, location and file fingerprint before launching. Secondary click provides Watching actions.
+
+Recently Added ranks each title once by its original discovery timestamp across both sides. Its existing filters choose which files the card represents. See All uses the same order and filters, 48 titles per page. New badges use the same 14-day window. Playback and provider air dates do not affect either shelf.
+
+Discovery tables extend user schema 11 additively. The baseline records first-known dates for titles and episode numbers from the existing index. File replacements, duplicate encodings and rescans preserve the recorded dates. A flat or unnumbered season uses season key zero. Unnumbered episodes do not generate arrivals. Removed items retain their history but only currently indexed files can appear. The 14-day window is evaluated when the row loads.
+
+Offline tests cover imports, upgrades, side changes, transfers, rebuilds, ranges, filters, paging, playback checks and incremental scans. A migration on a library copy recorded 257 titles and 5,611 episode identities with no initial episode alerts. Live GTK layout and Celluloid playback remain unverified.
+
+## People (Commit-104, refined in Commit-105)
 
 People sits between Genres and Years. It uses saved staff identities and current local titles from Anime, TV Shows, Movies and Cartoons. The initial view shows creative leads with two or more qualifying titles. Filters can include single-title leads, show all staff or restrict results to one library or role. Name searches include linked names and all staff within the chosen library and role.
 
-The directory sorts by most titles, name or highest average rating. Each qualifying local title counts once per person, even when they held several jobs. Unrated titles count toward totals and are excluded from averages. People without ratings sort last by rating. Portraits load for visible cards in groups of up to three concurrent requests. Each page holds up to 48 cards. Opening a card leads to the existing filmography and Back restores the directory.
+The directory sorts by most titles, name or highest average rating. Each qualifying local title counts once per person, even when they held several jobs. Unrated titles count toward totals and are excluded from averages. People without ratings sort last by rating. Portraits load for visible cards in groups of up to three concurrent requests. Each page holds up to 48 cards. Long names and roles wrap within the card. Opening a card carries the selected library into the filmography. Library and role filters work together on the profile. Back restores the original directory filters.
 
-Offline checks cover identity links, filtering, counts, averages, paging, rematches, navigation and portrait scheduling. The directory was also queried against a copy of the library. Live desktop verification of the People grid remains pending.
+Filmography cards reserve two title lines, emphasize up to two roles, and keep 10 px below the credit details. The tooltip includes the full title and all roles. Local episode counts include distinct episodes across Watched and Unwatched. Provider episode references and aggregate credit counts stay separate. Titles with only a Special Thanks credit sort last.
 
-**Next planned milestone** is New Episodes and Recently Added on Home (Commit-105).
+Offline checks cover identity links, combined filters, counts, credit formatting, averages, paging, rematches, navigation and portrait scheduling. A library copy confirmed three Cartoons titles and ten across All Libraries for Gary Rizzo. Live desktop verification of both grids remains pending.
 
 ## Title details (Commit-104)
 
@@ -208,7 +220,7 @@ Immutable values represent title identities, series, seasons, episodes, movies, 
 
 ## E5 — Home section controls (Commit-073 / v7.3)
 
-Home's Customize Home control lets users show or hide Continue, Up Next, Recently Added, Pick for me, Personal Favorites, Because You Ranked and Top Rated, reorder them, and restore the defaults. Preferences are saved in the existing local settings file. Section availability still follows its own data; hidden sections remain hidden through background and playback updates. As of Commit-101, Up Next excludes only titles displayed in Continue and hidden sections skip their queries. Newly introduced sections are appended to older saved layouts.
+Home's Customize Home control lets users show or hide Continue, Up Next, New Episodes, Recently Added, Pick for me, Personal Favorites, Because You Ranked and Top Rated, reorder them, and restore the defaults. Preferences are saved in the existing local settings file. Section availability still follows its own data; hidden sections remain hidden through background and playback updates. As of Commit-101, Up Next excludes only titles displayed in Continue and hidden sections skip their queries. New sections normally append to older saved layouts. New Episodes is inserted before Recently Added when present.
 
 **Verification:** 426 tests passed with a desktop display and isolated settings and data. The new checks cover actual dialog controls and section order, persistence and malformed preferences, save failure, asynchronous results and errors, playback updates, empty sections, and Continue/Up Next deduplication. The focused GTK checks also passed with GTK criticals treated as failures. The full run logged a GTK focus warning and a handled missing-TMDB-credential error. Human review on the normal desktop remains open.
 

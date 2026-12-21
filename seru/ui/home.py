@@ -25,6 +25,8 @@ from .library_cards import (personal_favorite_card, personal_rank_link, poster_c
 from .page_header import PageHeader
 from .library_style import install_detail_css
 from .dashboard_tasks import dashboard_task
+from .discovery import RecentGrid, episode_card, recent_card
+from .library_images import ThumbnailBatch
 from .continue_card import ContinueCard
 from .home_sections import HomeSectionsDialog
 from .home_feature import FEATURE_HEIGHT, home_continue
@@ -68,6 +70,12 @@ _PICK_LIBRARY_NAMES = {
 
 # Shared dashboard surfaces and named categorical colors.
 _HOME_CSS = b"""
+.arrival-badge {
+    background-color: @accent_bg_color; color: @accent_fg_color;
+    padding: 3px 8px; border-radius: 8px; font-size: 0.8em; font-weight: 700;
+}
+.arrival-play { opacity: 0; transition: opacity 120ms ease; }
+.arrival-tile:hover .arrival-play, .arrival-tile:focus-within .arrival-play { opacity: 1; }
 .home-greeting { font-size: 2em; font-weight: 800; }
 .home-section-title { font-size: 1.4em; font-weight: 700; }
 .home-pick-meta { font-size: 0.95em; }
@@ -229,16 +237,20 @@ class PosterRow(Gtk.Box):
     def set_note(self, text: str) -> None:
         self.note_label.set_label(text)
 
-    def set_cards(self, cards: list[dict[str, object]], on_open: Callable[[int], None],
-                  on_open_personal_favorites: Callable[[], None] | None = None, *,
-                  include_size: bool = False) -> None:
+    def replace_tiles(self, tiles):
         while child := self.strip.get_first_child():
             self.strip.remove(child)
-        for card in cards:
-            self.strip.append(poster_card(card, on_open, on_open_personal_favorites, include_size=include_size))
+        for tile in tiles:
+            self.strip.append(tile)
         self.scroller.get_hadjustment().set_value(0)
         self._update_arrows()
         self._refresh_arrows_after_layout()
+
+    def set_cards(self, cards: list[dict[str, object]], on_open: Callable[[int], None],
+                  on_open_personal_favorites: Callable[[], None] | None = None, *,
+                  include_size: bool = False) -> None:
+        self.replace_tiles(poster_card(card, on_open, on_open_personal_favorites, include_size=include_size)
+                           for card in cards)
 
     def _refresh_arrows_after_layout(self) -> None:
         """Update the arrows again on the first frames after the row gets its real size.
@@ -308,6 +320,7 @@ class HomePage(Gtk.ScrolledWindow):
 
     def __init__(self, database_path: Path, *,
                  on_open_title: Callable[..., None] | None = None,
+                 on_arrival: Callable[[dict, bool], None] | None = None,
                  on_resume_title: Callable[[dict], None] | None = None,
                  on_continue_action: Callable[[str, dict], None] | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
@@ -326,6 +339,11 @@ class HomePage(Gtk.ScrolledWindow):
         self.display_name = ""
         self._on_open_title = on_open_title
         self._on_resume_title = on_resume_title
+        self._on_arrival = on_arrival
+        self._episode_library = self._episode_scope = None
+        self._episode_side = "downloads"
+        self._episode_filters_used = False
+        self._episode_row = self._episode_thumbs = None
         self._on_continue_action = on_continue_action
         self._on_toggle_watching = on_toggle_watching
         self._on_open_watching = on_open_watching
@@ -434,6 +452,64 @@ class HomePage(Gtk.ScrolledWindow):
 
     # -- sections --------------------------------------------------------
 
+    def _open_arrival(self, card, play=False):
+        if self._on_arrival:
+            self._on_arrival(card, play)
+        else:
+            self._open(card["title_id"], card["collection"])
+
+    def _episode_section(self):
+        row = PosterRow("New Episodes", self)
+        row.set_note("Last 14 days")
+        filters = Gtk.MenuButton(label="Filters")
+        row.header.insert_child_after(filters, row.note_label)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12,
+                       margin_bottom=12, margin_start=12, margin_end=12)
+        filters.set_popover(Gtk.Popover(child=body))
+        body.append(self._library_dropdown([kind for kind in LIBRARY_TYPES if kind != "movies"],
+                    self._episode_library, lambda value: self._episode_filter("library", value)))
+        body.append(self._side_dropdown(RECENT_SIDES, self._episode_side,
+                    lambda value: self._episode_filter("side", value)))
+        scope = self._side_dropdown((("All series", None), ("Watching", "watching"),
+                                    ("Personal Favorites", "favorites")), self._episode_scope,
+                                    lambda value: self._episode_filter("scope", value))
+        scope.update_property([Gtk.AccessibleProperty.LABEL], ["Series list"])
+        body.append(scope)
+        return row
+
+    def _episode_filter(self, key, value):
+        self._episode_filters_used = True
+        setattr(self, "_episode_" + key, value)
+        self.refresh_episodes()
+
+    def refresh_episodes(self):
+        row = self._episode_row
+        if row is None:
+            return
+        library, side, scope = self._episode_library, self._episode_side, self._episode_scope
+        slot = self._slots["new_episodes"]
+        def ready(cards):
+            if self._episode_thumbs:
+                self._episode_thumbs.cancel()
+            self._episode_thumbs = ThumbnailBatch()
+            filters = [LIBRARY_LABELS.get(library), next(text for text, key in RECENT_SIDES if key == side),
+                       {"watching": "Watching", "favorites": "Personal Favorites"}.get(scope)]
+            summary = " · ".join(filter(None, ["Last 14 days", *filters]))
+            row.set_note(summary if cards else "No new episodes match these filters")
+            row.replace_tiles(episode_card(card, self._episode_thumbs, self._open_arrival)
+                              for card in cards)
+            # Keep the controls reachable when a narrower filter has no matches.
+            slot.set_visible(bool(cards or self._episode_filters_used))
+        self._load("new_episodes", lambda repo: repo.home_new_episodes(
+            library, RECENT_LIMIT, side, scope), ready, slot)
+
+    def refresh_discovery(self):
+        for key in ("recent", "new_episodes"):
+            self._remember_row(key)
+        self.refresh_episodes()
+        if self._recent_row:
+            self._on_recent_filter_changed(self._recent_filter)
+
     def _on_recent_filter_changed(self, library: str | None) -> None:
         self._recent_filter = library
         if self._recent_row is None:
@@ -442,15 +518,19 @@ class HomePage(Gtk.ScrolledWindow):
         row = self._recent_row
         def ready(cards):
             row.set_note("" if cards else "No titles match these filters")
-            row.set_cards(cards, self._opener(cards), self._on_open_personal_favorites)
+            row.replace_tiles(recent_card(card, self._open_arrival) for card in cards)
         self._load("recent", lambda repo: repo.home_recent_titles(library, RECENT_LIMIT, side), ready, row)
 
     def _on_recent_side_changed(self, side: str | None) -> None:
         self._recent_side = side
         self._on_recent_filter_changed(self._recent_filter)
 
-    def _recent_section(self, available: list[str], cards: list[dict[str, object]]) -> PosterRow:
+    def _recent_section(self, available: list[str]) -> PosterRow:
         row = PosterRow("Recently Added", self)
+        see_all = Gtk.Button(label="See All")
+        see_all.connect("clicked", lambda _: RecentGrid(self.database_path, self._recent_filter,
+                                                       self._recent_side, self._open_arrival).present(self))
+        row.header.append(see_all)
         row.remove(row.extras)
         row.header.insert_child_after(row.extras, row.note_label)
         row.extras.set_visible(True)
@@ -458,7 +538,6 @@ class HomePage(Gtk.ScrolledWindow):
                                                  self._on_recent_filter_changed))
         row.extras.append(self._side_dropdown(RECENT_SIDES, self._recent_side,
                                               self._on_recent_side_changed))
-        row.set_cards(cards, self._opener(cards), self._on_open_personal_favorites)
         self._recent_row = row
         return row
 
@@ -664,6 +743,9 @@ class HomePage(Gtk.ScrolledWindow):
     # -- page ------------------------------------------------------------
 
     def stop(self):
+        if self._episode_thumbs:
+            self._episode_thumbs.cancel()
+            self._episode_thumbs = None
         self._generation += 1
         for job in self._jobs.values():
             job.cancel()
@@ -999,6 +1081,8 @@ class HomePage(Gtk.ScrolledWindow):
             return
         if changed:
             self._load_status()
+        if self._episode_scope:
+            self.refresh_episodes()
         self.refresh_continue()
         if self._pick_result is not None and "pick" not in self._pending:
             self._roll_pick(keep_current=True)
@@ -1110,8 +1194,15 @@ class HomePage(Gtk.ScrolledWindow):
             self._slots["continue"].append(waiting)
             self._slots["continue"].set_visible(True)
         self.refresh_continue()
+        self._episode_row = None
+        self._episode_filters_used = bool(self._episode_library or self._episode_scope
+                                          or self._episode_side != "downloads")
+        if "new_episodes" not in hidden:
+            self._episode_row = self._episode_section()
+            self._slots["new_episodes"].append(self._episode_row)
+            self.refresh_episodes()
         if "recent" not in hidden:
-            recent = self._recent_section(list(LIBRARY_TYPES), [])
+            recent = self._recent_section(list(LIBRARY_TYPES))
             self._slots['recent'].append(recent)
             self._slots['recent'].set_visible(True)
             recent.set_note("Loading…")

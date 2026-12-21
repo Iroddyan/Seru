@@ -12,9 +12,9 @@ LIBRARY_TYPES = ("anime", "tv", "movies", "cartoons")
 LIBRARY_LABELS = {"anime": "Anime", "tv": "TV Shows", "movies": "Movies", "cartoons": "Cartoons"}
 LIBRARY_SORT_KEYS = {"title", "recent", "episodes", "size", "year", "rating", "runtime",
                      "recently_watched"}
-HOME_SECTION_ORDER = ("continue", "up_next", "recent", "pick", "favorites", "taste", "rated")
+HOME_SECTION_ORDER = ("continue", "up_next", "new_episodes", "recent", "pick", "favorites", "taste", "rated")
 HOME_SECTION_LABELS = {
-    "continue": "Continue", "up_next": "Up Next", "recent": "Recently Added",
+    "continue": "Continue", "up_next": "Up Next", "new_episodes": "New Episodes", "recent": "Recently Added",
     "pick": "Pick for me", "favorites": "Personal Favorites",
     "taste": "Because You Ranked…", "rated": "Top Rated",
 }
@@ -79,6 +79,8 @@ class Settings:
             for key in stored_order:
                 if isinstance(key, str) and key in HOME_SECTION_ORDER and key not in order:
                     order.append(key)
+        if "recent" in order and "new_episodes" not in order:
+            order.insert(order.index("recent"), "new_episodes")
         order.extend(key for key in HOME_SECTION_ORDER if key not in order)
         stored_hidden = value.get("hidden")
         hidden = ({key for key in stored_hidden if isinstance(key, str) and key in HOME_SECTION_ORDER}

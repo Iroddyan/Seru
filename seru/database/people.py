@@ -4,13 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import unicodedata
 
+from ..presentation.filmography import credit_parts, role_label
+
 PAGE_SIZE = 48
-ROLE_NAMES = {
-    "director": "Director", "writer": "Writer", "creator": "Creator",
-    "producer": "Producer", "composer": "Composer", "original_story": "Original Story",
-    "series_composition": "Series Composition", "executive_producer": "Executive Producer",
-    "episode_director": "Episode Director",
-}
 _SORT = {
     "count": "titles DESC, sort_name, person_id",
     "name": "sort_name, person_id",
@@ -108,7 +104,7 @@ def directory(repo, query: PeopleQuery) -> PeopleResult:
         start = page * PAGE_SIZE
         cards = []
         for row in rows[start:start + PAGE_SIZE]:
-            role = row["role"]
-            cards.append(dict(row, role_name=ROLE_NAMES.get(role, role.removeprefix("other:")),
+            role, _ = credit_parts(row["role"])
+            cards.append(dict(row, role_name=role_label(role),
                               profiles=repo.person_profiles(row["person_id"])))
     return PeopleResult(cards, len(rows), page, pages)

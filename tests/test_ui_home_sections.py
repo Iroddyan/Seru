@@ -93,9 +93,43 @@ class HomeSectionsUiTests(unittest.TestCase):
         self.assertFalse(page._section_containers["continue"].get_visible())
         self.assertFalse(page._section_containers["up_next"].get_visible())
 
+    def test_discovery_shelf_actions_and_empty_filters(self):
+        from seru.ui.discovery import RecentGrid
+        self.f.index("Series")
+        self.f.index("Series", name="Series S01E02.mkv", number=2)
+        self.settings.set_home_sections(list(HOME_SECTION_ORDER),
+                                        set(HOME_SECTION_ORDER) - {"recent", "new_episodes"})
+        activated = []
+        page = HomePage(self.f.database, settings=self.settings,
+                        on_arrival=lambda card, play: activated.append((card["title_key"], play)))
+        self.pages.append(page)
+        with patch("seru.ui.discovery.backdrops.load_async"), patch("seru.ui.home.ThumbnailBatch"):
+            page.reload()
+            self.wait(lambda: not page._pending)
+            self.assertFalse(page._slots["new_episodes"].get_visible())
+            page._episode_filter("side", None)
+            self.wait(lambda: not page._pending)
+            self.assertTrue(page._slots["new_episodes"].get_visible())
+            tile = page._episode_row.strip.get_first_child()
+            tile.get_child().emit("clicked")
+            tile.get_last_child().emit("clicked")
+            page._recent_row.strip.get_first_child().emit("clicked")
+            self.assertEqual(activated, [("series", False), ("series", True), ("series", False)])
+            page._episode_filter("library", "anime")
+            self.wait(lambda: not page._pending)
+            self.assertIsNone(page._episode_row.strip.get_first_child())
+            self.assertTrue(page._slots["new_episodes"].get_visible())
+            grid = RecentGrid(self.f.database, None, None, page._open_arrival)
+            self.wait(lambda: grid.grid.get_first_child() is not None)
+            self.assertFalse(grid.next.get_sensitive())
+            self.assertFalse(grid.previous.get_sensitive())
+            grid.close()
+
     def test_hidden_sections_skip_workers_even_after_playback(self):
-        self.settings.set_home_sections(list(HOME_SECTION_ORDER), {"continue", "taste"})
-        with patch.object(LibraryRepository, "home_playable_matches") as matches, \
+        self.settings.set_home_sections(list(HOME_SECTION_ORDER), {"continue", "taste", "new_episodes", "recent"})
+        with patch.object(LibraryRepository, "home_new_episodes") as arrivals, \
+                patch.object(LibraryRepository, "home_recent_titles") as recent, \
+                patch.object(LibraryRepository, "home_playable_matches") as matches, \
                 patch.object(LibraryRepository, "continue_titles") as continued, \
                 patch.object(LibraryRepository, "up_next_titles", return_value=[]) as queue:
             page = self.page()
@@ -103,6 +137,8 @@ class HomeSectionsUiTests(unittest.TestCase):
             page.refresh_continue()
             page.set_playback_snapshot(PlaybackSnapshot("playing", title_ref=("tv", "in progress")))
             self.wait(lambda: not page._pending)
+            arrivals.assert_not_called()
+            recent.assert_not_called()
             matches.assert_not_called()
             continued.assert_not_called()
             self.assertEqual(queue.call_args.kwargs["continued"], set())

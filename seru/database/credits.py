@@ -5,6 +5,8 @@ import time
 from typing import NamedTuple
 import uuid
 
+from ..presentation.filmography import credit_parts
+
 
 class CreditJob(NamedTuple):
     library: str
@@ -190,7 +192,10 @@ class CreditsRepositoryMixin:
             role = row["role_type"] if row["role_type"] != "other" else "other:" + row["raw_role"]
             if role == "screenplay" and job.library != "anime":
                 role = "writer"
-            roles.setdefault(job, {})[role] = None
+            role, note = credit_parts(role, row["raw_role"], row["episode_count"])
+            notes = roles.setdefault(job, {}).setdefault(role, [])
+            if note and note not in notes:
+                notes.append(note)
         ids = {}
         for job, labels in roles.items():
             if self.credit_job(job.library, job.key, job.kind) != job:
@@ -198,10 +203,38 @@ class CreditsRepositoryMixin:
             row = self.connection.execute("SELECT title_id FROM titles WHERE library_type=? AND title_key=?",
                                           job[:2]).fetchone()
             if row:
-                ids[row[0], job.kind] = tuple(labels)
+                ids[row[0], job.kind] = labels
         if not ids:
             return []
-        cards = self._title_cards("WHERE t.title_id IN (" + ",".join("?" for _ in ids) + ")",
-                                  tuple(title_id for title_id, _ in ids))
-        return [dict(card, credit_roles=ids[key]) for card in cards
+        title_ids = tuple(title_id for title_id, _ in ids)
+        placeholders = ",".join("?" for _ in title_ids)
+        cards = self._title_cards(f"WHERE t.title_id IN ({placeholders})", title_ids, side=None)
+        self._count_filmography_episodes(cards)
+        return [dict(card, credit_roles=tuple(ids[key]), credit_notes=ids[key]) for card in cards
                 if (key := (card["title_id"], card["kind"])) in ids]
+
+    def _count_filmography_episodes(self, cards):
+        """Count each numbered episode once across both sides, including multi-episode files."""
+        series = {card["title_id"]: card for card in cards if card["episode_count"]}
+        if not series:
+            return
+        for card in series.values():
+            card["episode_count"] = 0
+        placeholders = ",".join("?" for _ in series)
+        rows = self.connection.execute(f"""
+            SELECT DISTINCT e.title_id, e.season_number, e.episode_number, e.episode_end_number,
+                            e.episode_id
+            FROM episodes e JOIN media_files m USING(episode_id)
+            WHERE e.title_id IN ({placeholders})
+            ORDER BY e.title_id, e.season_number, e.episode_number""", tuple(series))
+        # Merge sorted intervals without expanding very large episode ranges.
+        last_seen = {}
+        for title_id, season, first, end, _ in rows:
+            if first is None:
+                series[title_id]["episode_count"] += 1
+                continue
+            last = max(first, end or first)
+            previous = last_seen.get((title_id, season), first - 1)
+            if last > previous:
+                series[title_id]["episode_count"] += last - max(previous, first - 1)
+                last_seen[title_id, season] = last

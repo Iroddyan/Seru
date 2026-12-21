@@ -6,10 +6,6 @@ from .library_data import open_repository
 from .library_gi import Adw, GLib, Gtk, Pango
 
 
-def role_label(role):
-    return ROLE_LABELS.get(role, role.removeprefix("other:"))
-
-
 def visible_names(widths, total, available, more_width, spacing=12, separator_width=0):
     """Reserve the overflow button before fitting up to three names."""
     for count in range(min(3, len(widths)), 0, -1):

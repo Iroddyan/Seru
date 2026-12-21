@@ -61,7 +61,7 @@ class PeoplePage(Gtk.Box):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12,
                        margin_bottom=12, margin_start=12, margin_end=12)
         self.filters.set_popover(Gtk.Popover(child=body))
-        self.library = _choice("Library", ["All libraries", *LIBRARY_LABELS.values()])
+        self.library = _choice("Library", ["All Libraries", *LIBRARY_LABELS.values()])
         self.role = _choice("Role", ["All roles", *("Composers" if r == "composer" else ROLE_LABELS[r]
                                                    for r in _ROLES[1:])])
         body.append(self.library)
@@ -145,17 +145,17 @@ class PeoplePage(Gtk.Box):
                 self.content.set_visible_child_name("status")
                 return
             for card in result.cards:
-                self._append_card(card, query.sort == "rating")
+                self._append_card(card, query.sort == "rating", query.library)
             self.content.set_visible_child_name("results")
             self.scroll.get_vadjustment().set_value(0)
             self._schedule_portraits()
 
         self._future = dashboard_task(self.database_path, lambda repo: directory(repo, query), done)
 
-    def _append_card(self, person, show_rating):
+    def _append_card(self, person, show_rating, library):
         name, role = person["display_name"], person["role_name"]
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=14,
-                       margin_bottom=12, margin_start=8, margin_end=8, width_request=148)
+                       margin_bottom=12, margin_start=8, margin_end=8, width_request=168)
         portrait = Adw.Avatar(size=88, text=name, show_initials=True, halign=Gtk.Align.CENTER,
                               margin_bottom=6, accessible_role=Gtk.AccessibleRole.PRESENTATION)
         body.append(portrait)
@@ -163,12 +163,16 @@ class PeoplePage(Gtk.Box):
         if show_rating and person["rating"] is not None:
             summary += f' · ★ {person["rating"]:.1f}'
         for text, style in ((name, "heading"), (role, "dim-label"), (summary, "caption")):
-            label = Gtk.Label(label=text, max_width_chars=18, ellipsize=Pango.EllipsizeMode.END)
+            label = Gtk.Label(label=text, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                              justify=Gtk.Justification.CENTER, max_width_chars=22)
+            if style == "caption":
+                label.set_vexpand(True)
+                label.set_valign(Gtk.Align.END)
             label.add_css_class(style)
             body.append(label)
         button = Gtk.Button(child=body, hexpand=True, tooltip_text=f"{name}\n{role} · {summary}")
         button.add_css_class("card")
-        button.connect("clicked", lambda _: self.on_open("person", str(person["person_id"])))
+        button.connect("clicked", lambda _: self.on_open("person", str(person["person_id"]), library=library))
         self.grid.append(button)
         urls = tuple(portrait_urls(person["profiles"]))
         if urls:

@@ -13,6 +13,7 @@ import sqlite3
 import uuid
 
 from .credits import CreditsRepositoryMixin
+from .discovery import DiscoveryRepositoryMixin
 from .watching import WatchingRepositoryMixin
 from .wishlist import WishlistRepositoryMixin
 from .recommendations import RankedTasteRepositoryMixin
@@ -129,8 +130,8 @@ def _metadata_studios(payload: object) -> list[dict[str, object]]:
     return result
 
 
-class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, ProgressRepositoryMixin,
-                        WatchingRepositoryMixin, CollectionsRepositoryMixin,
+class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleTransferRepositoryMixin,
+                        ProgressRepositoryMixin, WatchingRepositoryMixin, CollectionsRepositoryMixin,
                         WishlistRepositoryMixin, RankedTasteRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
 
@@ -165,7 +166,8 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
         if had_index and schema_version(self.connection) < INDEX_SCHEMA_VERSION:
             backup_database(self.database_path)
         if had_user and (schema_version(self.user_connection) < USER_SCHEMA_VERSION
-                         or not self._table_exists(self.user_connection, "credit_fetch_state")):
+                         or not self._table_exists(self.user_connection, "credit_fetch_state")
+                         or not self._table_exists(self.user_connection, "discovery_episodes")):
             backup_database(self.user_database_path)
 
         initialize_user_database(self.user_connection)
@@ -183,6 +185,10 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
                 "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='media_files_keep_date'"
         ).fetchone() is None:
             self.connection.executescript(INDEX_FILE_DATES_SCHEMA_SQL)
+        self._pending_discovery = set()
+        self.discovery_batch = None
+        if not self.user_connection.execute("SELECT 1 FROM discovery_titles LIMIT 1").fetchone():
+            self._record_discovery("baseline")
 
     @staticmethod
     def _table_exists(connection: sqlite3.Connection, name: str) -> bool:
@@ -446,6 +452,7 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
                  THEN 1 ELSE 0 END WHERE title_id=?""",
             (title_id,),
         )
+        self._pending_discovery.add(title_id)
 
     def list_scan_issues(self, library_type: str | None = None) -> list[dict[str, object]]:
         """Return unresolved scan files across libraries, with their owning roots."""
@@ -570,6 +577,9 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
 
     def commit(self) -> None:
         self.connection.commit()
+        if self._pending_discovery:
+            self._record_discovery(self.discovery_batch or uuid.uuid4().hex, self._pending_discovery)
+            self._pending_discovery.clear()
 
     def _locations(self, location_id: str) -> tuple[str, tuple[object, ...]]:
         if location_id == "default":
@@ -1332,7 +1342,7 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
 
     def _title_cards(self, where: str = "", args: tuple[object, ...] = (),
                      order: str = "t.display_title COLLATE NOCASE", limit: int | None = None,
-                     side: str = "preferred") -> list[dict[str, object]]:
+                     side: str | None = "preferred") -> list[dict[str, object]]:
         filter_sql, filter_args = self._collection_filter(side)
         sql = (f"{self._CARD_SELECT} {where or 'WHERE 1=1'} {filter_sql} "
                f"GROUP BY t.title_id ORDER BY {order}")
@@ -1358,20 +1368,6 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
             "titles": sum(entry["titles"] for entry in libraries.values()),
             "total_size": sum(int(row["size"]) for row in rows),
         }
-
-    def home_recent_titles(self, library_type: str | None = None,
-                           limit: int = 15,
-                           side: str | None = "watched") -> list[dict[str, object]]:
-        """Newest titles, optionally restricted to a library and watched/downloads side.
-
-        With ``side=None``, a title appears once, represented by its newest file on either
-        side. A concrete side uses that side's newest file and collection in the card.
-        """
-        where, args = (("WHERE t.library_type=?", (library_type,)) if library_type else ("", ()))
-        return self._title_cards(
-            where, args, order="MAX(m.discovered_at) DESC,MAX(m.media_file_id) DESC",
-            limit=limit, side=side,
-        ) if side is not None else self._recent_titles_any_side(where, args, limit)
 
     def home_personal_favorites(self) -> list[dict[str, object]]:
         """Indexed titles from the ordered Personal Favorites file, in rank order."""
@@ -1413,19 +1409,6 @@ class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, Pr
                 if backdrop is not None and backdrop["status"] == "ok"
                 else None
             )
-
-    def _recent_titles_any_side(self, where: str, args: tuple[object, ...],
-                                limit: int) -> list[dict[str, object]]:
-        """One row per title, choosing its most recently added side."""
-        rows = self.connection.execute(
-            f"""{self._CARD_SELECT} {where} GROUP BY t.title_id,{_UNWATCHED_SQL}
-                ORDER BY MAX(m.discovered_at) DESC,MAX(m.media_file_id) DESC""", args)
-        newest: dict[int, dict[str, object]] = {}
-        for row in rows:
-            newest.setdefault(int(row["title_id"]), dict(row))
-            if len(newest) >= limit:
-                break
-        return [self._decorate_title(item) for item in newest.values()]
 
     def home_to_watch(self, limit: int = 30) -> tuple[list[dict[str, object]], int]:
         """Titles that have unwatched files, plus the uncapped total.

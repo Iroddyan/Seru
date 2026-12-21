@@ -204,6 +204,53 @@ class CardAlignmentTests(unittest.TestCase):
         self.assertEqual(opened[-1][0], "studio")
         studio_window.destroy()
 
+    def test_people_wrap_and_open_a_scoped_aligned_filmography(self):
+        from seru.ui.people import PeoplePage
+        from seru.ui.tag_results import TagResultsPage
+
+        opened = []
+        tags = TagResultsPage(Path("/unused"), opened.append, lambda: None)
+        people = PeoplePage(Path("/unused"), tags.show_tag)
+        name = "An Especially Long Contributor Name"
+        job = "Supervising Sound Re-Recording Mixer"
+        people._append_card(dict(person_id=1, display_name=name, role_name=job,
+                                 titles=2, profiles=[]), False, "cartoons")
+        people_window = self.show(people, 820)
+        button = people.grid.get_first_child().get_child()
+        labels = [w for w in self.descendants(button)
+                  if isinstance(w, Gtk.Label) and w.get_text() in (name, job)]
+        self.assertEqual(len(labels), 2)
+        for label in labels:
+            self.assertTrue(label.get_wrap())
+            self.assertFalse(label.get_layout().is_ellipsized())
+        rows = [dict(self.record(n), library_type="cartoons" if n < 3 else "movies",
+                     credit_roles=("director",), credit_notes={"director": []}) for n in (1, 2, 3)]
+        rows[1].update(credit_roles=("director", "writer", "producer"),
+                       credit_notes={"director": [], "writer": [], "producer": []})
+        with patch("seru.ui.tag_results.run_in_pool",
+                   side_effect=lambda load, apply, description: apply(([], rows))):
+            button.emit("clicked")
+        people_window.destroy()
+        self.assertEqual(tags.library_filter.get_selected_item().get_string(), "Cartoons")
+        self.assertIsNone(tags.poster_grid.get_child_at_index(2))
+        self.show(tags, 920)
+        self.assert_fills_cell(tags.poster_grid)
+        cards = [tags.poster_grid.get_child_at_index(i).get_child() for i in (0, 1)]
+        self.assertEqual(cards[0].get_height(), cards[1].get_height())
+        self.assertIn(rows[1]["title"], cards[1].get_tooltip_text())
+        self.assertIn("Producer", cards[1].get_tooltip_text())
+        positions = []
+        for card in cards:
+            text = card.get_child().get_last_child().get_child()
+            self.assertEqual(text.get_margin_bottom(), 10)
+            facts = text.get_first_child().get_next_sibling()
+            positions.append(facts.compute_bounds(card)[1].get_y())
+        self.assertEqual(*positions)
+        cards[0].emit("clicked")
+        self.assertEqual(opened, [1])
+        tags.library_filter.set_selected(0)
+        self.assertIsNotNone(tags.poster_grid.get_child_at_index(2))
+
     def test_tag_results_and_episode_tiles_align_without_losing_actions(self):
         from seru.ui.tag_results import TagResultsPage
         from seru.ui.library_detail import AnimeDetailPage, EpisodeTile

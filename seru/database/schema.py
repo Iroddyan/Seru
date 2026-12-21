@@ -337,3 +337,26 @@ CREATE TABLE IF NOT EXISTS credit_fetch_state (
 );
 """
 USER_SCHEMA_SQL += CREDIT_SCHEMA_SQL
+
+# Additive extension of user schema 11, like the credit cache. Older builds can
+# still open it. Nothing here refers to a rebuildable index id or media path.
+DISCOVERY_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS discovery_titles (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    batch TEXT NOT NULL,
+    PRIMARY KEY(library_type, title_key)
+);
+CREATE TABLE IF NOT EXISTS discovery_episodes (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    season INTEGER NOT NULL,
+    episode INTEGER NOT NULL,
+    first_seen TEXT NOT NULL,
+    batch TEXT NOT NULL,
+    PRIMARY KEY(library_type, title_key, season, episode)
+);
+CREATE INDEX IF NOT EXISTS discovery_by_date ON discovery_episodes(first_seen);
+"""
+USER_SCHEMA_SQL += DISCOVERY_SCHEMA_SQL

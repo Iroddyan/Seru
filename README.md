@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v10.4** (Commit-104).
+Current version: **v10.5** (Commit-105).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,7 +8,15 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-**Commit-104** adds **People** between Genres and Years. Browse creative leads with two or more local titles, open a filmography from a portrait, or search for anyone in the saved credits. Filters lets you choose a library and role, include single titles or show all staff. Sort by most titles, name or highest average rating. Use **Settings → Library → Update Details** to fill missing credits.
+**Commit-105** separates new titles from new episodes on Home. **New Episodes** groups the last 14 days of local arrivals by series and defaults to Unwatched. The first import of a series stays out of this shelf. Choose **Filters** to change library, state or list (Watching or Personal Favorites). Select a card to find the earliest new episode in its group, or use Play to start it. The default shelf hides when empty.
+
+**Recently Added** ranks titles by the first time Seru indexed them. Adding a season or moving a file between Watched and Unwatched keeps the original title date. **See All** opens a paged grid with the same filters. Both shelves show up to 15 cards on Home. You can hide or reorder them independently in **Customize Home**.
+
+On upgrade, Seru uses the earliest available index dates and treats existing episodes as the starting collection. The discovery history lives in `user.db` and survives an index rebuild. The release also includes library filtering and card layout improvements for People.
+
+**Commit-104** adds **People** between Genres and Years. Browse creative leads with two or more local titles, open a filmography from a portrait, or search for anyone in the saved credits. Use **Filters** to choose a library and role, include single titles or show all staff. Sort by most titles, name or highest average rating. Use **Settings → Library → Update Details** to fill missing credits.
+
+Opening a person keeps the selected library. Choose **All Libraries** on the profile to expand the results, or filter by role. Back restores the original People view. Filmography cards distinguish episodes in your library from episodes credited to the person. Hover over a card to see the full title and all roles. Titles with only a Special Thanks credit appear last.
 
 **Commit-103** adds playback states and a menu to Home’s Continue cards. Resume, start over, mark the displayed file finished, choose an episode or show the file in its folder. Hide a title with Undo or restore it later in Customize Home. Title pages now share the banner’s logo and text styling and show one compact playback summary.
 
@@ -112,7 +120,7 @@ D2 verification: **198 tests passed**, including display-backed GTK checks using
 
 ### D3 — Home, Watching and Statistics
 
-- Home defaults to **Continue**, **Up Next**, **Recently Added**, **Pick for me**, **Personal Favorites**, **Because You Ranked…** and **Top Rated**. Customize Home still controls section order and visibility. The header shortcut picks a new title using your existing filters and takes you to the recommendation.
+- Home defaults to **Continue**, **Up Next**, **New Episodes**, **Recently Added**, **Pick for me**, **Personal Favorites**, **Because You Ranked…** and **Top Rated**. Customize Home still controls section order and visibility. The header shortcut picks a new title using your existing filters and takes you to the recommendation.
 - Continue features the latest eligible title. Select a dot or a navigation button to feature another title. Up to six other titles appear in the scrolling row. **See all** opens the unfiltered In Progress tab. Empty sections stay hidden.
 - Select artwork or **More info** for details. The separate playback control opens the title, verifies its identity and the latest file state, and runs the primary action. Cards show saved or live positions when known. A completed episode offers **Next** when another file follows. The poster is the fallback when backdrop art is unavailable.
 - **Watching** opens on In Progress when available. Up Next keeps manually saved entries, including those with playback history. Finished shows completed movies and series with no following episode. All includes each title once. Search and filters update tab counts. Grid and list views share playback actions, removal and relinking. More filters contains availability and the original incomplete-position filter. Progress sorting joins Continue Order, Title and Recently Watched.

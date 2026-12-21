@@ -78,6 +78,15 @@ class TitleTransferTests(unittest.TestCase):
         self.assertEqual(self.repo.year_correction("tv", "example"), 2002)
         self.assertEqual(self.repo.user_connection.execute("SELECT watching_id FROM watching").fetchone()[0], watching_id)
 
+    def test_transfer_preserves_the_original_discovery_batch(self):
+        proof, _, _ = self.prepare()
+        with self.repo.user_connection as db:
+            db.execute("UPDATE discovery_titles SET first_seen='2024-01-01 00:00:00' WHERE library_type='tv'")
+        self.repo.transfer_title_associations(proof, ("cartoons", "renamed"))
+        card, = self.repo.home_recent_titles("cartoons")
+        self.assertEqual(card["first_seen"], "2024-01-01 00:00:00")
+        self.assertEqual(self.repo.home_new_episodes("cartoons", side=None), [])
+
     def test_conflicts_abort_without_changing_either_title(self):
         proof, _, _ = self.prepare()
         self.repo.set_metadata_override("cartoons", "renamed", "tmdb", "99")
