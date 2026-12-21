@@ -309,6 +309,7 @@ class HomePage(Gtk.ScrolledWindow):
     def __init__(self, database_path: Path, *,
                  on_open_title: Callable[..., None] | None = None,
                  on_resume_title: Callable[[dict], None] | None = None,
+                 on_continue_action: Callable[[str, dict], None] | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
                  on_toggle_watching: Callable[..., None] | None = None,
                  on_open_watching: Callable[[], None] | None = None,
@@ -325,6 +326,7 @@ class HomePage(Gtk.ScrolledWindow):
         self.display_name = ""
         self._on_open_title = on_open_title
         self._on_resume_title = on_resume_title
+        self._on_continue_action = on_continue_action
         self._on_toggle_watching = on_toggle_watching
         self._on_open_watching = on_open_watching
         install_detail_css()
@@ -722,9 +724,40 @@ class HomePage(Gtk.ScrolledWindow):
             self.refresh_up_next()
         self._on_toggle_watching(int(card["anime_id"]), identity, done)
 
+    def _continue_command(self, command, card):
+        if command == "hide":
+            self._set_continue_hidden(card, True)
+        elif command == "play":
+            (self._on_resume_title or self._open_continue_title)(card)
+        elif self._on_continue_action:
+            self._on_continue_action(command, card)
+        elif command == "choose":
+            self._open_continue_title(card)
+
+    def _set_continue_hidden(self, card, hide):
+        titles = self.settings.hidden_continue()
+        identity = _identity(card)
+        if hide:
+            titles[identity] = card["title"]
+        else:
+            titles.pop(identity, None)
+        toasts = getattr(self.get_root(), "toasts", None)
+        try:
+            self.settings.set_home_sections(*self.settings.home_sections(), hidden_titles=titles)
+        except OSError:
+            if toasts:
+                toasts.add_toast(Adw.Toast(title="Could not save Continue preferences."))
+            return
+        self.refresh_continue()
+        if hide and toasts:
+            toast = Adw.Toast(title="Hidden from Continue. History kept.", button_label="Undo")
+            toast.connect("button-clicked", lambda *_: self._set_continue_hidden(card, False))
+            toasts.add_toast(toast)
+
     def _featured_card(self, card):
         return ContinueCard(card, self._on_resume_title or self._open_continue_title,
                             layout="feature", on_open=self._open_continue_title,
+                            on_continue=self._continue_command,
                             on_toggle_watching=self._toggle_saved if self._on_toggle_watching else None,
                             on_open_watching=self._on_open_watching)
 
@@ -754,7 +787,8 @@ class HomePage(Gtk.ScrolledWindow):
         self._continue_widgets = []
         for index, card in enumerate(cards):
             widget = (self._featured_card(card) if index == self._featured_index else
-                      ContinueCard(card, callback, on_open=self._open_continue_title))
+                      ContinueCard(card, callback, on_open=self._open_continue_title,
+                                   on_continue=self._continue_command))
             self._continue_widgets.append(widget)
             if index == self._featured_index:
                 feature.set_child(widget)
@@ -797,7 +831,8 @@ class HomePage(Gtk.ScrolledWindow):
         row = self._continue_row
         callback = self._on_resume_title or self._open_continue_title
         row.strip.remove(self._continue_widgets[index])
-        tile = ContinueCard(cards[old], callback, on_open=self._open_continue_title)
+        tile = ContinueCard(cards[old], callback, on_open=self._open_continue_title,
+                            on_continue=self._continue_command)
         previous = next((self._continue_widgets[i] for i in range(old - 1, -1, -1)
                          if i != index), None)
         row.strip.insert_child_after(tile, previous)
@@ -843,7 +878,8 @@ class HomePage(Gtk.ScrolledWindow):
             self.refresh_up_next()
 
         snapshot, active = self._session_state, self._window_active
-        self._load("continue", lambda repo: home_continue(repo, snapshot, active), ready, slot)
+        hidden = frozenset(self.settings.hidden_continue())
+        self._load("continue", lambda repo: home_continue(repo, snapshot, active, hidden), ready, slot)
 
     def _remember_taste_playback(self, snapshot) -> bool:
         """Remember a live title so slow recommendation jobs cannot reinsert it."""
@@ -1111,15 +1147,21 @@ class HomePage(Gtk.ScrolledWindow):
 
     def _customize_home(self, *_args: object) -> None:
         order, hidden = self.settings.home_sections()
-        dialog = HomeSectionsDialog(order, hidden, self._save_home_sections)
+        dialog = HomeSectionsDialog(order, hidden, self._save_home_sections,
+                                    hidden_titles=self.settings.hidden_continue())
         dialog.present(self)
 
-    def _save_home_sections(self, order: list[str], hidden: set[str]) -> None:
-        self.settings.set_home_sections(order, hidden)
+    def _save_home_sections(self, order: list[str], hidden: set[str], *, restore=()) -> None:
+        titles = self.settings.hidden_continue()
+        for identity in restore:
+            titles.pop(identity, None)
+        self.settings.set_home_sections(order, hidden, hidden_titles=titles)
         order, hidden = self.settings.home_sections()
         if hidden != self._hidden_sections:
             self.reload()
             return
+        if restore:
+            self.refresh_continue()
         previous = self._sections_anchor
         for key in order:
             section = self._section_containers[key]

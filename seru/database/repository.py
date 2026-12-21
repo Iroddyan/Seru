@@ -1708,10 +1708,13 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         return None
 
     def statistics_file_path(self, entry: dict) -> Path:
+        return self.verified_file_path(entry, "Statistics")
+
+    def verified_file_path(self, entry: dict, page: str) -> Path:
         """Validate the listed file against both the current index and the disk."""
         current = self.resolve_statistics_file(entry)
         if current is None or current["media_file_id"] != entry["media_file_id"]:
-            raise ValueError("The index changed. Refresh Statistics and try again.")
+            raise ValueError(f"The index changed. Refresh {page} and try again.")
         expected = tuple(entry[k] for k in ("device_id", "inode", "file_size", "modified_ns"))
         root = Path(entry["root_path"])
         path = root / entry["relative_path"]

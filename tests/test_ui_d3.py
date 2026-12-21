@@ -157,7 +157,10 @@ class D3InterfaceTests(unittest.TestCase):
         home.reload()
         watching.reload()
         self.wait(lambda: not home._pending and len(watching.records) == 2)
-        self.assertEqual(len(home._continue_widgets), 1)
+        self.assertEqual(len(home._continue_widgets), 2)
+        caught = home._continue_widgets[1]
+        self.assertEqual(caught._status_badge.get_text(), "Caught up")
+        self.assertEqual(caught.resume.get_tooltip_text(), "Choose episode")
         self.assertEqual(watching.counts["Finished"].get_text(), "1")
         self.assertTrue(watching.tabs["In Progress"].get_active())
         self.assertEqual(home._continue_widgets[0].layout, "feature")

@@ -20,7 +20,7 @@ button.show-more-link:active { padding: 0; min-height: 0; background: transparen
 .hero-left-scrim { background-image: linear-gradient(45deg, rgba(10, 12, 16, 0.92) 0%, rgba(10, 12, 16, 0.82) 32%, rgba(10, 12, 16, 0.48) 68%, rgba(10, 12, 16, 0.08) 100%); }
 .hero-info { padding: 18px 32px 18px 0; }
 .hero-poster { border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); background-color: alpha(@headerbar_bg_color, 0.75); }
-.hero-title { font-size: 34px; font-weight: 800; color: @window_fg_color; }
+.hero-title { color: @window_fg_color; }
 .hero-meta, .hero-secondary, .hero-watch-state, .hero-status { color: @window_fg_color; }
 .hero-meta, .hero-secondary, .hero-watch-state, .hero-status { font-size: 16px; }
 .hero-synopsis { font-size: 15px; color: alpha(@window_fg_color, 0.86); }
@@ -129,12 +129,18 @@ button.playback-open:focus-visible { outline: 3px solid @seru_playback; outline-
                       linear-gradient(to bottom, transparent 38%, rgba(6,7,12,0.68));
     padding: 24px 32px 54px;
 }
-.feature .playback-title { font-size: 2.75em; font-weight: 800; }
+.hero-title, .feature .playback-title { font-size: 2.75em; font-weight: 800; }
 .feature .playback-caption { font-size: 1.12em; font-weight: 700; margin-top: 5px; }
 .feature-facts { color: alpha(white, 0.86); font-size: 0.96em; font-weight: 600; }
 .feature-synopsis { color: alpha(white, 0.86); }
 .feature-facts, .feature-synopsis { text-shadow: 0 1px 4px rgba(0,0,0,0.92); }
 .feature-dark-logo { background: alpha(white,0.90); padding: 4px 10px; border-radius: 8px; }
+.continue-state, .continue-menu > button {
+    background: rgba(9,10,18,0.86); color: white; border-radius: 99px;
+}
+.continue-state { font-size: 0.86em; font-weight: 750; padding: 4px 10px; }
+.continue-menu > button { min-width: 32px; min-height: 32px; padding: 0; }
+.continue-menu > button:hover { background: @seru_playback; color: @seru_playback_fg; }
 .feature-menu > button { min-height: 38px; min-width: 34px; padding: 3px 5px;
                          background: alpha(white,0.16); color: white; border-radius: 11px; }
 .feature-menu > button:hover { background: alpha(white,0.26); }

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..config.settings import HOME_SECTION_LABELS, HOME_SECTION_ORDER
+from ..config.settings import HOME_SECTION_LABELS, HOME_SECTION_ORDER, LIBRARY_LABELS
 from .library_gi import Adw, Gtk
 
 
@@ -11,7 +11,8 @@ class HomeSectionsDialog(Adw.Dialog):
     """Edit a draft; apply only after saving preferences successfully."""
 
     def __init__(self, order: list[str], hidden: set[str],
-                 on_save: Callable[[list[str], set[str]], None]) -> None:
+                 on_save: Callable[..., None], *,
+                 hidden_titles: dict[tuple[str, str], str] | None = None) -> None:
         super().__init__(title="Customize Home", content_width=500, content_height=600)
         self.order, self.hidden = list(order), set(hidden)
         self.on_save = on_save
@@ -33,6 +34,15 @@ class HomeSectionsDialog(Adw.Dialog):
         body.append(Gtk.Label(label="Choose which sections appear and their order.", xalign=0, wrap=True))
         body.append(self.rows)
         body.append(reset)
+        self.restore = {}
+        if hidden_titles:
+            label = Gtk.Label(label="Restore hidden Continue titles", xalign=0)
+            label.add_css_class("heading")
+            body.append(label)
+            for identity, title in sorted(hidden_titles.items(), key=lambda item: item[1].casefold()):
+                check = Gtk.CheckButton(label=f"{title} · {LIBRARY_LABELS[identity[0]]}")
+                self.restore[identity] = check
+                body.append(check)
         body.append(self.error)
         body.append(actions)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
@@ -88,7 +98,11 @@ class HomeSectionsDialog(Adw.Dialog):
 
     def _save(self, *_args: object) -> None:
         try:
-            self.on_save(list(self.order), set(self.hidden))
+            restore = [key for key, check in self.restore.items() if check.get_active()]
+            if restore:
+                self.on_save(list(self.order), set(self.hidden), restore=restore)
+            else:
+                self.on_save(list(self.order), set(self.hidden))
         except OSError as error:
             self.error.set_label(f"Could not save Home preferences: {error}")
             return

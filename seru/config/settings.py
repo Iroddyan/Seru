@@ -85,8 +85,21 @@ class Settings:
                   if isinstance(stored_hidden, list) else set())
         return order, hidden
 
-    def set_home_sections(self, order: list[str], hidden: set[str]) -> None:
+    def hidden_continue(self) -> dict[tuple[str, str], str]:
+        """Home visibility is a preference, independent of progress and the saved queue."""
+        home = self.data.get("home_sections")
+        entries = home.get("hidden_titles") if isinstance(home, dict) else None
+        if not isinstance(entries, list):
+            return {}
+        return {(entry[0], entry[1]): entry[2] for entry in entries
+                if isinstance(entry, list) and len(entry) == 3 and entry[0] in LIBRARY_TYPES
+                and all(isinstance(value, str) and value.strip() for value in entry)}
+
+    def set_home_sections(self, order: list[str], hidden: set[str], *,
+                          hidden_titles: dict[tuple[str, str], str] | None = None) -> None:
         """Persist preferences without leaving an in-memory change if saving fails."""
+        if hidden_titles is None:
+            hidden_titles = self.hidden_continue()
         previous = self.data.get("home_sections")
         existed = "home_sections" in self.data
         self.data["home_sections"] = {"order": list(order), "hidden": list(hidden)}
@@ -94,6 +107,9 @@ class Settings:
             clean_order, clean_hidden = self.home_sections()
             self.data["home_sections"] = {"order": clean_order,
                                           "hidden": [key for key in clean_order if key in clean_hidden]}
+            if hidden_titles:
+                self.data["home_sections"]["hidden_titles"] = [
+                    [library, key, title] for (library, key), title in hidden_titles.items()]
             self.save()
         except Exception:
             if existed:

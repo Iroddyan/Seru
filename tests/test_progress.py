@@ -166,7 +166,7 @@ class ProgressTests(unittest.TestCase):
                 detail._play_file = lambda file, **kwargs: AnimeDetailPage._play_file(detail, file, **kwargs)
                 AnimeDetailPage._perform_playback_action(detail, action.primary)
                 dispatch.assert_called_once_with(None, stored, str(path.relative_to(self.root / library)),
-                                                 library, str(self.root / library), media, resume_ms=0,
+                                                 library, str(self.root / library), media, resume_ms=0, restart=False,
                                                  expected_token=self.token(path))
 
     def test_resume_ignores_other_title_live_position(self):

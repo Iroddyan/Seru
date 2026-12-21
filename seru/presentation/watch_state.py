@@ -294,7 +294,7 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
             return NextAction("finished", watch_state, watch_detail, status,
                               Action("replay", "Replay", current), (), current, None, current_label, True)
         if following is not None:
-            status += f", Next up: {following_label}"
+            status += f" · Next up: {following_label}"
             if warning:
                 status += f" · {warning}"
             return NextAction("finished_next", watch_state, watch_detail, status,
@@ -320,3 +320,95 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
     current_label = _episode_label(current, units.get(id(current))) if current is not None else None
     return NextAction("unplayed", watch_state, watch_detail, None, primary, (), current,
                       None, current_label, current is not None)
+
+
+def season_totals(payload):
+    """Use known provider totals as a check against incomplete local seasons."""
+    rows = (payload or {}).get("seasons")
+    if not isinstance(rows, list):
+        return {}
+    return {s["season_number"]: s["episode_count"] for s in rows
+            if isinstance(s, dict) and isinstance(s.get("season_number"), int)
+            and isinstance(s.get("episode_count"), int) and s["episode_count"] > 0}
+
+
+def _compact_item(label):
+    episode, _, unit = (label or "").partition(" of ")
+    number = episode.removeprefix("Episode ")
+    if number == episode:
+        return label or ""
+    if re.fullmatch(r"Season \d+", unit):
+        return f"S{unit[7:]}E{number}"
+    return f"{unit} E{number}".strip()
+
+
+def _completed_season(action, files, totals):
+    """Describe a season boundary, never write inferred history for individual files."""
+    # An all-Watched group followed by the first Unwatched episode can also
+    # establish a boundary without any saved playback checkpoint.
+    from_folders = action.kind == "unplayed"
+    following = action.current_file if from_folders else action.next_file
+    if from_folders:
+        if not following or following.get("episode_number") != 1:
+            return ""
+        season = (following.get("season_number") or 0) - 1
+        end = None
+    else:
+        file = action.current_file
+        season = file.get("season_number")
+        end = file.get("episode_end_number") or file.get("episode_number")
+        if not end or end <= 0 or not (action.current_label or "").endswith(f" of Season {season}"):
+            return ""
+    if not season or season < 1:
+        return ""
+    unit = f"Season {season}"
+    # With only a current-item checkpoint, a local run must be continuous
+    # from E1 through the finale. Collapse alternate encodes and double episodes.
+    intervals = []
+    for entry, label in zip(files, episode_unit_labels(files)):
+        if label != unit:
+            continue
+        start = entry.get("episode_number")
+        if not start or entry.get("available") is False:
+            return ""
+        if from_folders and effective_file_state(entry, None) != "watched":
+            return ""
+        intervals.append((start, entry.get("episode_end_number") or start))
+    through = 0
+    for start, stop in sorted(intervals):
+        if start > through + 1 or stop < start:
+            return ""
+        through = max(through, stop)
+    if from_folders:
+        end = through
+    if not through or through != end or totals.get(season, end) != end:
+        return ""
+    # Reaching the last available file of an ongoing show is only "caught up"
+    # unless a known season total or an actual transition supports completion.
+    if season not in totals and not (
+            following and following.get("season_number") == season + 1
+            and following.get("episode_number") == 1) and action.watch_state != "Watched":
+        return ""
+    return f"S{season} complete ({end}/{end})"
+
+
+def detail_watch_line(action, files, totals):
+    """Return non-repeating tag, secondary text and status for the detail hero."""
+    if action.kind in {"playing", "paused"}:
+        return "", "", action.status or ""
+    if action.kind == "continue":
+        return "In progress", "", action.status or ""
+    if action.kind not in {"finished_next", "finished"}:
+        if action.watch_state == "Partially watched":
+            summary = _completed_season(action, files, totals)
+            if summary:
+                summary += f" · Next: {_compact_item(action.current_label)}"
+            return "In progress", "", summary
+        return action.watch_state, "", action.status or ""
+    if action.current_file.get("is_movie") or action.current_file.get("item_kind") == "movie":
+        return "Finished", "", ""
+    summary = _completed_season(action, files, totals) or f"Finished {_compact_item(action.current_label)}"
+    if action.kind == "finished_next" and action.next_file and action.next_file.get("available", True):
+        items = [summary, (action.primary.warning or "").rstrip("."), f"Next: {_compact_item(action.next_label)}"]
+        return "In progress", "", " · ".join(filter(None, items))
+    return "Caught up", "", summary

@@ -1,8 +1,16 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.2 (Commit-102)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.3 (Commit-103)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Home Continue actions and title details (Commit-103)
+
+Home puts playable titles first and fills spare Continue slots with caught-up series, excluding finished movies and series known to have ended. Scans refresh Continue on an open Home page. Episode gaps require confirmation. Start over reloads the exact file at zero even when paused. Mark finished confirms the displayed item, checks its fingerprint and saved progress, and changes the current checkpoint without launching or moving media. Hiding only affects Home’s Continue section. Playback history and saved Up Next membership stay intact.
+
+Title details use the same optional TMDB logo, dark-logo treatment and two-line text fallback as the Home feature. The watch line uses the actual next action. A completed checkpoint at the end of an uninterrupted local season followed by the next season’s first episode can show “In progress | S1 complete (12/12) · Next: S2E1”. Cached season totals, when available, must agree. An entirely Watched previous season can also establish that transition. This is a display summary based on local files and a single checkpoint. It creates no per-episode history. Gaps and named units retain their own labels. The final available episode has no synthetic next action.
+
+Headless fixtures cover state changes, confirmation races, hidden titles, folder selection, season boundaries, logo requests and paused restarts with fake Celluloid IPC. Desktop checks remain for logo sizing, keyboard focus after Choose episode, menu placement, file-manager selection and live playback. No database migration is needed.
 
 ## Home featured banner (Commit-102)
 

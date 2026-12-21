@@ -27,7 +27,7 @@ class PlayerBackend(Protocol):
                on_progress: ProgressCallback | None = None,
                on_error: ErrorCallback | None = None,
                title_ref: object | None = None,
-               episode_ref: object | None = None) -> subprocess.Popen[object] | None:
+               episode_ref: object | None = None, restart: bool = False) -> subprocess.Popen[object] | None:
         """Start playback without waiting for the player to exit."""
 
 
@@ -205,6 +205,7 @@ class _PlaybackRequest:
     episode_ref: object | None
     on_progress: ProgressCallback | None
     on_error: ErrorCallback | None
+    restart: bool = False
 
 
 class _IpcFailure(RuntimeError):
@@ -430,7 +431,7 @@ class _SessionWorker:
 
     def _replace(self, request: _PlaybackRequest, resume_ms: int) -> None:
         same_file = self._path_matches(self.active_path, request)
-        if same_file and (resume_ms > 0 or self.paused):
+        if same_file and not request.restart and (resume_ms > 0 or self.paused):
             self._capture_current()
             self.current = request
             self.tracker.callback = request.on_progress or (lambda *_args: None)
@@ -557,7 +558,7 @@ class CelluloidBackend:
         directory = self._directory_factory()
         socket_path = directory / "mpv.sock"
         arguments = ["celluloid", "--no-existing-session", f"--mpv-input-ipc-server={socket_path}"]
-        if resume_ms > 0:
+        if request.restart or resume_ms > 0:
             arguments.append(f"--mpv-start={int(resume_ms) / 1000:.3f}")
         arguments.append(str(request.media_path))
         try:
@@ -579,8 +580,10 @@ class CelluloidBackend:
                on_progress: ProgressCallback | None = None,
                on_error: ErrorCallback | None = None,
                title_ref: object | None = None,
-               episode_ref: object | None = None) -> subprocess.Popen[object] | None:
-        request = _PlaybackRequest(Path(media_path), title_ref, episode_ref, on_progress, on_error)
+               episode_ref: object | None = None, restart: bool = False) -> subprocess.Popen[object] | None:
+        if restart:
+            resume_ms = 0
+        request = _PlaybackRequest(Path(media_path), title_ref, episode_ref, on_progress, on_error, restart)
         with self._lock:
             worker = self._worker
             if worker is not None and worker.is_alive():

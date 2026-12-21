@@ -7,7 +7,7 @@ import time
 import gi
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .. import __version__
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
@@ -22,6 +22,7 @@ from ..media.player import CelluloidBackend, PlaybackSnapshot
 from ..metadata.backdrops import sync_backdrops_library
 from ..metadata.detail_backfill import backfill_details
 from ..metadata.sync import BackgroundSync, build_providers, default_artwork_dir, load_tmdb_credential
+from ..presentation.continue_actions import continue_choices, is_episode, target_file
 from ..presentation.wording import ACTIONS
 from .appearance import apply_appearance
 from .theme import install_theme
@@ -208,6 +209,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
+            on_continue_action=self._continue_action,
             on_open_personal_favorites=self.show_personal_favorites,
             on_toggle_watching=self.toggle_title_watching,
             on_open_watching=self._show_continue_titles,
@@ -502,7 +504,66 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.watching_page.show_continue()
         self.show_watching()
 
-    def _resume_home_title(self, card) -> None:
+    def _continue_action(self, command, card) -> None:
+        action = card.get("next_action")
+        if command not in dict(continue_choices(action)):
+            return
+        if command in {"restart", "choose"}:
+            self._resume_home_title(card, command=command)
+            return
+        file = target_file(action)
+        if command == "folder":
+            def opened(launcher, result):
+                try:
+                    launcher.open_containing_folder_finish(result)
+                except GLib.Error:
+                    if not self._closing:
+                        self.toasts.add_toast(Adw.Toast(title="Could not open the containing folder."))
+
+            def ready(path, error):
+                if self._closing:
+                    return
+                if error:
+                    self.toasts.add_toast(Adw.Toast(title=error))
+                    return
+                launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(str(path)))
+                launcher.open_containing_folder(self, None, opened)
+
+            watching_task(self.database_path, lambda repo: repo.verified_file_path(file, "Home"), ready)
+        elif command == "finish":
+            # The carousel can rotate or receive live playback updates during confirmation.
+            snapshot = dict(card)
+            identity = (card["library_type"], card["title_key"])
+            item = action.next_label if action.kind == "finished_next" else action.current_label
+            kind = "episode" if is_episode(file) else "movie"
+            body = " · ".join(filter(None, (card["title"], item)))
+            if action.primary.warning:
+                body += "\n" + action.primary.warning
+            dialog = Adw.AlertDialog.new(f"Mark {kind} as finished?", body + "\nThe file stays in place.")
+            dialog.add_response("cancel", "Cancel")
+            dialog.add_response("finish", "Mark finished")
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+
+            def done(_result, error):
+                if self._closing:
+                    return
+                self.toasts.add_toast(Adw.Toast(title=error or "Marked as finished"))
+                self.home_page.refresh_continue()
+
+            def respond(_dialog, response):
+                if self._closing or response != "finish":
+                    return
+                player = self.playback_backend.snapshot
+                if player.state in {"playing", "paused"} and player.title_ref == identity:
+                    done(None, "Close playback for this title before marking it finished.")
+                    return
+                watching_task(self.database_path, lambda repo: repo.finish_continue_item(snapshot), done)
+
+            dialog.connect("response", respond)
+            dialog.present(self)
+
+    def _resume_home_title(self, card, *, command="play") -> None:
         # Resolve identity again: a scan/rebuild can replace index IDs after Home loaded.
         repository = LibraryRepository(self.database_path)
         try:
@@ -515,14 +576,34 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
             (self.watching_page if self.active_view == "watching" else self.home_page).reload()
             return
-        self.show_title(int(title['title_id']), card.get('collection'))
+        target = target_file(card.get("next_action")) if "feature_info" in card or command != "play" else None
+        side = card.get("collection")
+        if target:
+            side = "downloads" if is_unwatched_location(target["location_id"]) else "watched"
+        self.show_title(int(title['title_id']), side)
         # Detail reloads the saved record and verifies the exact file again before launch.
         identity = (str(card['library_type']), str(card['title_key']))
         if self.detail_page.watching_identity != identity:
             self.toasts.add_toast(Adw.Toast(title="This title is no longer available"))
             (self.watching_page if self.active_view == "watching" else self.home_page).reload()
             return
-        if self.detail_page._next_action and self.detail_page._next_action.primary:
+        action = self.detail_page._next_action
+        if target:
+            keys = ("location_id", "root_path", "relative_path", "device_id", "inode", "file_size", "modified_ns")
+            candidates = self.detail_page._watch_files if command != "play" else (
+                (action.primary.file,) if action and action.primary else ())
+            verified = next((f for f in candidates if f and all(f[k] == target[k] for k in keys)), None)
+            if not verified or (command == "play" and action.kind == "finished"):
+                self.toasts.add_toast(Adw.Toast(title="The item changed. Check the episode before playing."))
+                return
+            if command == "choose":
+                if not self.detail_page.focus_episode(verified["media_file_id"]):
+                    self.toasts.add_toast(Adw.Toast(title="Episode no longer available."))
+                return
+            if command == "restart":
+                self.detail_page._play_file(verified, restart=True)
+                return
+        if action and action.primary:
             self.detail_page._primary_playback(None)
 
     def watching_action_label(self, title_id: int) -> str:
@@ -849,6 +930,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         """
         self.home_page.invalidate()
         visible = self.stack.get_visible_child_name()
+        if visible == "home":
+            self.home_page.refresh_continue()
         if visible == "watched-library":
             page = self.watched_library_page
         elif visible == "downloads-library":

@@ -24,7 +24,8 @@ from ..presentation.story_units import (
     season_number,
 )
 from ..presentation.wording import ACTIONS
-from ..presentation.watch_state import Action, NextAction, next_action, resume_position_ms
+from ..presentation.watch_state import (Action, NextAction, detail_watch_line, next_action,
+                                        resume_position_ms, season_totals)
 from .card_grid import align_card_grid
 from .library_background import (
     fetch_and_cache_details,
@@ -45,6 +46,7 @@ from .library_style import (
     install_detail_css,
 )
 from .library_widgets import HeroBackdrop
+from .title_heading import TitleHeading, logo_source
 from .year_correction import YearCorrectionDialog
 from .file_coverage import FileCoverageDialog
 from ..database.coverage import library_file_coverage
@@ -292,9 +294,12 @@ class DetailHeroMixin:
         self.hero_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                                  hexpand=True, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
         self.hero_info.add_css_class("hero-info")
-        self.detail_title = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        self.detail_title = Gtk.Label(xalign=0, wrap=True, width_chars=1, max_width_chars=25,
+                                      lines=2, ellipsize=Pango.EllipsizeMode.END)
         self.detail_title.add_css_class("hero-title")
-        self.hero_info.append(self.detail_title)
+        self.title_heading = TitleHeading(self.detail_title)
+        self.hero_info.append(self.title_heading)
+        self._season_totals = {}
         self._fact_summary = ""
         self._fact_size = ""
         self._fact_specs = ""
@@ -456,6 +461,9 @@ class DetailHeroMixin:
         show = parse_show_metadata(payload, title,
                                    anime.get("year") if anime is not None else None)
         self.detail_title.set_label(show.english_title)
+        self.title_heading.set_tooltip_text(show.english_title)
+        self.title_heading.logo.set_alternative_text(show.english_title)
+        self._season_totals = season_totals(payload)
         rank = anime.get("personal_rank") if anime is not None else None
         if isinstance(rank, int):
             self.personal_rank_tag.set_markup(
@@ -610,6 +618,8 @@ class DetailHeroMixin:
         def apply(details: dict[str, object]) -> None:
             if self.anime_id == anime_id and self._metadata_detail_generation == generation:
                 self._set_show_metadata(details, str(anime["title"]), anime, unwatched)
+                if self._next_action and self._next_action.kind in {"finished", "finished_next", "unplayed"}:
+                    self._show_saved_progress()
 
         run_in_pool(lambda: fetch_and_cache_details(database_path, provider, provider_id, kind),
                     apply, "Metadata detail fetch")
@@ -620,6 +630,7 @@ class EpisodeTile:
     def __init__(self, episode: Mapping[str, object], group: GroupKey, chips: Sequence[str],
                  on_play: Callable[[], None]) -> None:
         self.group = group
+        self.media_file_id = int(episode["media_file_id"])
         self.flow_child: Gtk.FlowBoxChild | None = None
         self._media_path = Path(str(episode["root_path"])) / str(episode["relative_path"])
         duration = episode["duration_seconds"]
@@ -989,6 +1000,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._episode_tiles.clear()
         self.episodes_heading.set_visible(False)
         self._reset_hero()
+        self.title_heading.set_source(None)
         self._set_playback_status("")
         self._saved_progress = self._resume_episode = None
         self._default_episode = None
@@ -1045,6 +1057,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             is_unwatched_location(str(episode["location_id"])) for episode in data.episodes)
         self._set_show_metadata(payload, str(anime["title"]), anime, unwatched)
         source = data.metadata_source
+        self.title_heading.set_source(logo_source(source, data.backdrop, anime.get("kind")))
         if source is not None and not (payload and payload.get("seru_details_cached")):
             self._load_metadata_details_async(
                 self.anime_id, self._metadata_detail_generation, anime,
@@ -1129,6 +1142,30 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         if selected < len(self._episode_selector_values):
             return self._episode_selector_values[selected]
         return None
+
+    def focus_episode(self, media_file_id: int) -> bool:
+        """Open the matching group and bring the episode into view without playing it."""
+        tile = next((t for t in self._episode_tiles if t.media_file_id == media_file_id), None)
+        if tile is None:
+            return False
+        if tile.group in self._episode_selector_values:
+            self.episodes_heading.set_selected(self._episode_selector_values.index(tile.group))
+
+        def after_layout(_widget, _clock):
+            if tile in self._episode_tiles and tile.flow_child.get_visible():
+                tile.flow_child.grab_focus()
+                ok, bounds = tile.flow_child.compute_bounds(self.scroll_content)
+                if ok:
+                    self.scroll.get_vadjustment().set_value(max(0, bounds.get_y() - 60))
+            return GLib.SOURCE_REMOVE
+
+        # Wait for the selected group's visibility and allocation to settle.
+        def wait_for_frame(_widget, _clock):
+            self.add_tick_callback(after_layout)
+            return GLib.SOURCE_REMOVE
+
+        self.add_tick_callback(wait_for_frame)
+        return True
 
     def _on_episode_season_changed(self, _dropdown: Gtk.DropDown, _pspec: object) -> None:
         if self._updating_episode_selector:
@@ -1278,10 +1315,11 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             self._set_playback_status("")
             self._rebuild_watch_line()
             return
-        self.watch_tag.set_label(action.watch_state)
-        self.progress_label.set_label(action.watch_detail)
-        self.progress_label.set_visible(bool(action.watch_detail))
-        self._set_playback_status(action.status or "")
+        tag, detail, status = detail_watch_line(action, self._watch_files, self._season_totals)
+        self.watch_tag.set_label(tag)
+        self.progress_label.set_label(detail)
+        self.progress_label.set_visible(bool(detail))
+        self._set_playback_status(status)
         self.resume_button.set_visible(action.primary is not None)
         if action.primary is not None:
             self.resume_button.set_label(action.primary.label)
@@ -1363,6 +1401,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             dialog.connect("response", respond)
             dialog.present(self)
             return
+        if action.kind == "start_over":
+            self._play_file(action.file, restart=True)
+            return
         resume_ms = 0
         if action.kind in {"continue", "resume"}:
             title = {"identity": self.watching_identity}
@@ -1373,16 +1414,18 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def _resume_playback(self, _button: Gtk.Button) -> None:
         self._primary_playback(self.resume_button)
 
-    def _play_file(self, episode: Mapping[str, object], *, resume_ms: int = 0) -> None:
+    def _play_file(self, episode: Mapping[str, object], *, resume_ms: int = 0,
+                   restart: bool = False) -> None:
         indexed_token = tuple(episode.get(key) for key in ('device_id', 'inode', 'file_size', 'modified_ns'))
         self._play_episode(None, int(episode["episode_id"]), str(episode["relative_path"]),
                            str(episode["location_id"]), str(episode["root_path"]),
-                           int(episode["media_file_id"]), resume_ms=resume_ms,
+                           int(episode["media_file_id"]), resume_ms=resume_ms, restart=restart,
                            expected_token=indexed_token if all(value is not None for value in indexed_token) else None)
 
     def _play_episode(self, _button: Gtk.Button | None, episode_id: int, relative_path: str,
                       media_location_id: str, root_path: str, media_file_id: int,
-                      *, resume_ms: int = 0, expected_token: tuple | None = None) -> None:
+                      *, resume_ms: int = 0, expected_token: tuple | None = None,
+                      restart: bool = False) -> None:
         """Launch in Celluloid, then record the launch only after it starts."""
         if self.anime_id is None or self.watching_identity is None:
             return
@@ -1451,7 +1494,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         try:
             self.player_backend.launch(media_path, resume_ms=resume_ms, on_progress=save_progress,
                                        on_error=lambda message: show_error(f"Playback progress unavailable: {message}"),
-                                       title_ref=identity, episode_ref=episode_id)
+                                       title_ref=identity, episode_ref=episode_id,
+                                       **({"restart": True} if restart else {}))
         except OSError as error:
             with self._playback_lock:
                 if self._playback_sessions.get(playback_key) is session:

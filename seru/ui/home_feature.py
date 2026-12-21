@@ -6,6 +6,7 @@ import json
 
 from ..config.settings import LIBRARY_LABELS
 from ..presentation.cards import resolve_release_year
+from .title_heading import logo_source
 from .library_metadata import parse_show_metadata
 
 FEATURE_HEIGHT = 376
@@ -23,14 +24,9 @@ def feature_info(repo, card) -> FeatureInfo:
     identity = (card["library_type"], card["title_key"])
     source = repo.metadata_override(*identity) or repo.metadata_match(*identity)
     backdrop = repo.metadata_backdrop(*identity)
-    tmdb = None
-    if source and source["provider"] == "tmdb" and str(source["provider_id"]).isdigit():
-        kind = "movie" if card.get("kind") == "movie" else "tv"
-        tmdb = (kind, int(source["provider_id"]))
-    elif backdrop and backdrop["tmdb_kind"] in {"tv", "movie"} and backdrop["tmdb_id"]:
-        tmdb = (backdrop["tmdb_kind"], int(backdrop["tmdb_id"]))
-        if not source:
-            source = {"provider": "tmdb", "provider_id": str(tmdb[1])}
+    tmdb = logo_source(source, backdrop, card.get("kind"))
+    if tmdb and not source:
+        source = {"provider": "tmdb", "provider_id": str(tmdb[1])}
     cached = repo.cached_metadata(source["provider"], source["provider_id"]) if source else None
     try:
         payload = json.loads(cached["payload_json"]) if cached else None
@@ -48,9 +44,10 @@ def feature_info(repo, card) -> FeatureInfo:
     return FeatureInfo("  ·  ".join(filter(None, facts)), show.description, tmdb)
 
 
-def home_continue(repo, snapshot, active):
+def home_continue(repo, snapshot, active, hidden=frozenset()):
     """Read local metadata with the shelf query. Network requests are feature-only."""
-    cards = repo.continue_titles(7, session_state=snapshot, window_active=active)
+    cards = repo.continue_titles(7, session_state=snapshot, window_active=active,
+                                 include_caught_up=True, hidden=hidden)
     for card in cards:
         card["feature_info"] = feature_info(repo, card)
     return cards

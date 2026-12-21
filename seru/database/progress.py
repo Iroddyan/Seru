@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 
 from ..presentation.watch_state import next_action
+from ..presentation.taste import _payload
 
 
 class ProgressRepositoryMixin:
@@ -74,7 +75,8 @@ class ProgressRepositoryMixin:
                            completed: bool = False,
                            expected_identity: tuple[str, str] | None = None,
                            expected_file: tuple[str, str] | None = None,
-                           expected_token: tuple[int, int, int, int] | None = None) -> None:
+                           expected_token: tuple[int, int, int, int] | None = None,
+                           expected_progress: dict | None = None) -> None:
         """Record a chosen item, and optionally an observed playback position.
 
         Selection alone supplies neither a position nor an assertion of completion.
@@ -120,6 +122,12 @@ class ProgressRepositoryMixin:
                 'SELECT progress_id FROM title_progress_aliases WHERE library_type=? AND title_key=?',
                 identity).fetchone()
             progress_id = owner[0] if owner else uuid.uuid4().hex
+            if expected_progress is not None:
+                # A delayed menu confirmation must never overwrite a newer player save.
+                previous = self.user_connection.execute(
+                    "SELECT * FROM title_progress WHERE progress_id=?", (progress_id,)).fetchone()
+                if previous is None or any(previous[k] != expected_progress.get(k) for k in previous.keys()):
+                    raise ValueError("Playback progress changed. Check Continue and try again.")
             self.user_connection.execute(
                 """INSERT INTO title_progress(progress_id,library_type,title_key,item_kind,season_number,
                    episode_number,episode_end_number,movie_key,movie_title,position_ms,duration_ms,
@@ -199,10 +207,34 @@ class ProgressRepositoryMixin:
             with self.user_connection:
                 self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
 
+    def finish_continue_item(self, card: dict) -> None:
+        """Finish the displayed file without creating a launch or moving any files."""
+        identity = (card["library_type"], card["title_key"])
+        shown = card["next_action"]
+        saved = card.get("progress")
+        if not saved or not shown.primary or shown.kind not in {"continue", "finished_next"}:
+            raise ValueError("This item can no longer be marked finished.")
+        target = shown.next_file if shown.kind == "finished_next" else shown.current_file
+        files, progress = self.watch_state_data(*identity)
+        fresh = next_action(card, files, progress, None)
+        if (fresh.kind != shown.kind or not fresh.primary or fresh.primary.file != target
+                or fresh.primary.warning != shown.primary.warning):
+            raise ValueError("The next item changed. Check Continue and try again.")
+        current = shown.kind == "continue"
+        self.set_title_progress(
+            target["title_id"], target["media_file_id"], completed=True,
+            position_ms=saved["position_ms"] if current else None,
+            duration_ms=saved["duration_ms"] if current else None,
+            expected_identity=identity, expected_progress=saved,
+            expected_file=(target["location_id"], target["relative_path"]),
+            expected_token=tuple(target[k] for k in ("device_id", "inode", "file_size", "modified_ns")))
+
     def continue_titles(self, limit: int | None = 7, *, session_state: object | None = None,
-                        window_active: bool = True, include_finished: bool = False) -> list[dict]:
-        """Return saved or active titles with their shared next-action interpretation."""
-        result = []
+                        window_active: bool = True, include_finished: bool = False,
+                        include_caught_up: bool = False,
+                        hidden: frozenset[tuple[str, str]] = frozenset()) -> list[dict]:
+        """Prefer playable items. Home can fill unused slots with caught-up series."""
+        result, caught_up = [], []
         if limit is not None and limit <= 0:
             return result
         rows = self.user_connection.execute(
@@ -217,6 +249,8 @@ class ProgressRepositoryMixin:
             candidates = [candidate for candidate in candidates if candidate[:2] != identity]
             candidates.insert(0, (*identity, ''))
         for library_type, title_key, _updated_at in candidates:
+            if (library_type, title_key) in hidden:
+                continue
             title = self.connection.execute(
                 "SELECT title_id,display_title FROM titles WHERE library_type=? AND title_key=?",
                 (library_type, title_key)).fetchone()
@@ -230,7 +264,15 @@ class ProgressRepositoryMixin:
             active = (isinstance(session_identity, (tuple, list)) and
                       tuple(session_identity) == (library_type, title_key) and
                       action.kind in {'playing', 'paused'})
-            if not active and action.kind not in {'continue', 'finished_next'} and not (
+            caught = action.kind == "finished" and include_caught_up and not include_finished
+            if caught:
+                if (action.current_file["is_movie"] or (limit is not None and len(caught_up) >= limit)):
+                    continue
+                payload = _payload(self, library_type, title_key) or {}
+                if str(payload.get("status", "")).strip().casefold() in {
+                        "ended", "finished", "canceled", "cancelled", "completed"}:
+                    continue
+            elif not active and action.kind not in {'continue', 'finished_next'} and not (
                     include_finished and action.kind == 'finished'):
                 continue
             backdrop = self.metadata_backdrop(library_type, title_key)
@@ -240,10 +282,13 @@ class ProgressRepositoryMixin:
             card['next_action'] = action
             card['watch_state'] = action.watch_state
             card['watch_detail'] = action.watch_detail
-            result.append(card)
+            if caught:
+                caught_up.append(card)
+            else:
+                result.append(card)
             if limit is not None and len(result) >= limit:
                 break
-        return result
+        return (result + caught_up)[:limit]
 
     def up_next_titles(self, limit: int = 12, *, session_state: object | None = None,
                        window_active: bool = True, continue_limit: int = 7,

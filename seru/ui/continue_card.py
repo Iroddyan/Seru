@@ -1,8 +1,9 @@
 """Native playback cards for the Home carousel, shelves and Watching views."""
 from __future__ import annotations
 
-from ..metadata.title_logos import load_title_logo
 from ..presentation.wording import ACTIONS, UNKNOWN_YEAR
+from ..presentation.continue_actions import continue_choices, gap_question, state_label
+from .title_heading import TitleHeading
 from .home_feature import FEATURE_HEIGHT, FeatureInfo, episode_key, remaining_time
 from .library_background import fetch_episode_titles, run_in_daemon_thread
 from .library_gi import Adw, GdkPixbuf, Gtk, Pango
@@ -62,6 +63,21 @@ def playback_labels(action, progress, *, featured=False):
     return item, timestamp, label
 
 
+def continue_caption(action, progress, timestamp):
+    """The state is already visible in the shelf badge."""
+    if not action:
+        return ""
+    if question := gap_question(action):
+        return question
+    item = _item_label(action, following=action.kind == "finished_next")
+    if timestamp and action.kind == "continue":
+        duration = progress.get("duration_ms")
+        if duration:
+            left = max(0, duration - progress["position_ms"])
+            timestamp = "<1 min left" if left < 60000 else f"{(left + 30000) // 60000} min left"
+    return " · ".join(filter(None, (item, timestamp)))
+
+
 def _label(style, lines=1):
     label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, width_chars=1,
                       wrap=lines > 1, lines=lines, wrap_mode=Pango.WrapMode.WORD_CHAR)
@@ -76,10 +92,13 @@ class ContinueCard(Gtk.Box):
     """The artwork opens details. Playback is a separate sibling button."""
 
     def __init__(self, card, on_resume, *, on_open=None, layout="shelf",
-                 on_toggle_watching=None, on_open_watching=None):
+                 on_toggle_watching=None, on_open_watching=None, on_continue=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         install_detail_css()
         self.layout = layout
+        self._on_continue = on_continue
+        self._menu_choices = None
+        self._status_badge = None
         self.card = card
         self.add_css_class("playback-card")
         self.add_css_class(layout)
@@ -123,7 +142,12 @@ class ContinueCard(Gtk.Box):
         self.action_content = Gtk.Image() if layout == "shelf" else Adw.ButtonContent()
         self.resume.set_child(self.action_content)
         self.resume.add_css_class("playback-action")
-        self.resume.connect("clicked", lambda *_: on_resume(self.card))
+        def activate(_button):
+            if self._on_continue and state_label(self.card.get("next_action")) == "Caught up":
+                self._on_continue("choose", self.card)
+            else:
+                on_resume(self.card)
+        self.resume.connect("clicked", activate)
         self.bar = Gtk.ProgressBar()
         self.bar.add_css_class("continue-progress")
         self.caption = _label("playback-caption", 2)
@@ -189,6 +213,14 @@ class ContinueCard(Gtk.Box):
         self.art.add_overlay(self.shade)
         self.art.set_measure_overlay(self.shade, True)
         self.art.add_overlay(anchor)
+        if on_continue and not featured:
+            tools = Gtk.Box(spacing=8, valign=Gtk.Align.START, margin_top=10, margin_start=12, margin_end=10)
+            self._status_badge = Gtk.Label(valign=Gtk.Align.CENTER)
+            self._status_badge.add_css_class("continue-state")
+            tools.append(self._status_badge)
+            tools.append(Gtk.Box(hexpand=True))
+            tools.append(self._build_menu(None, None))
+            self.art.add_overlay(tools)
         self.update_action(card)
 
         if card.get('backdrop_path'):
@@ -204,7 +236,6 @@ class ContinueCard(Gtk.Box):
 
     def _build_feature(self, text, controls, on_open, on_toggle, on_watching):
         self.feature = self.card.get("feature_info") or FeatureInfo()
-        self._logo_requested = False
         self._episode_key = None
         self._requested_seasons = set()
         self._names = {}
@@ -219,12 +250,8 @@ class ContinueCard(Gtk.Box):
         # Keep the same title area as artwork arrives. The button's accessible
         # name and tooltip always contain the plain-text title.
         self.title.set_max_width_chars(25)
-        self.heading = Gtk.Stack(height_request=72, halign=Gtk.Align.START, hhomogeneous=False)
-        self.logo = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True)
-        self.logo_frame = Gtk.Overlay(child=Gtk.Box(), height_request=72, valign=Gtk.Align.CENTER)
-        self.logo_frame.add_overlay(self.logo)
-        self.heading.add_child(self.title)
-        self.heading.add_child(self.logo_frame)
+        self.heading = TitleHeading(self.title)
+        self.heading.set_source(self.feature.tmdb)
         text.append(self.heading)
         facts = _label("feature-facts")
         facts.set_label(self.feature.facts)
@@ -249,30 +276,48 @@ class ContinueCard(Gtk.Box):
             info.add_css_class("feature-info")
             info.connect("clicked", lambda *_: on_open(self.card))
             controls.append(info)
-        if on_toggle or on_watching:
-            actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            popover = Gtk.Popover(child=actions)
-            menu = Gtk.MenuButton(icon_name="view-more-symbolic", popover=popover,
-                                  tooltip_text="More actions")
-            menu.add_css_class("feature-menu")
-            menu.update_property([Gtk.AccessibleProperty.LABEL], [f"More actions for {self.card['title']}"])
+        if self._on_continue or on_toggle or on_watching:
+            controls.append(self._build_menu(on_toggle, on_watching))
 
-            def add_action(label, callback):
-                button = Gtk.Button(label=label)
-                button.add_css_class("flat")
-                def activate(_button):
-                    popover.popdown()
-                    callback()
-                button.connect("clicked", activate)
-                actions.append(button)
-                return button
+    def _build_menu(self, on_toggle, on_watching):
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        popover = Gtk.Popover(child=actions)
+        menu = Gtk.MenuButton(icon_name="view-more-symbolic", popover=popover,
+                              tooltip_text="More actions")
+        menu.add_css_class("feature-menu" if self.layout == "feature" else "continue-menu")
+        menu.update_property([Gtk.AccessibleProperty.LABEL], [f"More actions for {self.card['title']}"])
+        self._menu_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        actions.append(self._menu_rows)
+        self._popover = popover
+        if self._on_continue and (on_toggle or on_watching):
+            actions.append(Gtk.Separator())
+        if on_toggle:
+            self.queue_button = self._menu_item(actions, "", lambda: on_toggle(self.card, self.queue_button))
+            self.update_membership(self.card.get("watching", False))
+        if on_watching:
+            self._menu_item(actions, "Open Watching", on_watching)
+        return menu
 
-            if on_toggle:
-                self.queue_button = add_action("", lambda: on_toggle(self.card, self.queue_button))
-                self.update_membership(self.card.get("watching", False))
-            if on_watching:
-                add_action("Open Watching", on_watching)
-            controls.append(menu)
+    def _menu_item(self, box, label, callback):
+        button = Gtk.Button(label=label)
+        button.add_css_class("flat")
+        def activate(_button):
+            self._popover.popdown()
+            callback()
+        button.connect("clicked", activate)
+        box.append(button)
+        return button
+
+    def _update_menu(self, action):
+        choices = continue_choices(action)
+        if choices == self._menu_choices:
+            return
+        self._menu_choices = choices
+        while child := self._menu_rows.get_first_child():
+            self._menu_rows.remove(child)
+        for command, label in choices:
+            self._menu_item(self._menu_rows, label,
+                            lambda key=command: self._on_continue(key, self.card))
 
     def update_membership(self, saved):
         self.card["watching"] = saved
@@ -285,24 +330,12 @@ class ContinueCard(Gtk.Box):
         if not self.feature.tmdb or not self.get_mapped():
             return
         kind, tmdb_id = self.feature.tmdb
-        if not self._logo_requested:
-            self._logo_requested = True
-            run_in_daemon_thread(lambda: load_title_logo(kind, tmdb_id),
-                                 self._show_logo, "Home title logo")
         if kind == "tv" and self._episode_key:
             season = self._episode_key[0]
             if season not in self._requested_seasons:
                 self._requested_seasons.add(season)
                 run_in_daemon_thread(lambda: fetch_episode_titles(tmdb_id, {season}),
                                      self._show_names, "Home episode titles")
-
-    def _show_logo(self, result):
-        image, dark = result
-        self.logo_frame.set_size_request(min(380, round(72 * image.get_width() / image.get_height())), 72)
-        self.logo.set_paintable(image)
-        if dark:
-            self.logo.add_css_class("feature-dark-logo")
-        self.heading.set_visible_child(self.logo_frame)
 
     def _show_names(self, names):
         self._names.update(names)
@@ -325,6 +358,17 @@ class ContinueCard(Gtk.Box):
         item, timestamp, label = playback_labels(action, progress, featured=featured)
         if action and action.kind == "unplayed":
             item = " · ".join(filter(None, (str(card.get("year") or UNKNOWN_YEAR), item)))
+        contextual = getattr(self, "_on_continue", None) is not None
+        caught_up = contextual and state_label(action) == "Caught up"
+        if contextual:
+            self._update_menu(action)
+            if self._status_badge is not None:
+                self._status_badge.set_label(state_label(action))
+            if caught_up:
+                item = "Caught up · " + _item_label(action, full=featured)
+                label = "Choose episode"
+            elif question := gap_question(action):
+                item = question
         if featured:
             self._item = item
             key = episode_key(action)
@@ -335,22 +379,26 @@ class ContinueCard(Gtk.Box):
             remaining = remaining_time(progress.get("position_ms"), progress.get("duration_ms")) if timestamp else ""
             self.timestamp.set_label("  ·  ".join(filter(None, (timestamp, remaining))))
             self.timestamp.set_visible(bool(timestamp))
+        elif contextual:
+            self.caption.set_label(continue_caption(action, progress, timestamp))
         else:
             self.caption.set_label(" · ".join(filter(None, (item, timestamp))))
         status = action.status if action else None
         self.open_button.set_tooltip_text("\n".join(filter(None, (str(card["title"]), status))))
-        icon = {"Next": "media-skip-forward-symbolic", "Replay": "media-playlist-repeat-symbolic"}
+        icon = {"Next": "media-skip-forward-symbolic", "Replay": "media-playlist-repeat-symbolic",
+                "Choose episode": "view-list-symbolic"}
         icon_name = icon.get(label, "media-playback-start-symbolic")
         if self.layout == "shelf":
             self.action_content.set_from_icon_name(icon_name)
         else:
             self.action_content.set_icon_name(icon_name)
             self.action_content.set_label(label)
-        self.resume.set_tooltip_text(primary.label if primary else None)
+        action_label = label if caught_up else (primary.label if primary else None)
+        self.resume.set_tooltip_text(action_label)
         self.resume.set_visible(primary is not None)
         self.resume.set_sensitive(primary is not None and primary.file is not None)
         self.resume.update_property([Gtk.AccessibleProperty.LABEL],
-                                    [f"{primary.label} {card['title']}" if primary else str(card['title'])])
+                                    [f"{action_label} {card['title']}" if primary else str(card['title'])])
         duration = (progress or {}).get("duration_ms")
         known = bool(timestamp and duration and int(duration) > 0)
         self.bar.set_visible(known)

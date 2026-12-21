@@ -85,7 +85,7 @@ class WatchStateTests(unittest.TestCase):
             ("closed mid-episode", [first, next_file], progress(first), None,
              "continue", "Last played was Episode 4 of Season 3", "Continue"),
             ("episode finished with next", [first, next_file], finished_progress, None,
-             "finished_next", "Finished Episode 4 of Season 3, Next up: Episode 5 of Season 3",
+             "finished_next", "Finished Episode 4 of Season 3 · Next up: Episode 5 of Season 3",
              "Play Episode 5 of Season 3"),
             ("last item finished", [first], finished_progress, None,
              "finished", "Finished Episode 4 of Season 3", "Replay from start"),

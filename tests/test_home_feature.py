@@ -80,7 +80,7 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(remaining_time(position, duration), "")
 
     def test_only_mapped_banner_fetches_once_per_season(self):
-        tile = Mock(feature=FeatureInfo(tmdb=("tv", 1)), _logo_requested=False,
+        tile = Mock(feature=FeatureInfo(tmdb=("tv", 1)),
                     _requested_seasons=set(), _episode_key=(1, 5))
         with patch("seru.ui.continue_card.run_in_daemon_thread") as worker:
             tile.get_mapped.return_value = False
@@ -90,10 +90,10 @@ class FeatureTests(unittest.TestCase):
             ContinueCard._load_extras(tile)
             tile._episode_key = (1, 6)
             ContinueCard._load_extras(tile)
-            self.assertEqual(worker.call_count, 2)
+            self.assertEqual(worker.call_count, 1)
             tile._episode_key = (2, 1)
             ContinueCard._load_extras(tile)
-            self.assertEqual(worker.call_count, 3)
+            self.assertEqual(worker.call_count, 2)
 
     def test_saving_after_rotation_targets_original_identity(self):
         original = dict(library_type="tv", title_key="example", anime_id=2)
