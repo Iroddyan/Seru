@@ -1685,6 +1685,27 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                         "disk_path": disk_path},
         }
 
+    def missing_duration_files(self, offset: int = 0, limit: int = 20) -> list[dict]:
+        """Page through unmeasured files without checking drives or probing media."""
+        return [dict(row) for row in self.connection.execute(
+            f"""SELECT t.title_id,t.title_key,t.library_type,t.display_title,l.root_path,
+                       m.location_id,m.relative_path,m.media_file_id,m.device_id,m.inode,
+                       m.file_size,m.modified_ns,COALESCE(m.episode_id,m.movie_id) AS episode_id,
+                       {_UNWATCHED_SQL} AS unwatched
+                {self._FILE_TITLE_JOIN} JOIN library_locations l ON l.location_id=m.location_id
+                WHERE m.duration_seconds IS NULL
+                ORDER BY t.display_title COLLATE NOCASE,m.location_id,m.relative_path
+                LIMIT ? OFFSET ?""", (limit, offset))]
+
+    def resolve_statistics_file(self, entry: dict) -> dict | None:
+        """Never play a different file if the index changed while the page was open."""
+        identity = (entry["library_type"], entry["title_key"])
+        keys = ("location_id", "root_path", "relative_path", "device_id", "inode", "file_size", "modified_ns")
+        for file in self._progress_index_files(identity):
+            if all(file[key] == entry[key] for key in keys):
+                return file
+        return None
+
     def statistics_dashboard(self) -> dict[str, object]:
         """All-library statistics, independent of the last sidebar selection."""
         insights = self.home_insights()

@@ -125,7 +125,7 @@ def meter(fraction, tone, description):
 
 
 def month_window(months, limit, today):
-    """A calendar window ending this month, including quiet months and years."""
+    """Trim empty edges, keeping quiet months between additions."""
     totals = dict(months)
     end = today.year * 12 + today.month - 1
     result = []
@@ -133,12 +133,33 @@ def month_window(months, limit, today):
         year, month = divmod(i, 12)
         key = f"{year:04d}-{month + 1:02d}"
         result.append((f"{calendar.month_abbr[month + 1]} {year}", totals.get(key, 0)))
+    while result and not result[0][1]:
+        result.pop(0)
+    while result and not result[-1][1]:
+        result.pop()
     return result
+
+
+def storage_formatter(low, high):
+    """Use one binary unit and enough decimals to distinguish adjacent gridlines."""
+    units = ("B", "KiB", "MiB", "GiB", "TiB")
+    index = next((i for i in range(4) if high < 1024 ** (i + 1)), 4)
+    unit = 1024 ** index
+    step = (high - low) / 4
+    digits = 0 if index == 0 else 1
+    while step and step * 10 ** digits < unit and digits < 4:
+        digits += 1
+    if step and step * 10 ** digits < unit:
+        # Tiny changes on a large drive: label offsets from an exact baseline.
+        return lambda value: f"+{value - low:,} B"
+    return lambda value: f"{value / unit:,.{digits}f} {units[index]}"
 
 
 def percent(value, total):
     if not total:
         return "—"
+    if value < total and value / total >= .9995:
+        return ">99.9%"
     if 0 < value / total < .001:
         return "<0.1%"
     return f"{value / total:.1%}"
@@ -193,17 +214,19 @@ class Trend(Gtk.DrawingArea):
         self.points = points
         self.formatter = formatter
         self.positions = []
-        self.set_visible(len(points) > 1)
-        if len(points) < 2:
-            self.readout.set_label("Not enough history yet")
+        self.bars = times is None
+        visible = bool(points) if self.bars else len(points) > 1
+        self.set_visible(visible)
+        if not visible:
+            self.readout.set_label("No titles added in this period." if self.bars else "Not enough history yet")
             return
         values = [count for _, count in points]
         if times is None:
             self.scale = (0, max(4, math.ceil(max(values) / 4) * 4))
-            times = list(range(len(values)))
+            self.offsets = [(i + .5) / len(values) for i in range(len(values))]
         else:
             self.scale = (min(values), max(values))
-        self.offsets = [(t - times[0]) / (times[-1] - times[0] or 1) for t in times]
+            self.offsets = [(t - times[0]) / (times[-1] - times[0] or 1) for t in times]
         self.update_property([Gtk.AccessibleProperty.DESCRIPTION],
                              ["Use the left and right arrow keys to explore the chart."])
         self.select(len(points) - 1)
@@ -227,7 +250,7 @@ class Trend(Gtk.DrawingArea):
         return True
 
     def _draw(self, area, cr, width, height):
-        if len(self.points) < 2:
+        if not self.points or (not self.bars and len(self.points) < 2):
             return
         fg = self.get_style_context().get_color()
         layout = self.create_pango_layout("")
@@ -239,14 +262,17 @@ class Trend(Gtk.DrawingArea):
             PangoCairo.show_layout(cr, layout)
 
         lo, hi = self.scale
-        ticks = [lo] if lo == hi else [lo + (hi - lo) * i / 4 for i in range(5)]
+        steps = min(4, hi - lo)
+        ticks = [lo] if not steps else [round(lo + (hi - lo) * i / steps) for i in range(steps + 1)]
         tick_labels = [self.formatter(round(v)).split(" title")[0] for v in ticks]
         longest = 0
         for text in tick_labels:
             layout.set_text(text, -1)
             w, line = layout.get_pixel_size()
             longest = max(longest, w)
-        left, right, base = longest + 14, width - 24, height - line * 2
+        layout.set_text(self.points[-1][0].rsplit(" ", 1)[0], -1)
+        right_pad = max(24, layout.get_pixel_size()[0] / 2 + 2)
+        left, right, base = longest + 14, width - right_pad, height - line * 2
         if right <= left or base <= line:
             return
         def y(v):
@@ -267,24 +293,32 @@ class Trend(Gtk.DrawingArea):
         cr.set_dash([])
         self.positions = [left + t * (right - left) for t in self.offsets]
         coords = [(x, y(v)) for x, (_, v) in zip(self.positions, self.points)]
-        cr.move_to(*coords[0])
-        for (x0, y0), (x1, y1) in zip(coords, coords[1:]):
-            delta = .44 * (x1 - x0)
-            cr.curve_to(x0 + delta, y0, x1 - delta, y1, x1, y1)
-        color = _color(cr, 0)
-        cr.set_line_width(2.8)
-        cr.stroke_preserve()
-        cr.line_to(right, base)
-        cr.line_to(left, base)
-        cr.close_path()
-        gradient = cairo.LinearGradient(0, line, 0, base)
-        for offset, alpha in ((0, .49), (1, .02)):
-            gradient.add_color_stop_rgba(offset, color.red, color.green, color.blue, alpha)
-        cr.set_source(gradient)
-        cr.fill()
+        if self.bars:
+            bar = min(68, (right - left) / len(coords) * .68)
+            for i, (x, cy) in enumerate(coords):
+                _color(cr, 0, 1 if i == self.index else .65)
+                cr.rectangle(x - bar / 2, cy, bar, base - cy)
+                cr.fill()
+        else:
+            # A snapshot records the new value at its timestamp. Never interpolate.
+            cr.move_to(*coords[0])
+            for (_, previous_y), (x, cy) in zip(coords, coords[1:]):
+                cr.line_to(x, previous_y)
+                cr.line_to(x, cy)
+            color = _color(cr, 0)
+            cr.set_line_width(2.5)
+            cr.stroke_preserve()
+            cr.line_to(right, base)
+            cr.line_to(left, base)
+            cr.close_path()
+            gradient = cairo.LinearGradient(0, line, 0, base)
+            for offset, alpha in ((0, .32), (1, .02)):
+                gradient.add_color_stop_rgba(offset, color.red, color.green, color.blue, alpha)
+            cr.set_source(gradient)
+            cr.fill()
         last = -math.inf
         for i, (x, cy) in enumerate(coords):
-            if i == self.index:
+            if not self.bars and i == self.index:
                 _color(cr, 0, .24)
                 cr.arc(x, cy, 10, 0, math.tau)
                 cr.fill()
@@ -293,13 +327,13 @@ class Trend(Gtk.DrawingArea):
                 cr.line_to(x, base)
                 cr.stroke()
                 cr.set_dash([])
-            if i == self.index or len(coords) <= 14:
+            if not self.bars and (i == self.index or len(coords) <= 14):
                 _color(cr, 0)
                 cr.arc(x, cy, 5 if i == self.index else 3, 0, math.tau)
                 cr.fill()
             short = self.points[i][0].rsplit(" ", 1)[0]
             layout.set_text(short, -1)
             w, _ = layout.get_pixel_size()
-            if x - w / 2 > last + 6 and (i == len(coords)-1 or right - x > w + 6):
+            if x - w / 2 > last + 6 and (i == len(coords)-1 or coords[-1][0] - x > w + 6):
                 caption(short, min(x, width - w/2), height - line)
                 last = x + w / 2

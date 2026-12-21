@@ -8,9 +8,9 @@ from typing import Any
 
 from .library_gi import Gio, GLib, GObject, Gtk, Pango
 from .library import format_size
-from .statistics_widgets import Trend, column, grid, label, meter, section, switch, percent
+from .statistics_widgets import Trend, column, grid, label, meter, section, switch, percent, storage_formatter
 from .library_data import open_repository
-from ..library.storage_history import (deltas_for_top_level, last_scanned_label,
+from ..library.storage_history import (folder_changes, last_scanned_label,
                                       snapshot_is_stale, storage_samples, archive_nodes,
                                       reclaimable_bytes)
 from ..library.storage_tree import StorageWalkCancelled, walk_storage_tree
@@ -56,7 +56,7 @@ def _create_children(item: _StorageTreeItem, *_args: object) -> Gio.ListModel | 
     return item.children if item.children.get_n_items() else None
 
 
-def _tree_store(records: list[dict[str, Any]], root: str) -> tuple[Gio.ListStore, list[_StorageTreeItem]]:
+def _tree_store(records: list[dict[str, Any]], root: str, changes=None) -> tuple[Gio.ListStore, list[_StorageTreeItem]]:
     root_item: _StorageTreeItem | None = None
     items: dict[str, _StorageTreeItem] = {}
     for record in records:
@@ -72,8 +72,7 @@ def _tree_store(records: list[dict[str, Any]], root: str) -> tuple[Gio.ListStore
         parent = items.get(parent_path)
         if parent is None:
             continue
-        delta = ""
-        # Only direct children of the hidden Theatre root carry history deltas.
+        delta = (changes or {}).get(path, "—")
         item = _StorageTreeItem(record, parent.apparent_bytes, delta)
         parent.children.append(item)
         items[path] = item
@@ -115,6 +114,8 @@ class StorageSection(Gtk.Box):
         history.append(section("Storage history", self.period))
         history.append(self.scope)
         self.scope.set_halign(Gtk.Align.START)
+        self.coverage = label("", "stats-note")
+        history.append(self.coverage)
         self.readout = label("Not enough history yet", "stats-note")
         self.trend = Trend(self.readout)
         self.trend.set_visible(False)
@@ -266,7 +267,18 @@ class StorageSection(Gtk.Box):
                                   archive=self._scope == "Archive")
         times = [when.timestamp() for when, _ in history]
         samples = [(when.astimezone().strftime("%-d %b %Y"), size) for when, size in history]
-        self.trend.set_data(samples, format_size, times=times)
+        self.coverage.set_label("")
+        formatter = format_size
+        if samples:
+            low, high = min(n for _, n in samples), max(n for _, n in samples)
+            formatter = storage_formatter(low, high)
+            coverage = f"{self._scope} data from {samples[0][0]}"
+            if len(samples) > 1:
+                coverage += f" to {samples[-1][0]} · {len(samples)} scans"
+            if formatter(low).startswith("+"):
+                coverage += f" · Change above {low:,} B"
+            self.coverage.set_label(coverage)
+        self.trend.set_data(samples, formatter, times=times)
         if len(samples) == 1:
             date, size = samples[0]
             self.readout.set_label(f"{date} · {format_size(size)}\nOne snapshot in this period.")
@@ -348,13 +360,12 @@ class StorageSection(Gtk.Box):
             return
         self._render_capacity(latest)
         records = latest["payload"].get("nodes", [])
-        model, root_items = _tree_store(records, str(self.root))
-        deltas = deltas_for_top_level(matching, str(self.root), self._days)
-        for item in root_items:
-            item.delta = deltas.get(item.path, "Not enough history yet")
+        span, changes = folder_changes(matching, str(self.root), self._days)
+        model, root_items = _tree_store(records, str(self.root), changes)
+        change_title = "Change · no baseline" if not span else f"Change · {span} day{'s' if span != 1 else ''}"
         columns = Gtk.Box(spacing=12, margin_start=10, margin_end=10)
         for name, chars in (("Folder", 16), ("Share of parent", 0), ("Size", 11),
-                            ("Files", 9), (f"Change · {self._days} days", 21)):
+                            ("Files", 9), (change_title, 21)):
             title = Gtk.Label(label=name, xalign=0 if name == "Folder" else 1,
                               hexpand=name == "Folder", width_chars=chars)
             if not chars:

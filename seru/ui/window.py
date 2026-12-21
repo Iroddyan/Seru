@@ -206,6 +206,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.statistics_page = StatisticsPage(self.database_path, self.show_title,
                                               self.show_personal_favorites, settings=self.settings,
                                               on_open_watching=self._show_watching_tab,
+                                              on_play_file=self._play_statistics_file,
                                               playback_snapshot=lambda: self.playback_backend.snapshot)
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
@@ -468,6 +469,17 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         if index == 0:
             return "default" if kind == "anime" else kind
         return f"{kind}:root:{index}"
+
+    def _play_statistics_file(self, entry: dict) -> None:
+        with open_repository(self.database_path) as repository:
+            file = repository.resolve_statistics_file(entry)
+        if file is None:
+            self.toasts.add_toast(Adw.Toast(title="File changed. Refresh Statistics and try again."))
+            return
+        side = "downloads" if is_unwatched_location(file["location_id"]) else "watched"
+        self.show_title(file["title_id"], side)
+        if self.detail_page.watching_identity == (file["library_type"], file["title_key"]):
+            self.detail_page._play_file(file)
 
     def _show_watching_tab(self, name: str) -> None:
         self._end_global_search(clear_query=True)

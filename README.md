@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v9.5** (Commit-095).
+Current version: **v9.6** (Commit-096).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,13 +8,15 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
+**Commit-096** shows monthly additions as bars and storage as dated steps. Overview explains overlapping Watched and Unwatched titles. In Video quality, expand the missing-duration count to play any affected file.
+
 **Commit-095** keeps the Statistics overview headings on one line and aligns their values. Hover over or select the info icon beside **Indexed titles** to see how many titles have files in both Watched and Unwatched. The overall total counts each title once.
 
 **Commit-094** moves **Read Media Details** to **Settings → Library → Scanning** and removes the Advanced page and PIN prompt. Select **Apply Scan Preferences** to save the switch independently of library paths. The next library scan uses the new preference. Turning it off keeps existing technical details. The old PIN hash is discarded on the next settings save.
 
-**Commit-093** separates Statistics into Overview, Video quality and Storage. Overview shows title counts, measured runtime, monthly growth, indexed sizes, the largest titles and shortcuts to Watching. Select a library beside the ring to see its Watched and Unwatched sizes. Select it again to return to the total. Video quality switches between counts and percentages, including unknown files.
+**Commit-093** separates Statistics into Overview, Video quality and Storage. Overview shows title counts, measured runtime, monthly growth, indexed sizes, the largest titles and shortcuts to Watching. Select a library beside the ring to see its Watched and Unwatched sizes. Select it again to return to the total. Video quality pairs counts with percentages, including unknown files.
 
-Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The period controls changes for top-level folders. Rescan refreshes the snapshot in the background, and Cancel keeps the last complete result.
+Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The Change column covers all visible folders and uses the actual interval between scans. Rescan refreshes the snapshot in the background, and Cancel keeps the last complete result.
 
 **Commit-092** brings a featured playback carousel to Home and adds tabs and grid/list views to Watching. The app still uses the shared search field and the existing title and Celluloid playback paths. The new layouts were checked on an isolated GTK display with fixture artwork. Live desktop playback remains unverified.
 

@@ -1,8 +1,12 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.5 (Commit-095)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.6 (Commit-096)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Statistics charts, folder changes and file inspection (Commit-096)
+
+Storage uses the observed date range and adjusts the precision of the axis labels. The table compares every visible folder across the actual calendar interval within the chosen window. Video quality shows counts and percentages together and omits duplicate summaries. The duration list checks each selected file against the index before using the detail player. Tests cover chart geometry, folder deltas, title counts and exact file selection without launching a player. Desktop review remains open.
 
 ## Statistics overview labels (Commit-095)
 

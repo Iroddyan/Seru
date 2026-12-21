@@ -131,7 +131,7 @@ def _largest_card(card, rank, on_open, on_favorites):
     return button
 
 
-def _quality(data, show_share):
+def _quality(data):
     panels = grid()
     for key, heading in (("resolutions", "Resolution"), ("codecs", "Video codec")):
         rows = data[key]
@@ -142,7 +142,7 @@ def _quality(data, show_share):
             item = column(7)
             values = Gtk.Box(spacing=10)
             values.append(label(name, "heading", expand=True))
-            values.append(label(percent(n, total) if show_share else f"{n:,}", "heading"))
+            values.append(label(f"{n:,} · {percent(n, total)}", "heading", wrap=False))
             item.append(values)
             tone = 5 if name == "Unknown" else i % 5
             item.append(meter(n / total if total else 0, tone, name))
@@ -152,30 +152,19 @@ def _quality(data, show_share):
     return panels
 
 
-def _file_details(data):
-    box = column(13, "stats-panel")
-    metrics = (("1080p or higher", sum(n for k, n in data["resolutions"] if k in {"1080p", "4K"})),
-               ("HEVC or AV1", sum(n for k, n in data["codecs"] if k in {"HEVC", "AV1"})),
-               ("Known duration", data["all"]["timed_files"]))
-    for i, (name, count) in enumerate(metrics):
-        if i:
-            box.append(Gtk.Separator())
-        row = Gtk.Box(spacing=20)
-        row.append(label(name, "heading", expand=True))
-        total = data["all"]["files"]
-        row.append(label(f"{count:,} of {total:,} files", "stats-note"))
-        value = label(percent(count, total), "stats-heading")
-        value.add_css_class(f"stats-color-{i}")
-        row.append(value)
-        box.append(row)
-    return box
+def _duration_note(total, measured):
+    missing = total - measured
+    if not missing:
+        return f"Duration known for all {total:,} files"
+    return f"Duration missing for {missing:,} file{'s' if missing != 1 else ''}"
 
 
 class StatisticsPage(Gtk.ScrolledWindow):
     TABS = ("Overview", "Video quality", "Storage")
 
     def __init__(self, database_path, on_open_title=None, on_open_personal_favorites=None,
-                 settings: Settings | None = None, *, on_open_watching=None, playback_snapshot=None):
+                 settings: Settings | None = None, *, on_open_watching=None, playback_snapshot=None,
+                 on_play_file=None):
         super().__init__(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         _install_home_css()
         install_detail_css()
@@ -194,7 +183,8 @@ class StatisticsPage(Gtk.ScrolledWindow):
         self._job = None
         self.storage_section = None
         self.month_range = "12 mo"
-        self.quality_mode = "File count"
+        self._on_play_file = on_play_file
+        self._files_job = None
         self.content = column(18)
         self.content.set_margin_top(18)
         self.content.set_margin_bottom(24)
@@ -229,6 +219,8 @@ class StatisticsPage(Gtk.ScrolledWindow):
         self._pending = False
         if self._job:
             self._job.cancel()
+        if self._files_job:
+            self._files_job.cancel()
         if self._watching_job:
             self._watching_job.cancel()
         if self.storage_section:
@@ -275,6 +267,9 @@ class StatisticsPage(Gtk.ScrolledWindow):
                                           description="Choose a library folder in Settings and scan it to build the index."))
         else:
             self.overview.append(_summary(data))
+            watched, unwatched = data["library"]["titles"], data["downloads"]["titles"]
+            if watched + unwatched > count:
+                self.overview.append(label(_title_count_note(count, watched, unwatched), "stats-note"))
             panels = grid()
             panels.append(self._growth(data["months"]))
             panels.append(self._indexed_storage(data))
@@ -398,23 +393,67 @@ class StatisticsPage(Gtk.ScrolledWindow):
         return box
 
     def _render_quality(self, data):
-        results = column()
-
-        def change(mode):
-            self.quality_mode = mode
-            if old := results.get_first_child():
-                results.remove(old)
-            results.append(_quality(data, mode == "Share"))
-
-        self.quality.append(section("Video files", switch(("File count", "Share"), self.quality_mode, change)))
-        self.quality.append(label(f"{data['all']['files']:,} files across all libraries", "stats-note"))
+        total, measured = data["all"]["files"], data["all"]["timed_files"]
+        self.quality.append(section(f"{total:,} video files across all libraries"))
+        self.quality.append(_quality(data))
         if any(name == "Unknown" for key in ("codecs", "resolutions") for name, _ in data[key]):
             self.quality.append(label("Unknown includes files whose technical details could not be read "
                                       "or have not been scanned yet.", "stats-note"))
-        self.quality.append(results)
-        self.quality.append(section("File details"))
-        self.quality.append(_file_details(data))
-        change(self.quality_mode)
+        note = _duration_note(total, measured)
+        if total == measured:
+            self.quality.append(label(note, "stats-note"))
+            return
+        listing = column(8)
+        expander = Gtk.Expander(label=note, child=listing)
+        expander.add_css_class("stats-panel")
+
+        def expanded(widget, *_):
+            if widget.get_expanded() and not listing.get_first_child():
+                self._duration_page(listing, 0)
+
+        expander.connect("notify::expanded", expanded)
+        self.quality.append(expander)
+
+    def _duration_page(self, listing, offset):
+        page_size = 20
+        generation = self._generation
+        while child := listing.get_first_child():
+            listing.remove(child)
+        status = label("Loading files…", "stats-note")
+        listing.append(status)
+
+        def loaded(files, error):
+            if generation != self._generation:
+                return
+            if error:
+                status.set_label("Could not load files.")
+                listing.append(_link("Retry", lambda: self._duration_page(listing, offset)))
+                return
+            if files:
+                listing.remove(status)
+            else:
+                status.set_label("The index changed. Refresh Statistics to update the count.")
+            for file in files[:page_size]:
+                side = "Unwatched" if file["unwatched"] else "Watched"
+                name = f"{LIBRARY_LABELS[file['library_type']]} · {side} · {file['relative_path']}"
+                row = Gtk.Box(spacing=10)
+                row.append(label(name, expand=True))
+                play = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text=f"Play {name}",
+                                  sensitive=self._on_play_file is not None, valign=Gtk.Align.CENTER)
+                play.update_property([Gtk.AccessibleProperty.LABEL], [f"Play {name}"])
+                play.connect("clicked", lambda _, item=file: self._on_play_file(item))
+                row.append(play)
+                listing.append(row)
+            if offset or len(files) > page_size:
+                controls = Gtk.Box(spacing=8)
+                if offset:
+                    controls.append(_link("Previous", lambda: self._duration_page(listing, offset - page_size)))
+                if len(files) > page_size:
+                    controls.append(_link("Next", lambda: self._duration_page(listing, offset + page_size)))
+                listing.append(controls)
+
+        self._files_job = dashboard_task(
+            self.database_path, lambda repo: repo.missing_duration_files(offset, page_size + 1), loaded)
 
     def _render_watching(self, counts):
         callback = self._on_open_watching

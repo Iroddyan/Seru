@@ -27,39 +27,37 @@ def snapshots_in_window(snapshots: list[dict[str, Any]], days: int,
     return [row for _stamp, row in valid]
 
 
-def format_storage_delta(current: int, previous: int, elapsed_seconds: float) -> str:
-    """Human-readable signed apparent-size delta for a top-level Theatre directory."""
+def folder_changes(snapshots: list[dict[str, Any]], root: str, days: int,
+                   now: datetime | None = None) -> tuple[int, dict[str, str]]:
+    """Compare complete snapshots of one root, using elapsed local calendar days."""
     from ..presentation.cards import format_size
 
-    delta = int(current) - int(previous)
-    sign = "+" if delta >= 0 else "−"
-    days = max(1, round(max(0.0, elapsed_seconds) / 86400))
-    unit = "day" if days == 1 else "days"
-    return f"{sign}{format_size(abs(delta))} in {days} {unit}"
+    history = snapshots_in_window([row for row in snapshots if row.get("root") == root], days, now)
+    if len(history) < 2:
+        return 0, {}
+    first, latest = history[0], history[-1]
+    span = (_timestamp(latest).astimezone().date() - _timestamp(first).astimezone().date()).days
+    if span <= 0:
+        return 0, {}
+    prior = {node["path"]: node["bytes"] for node in first["payload"].get("nodes", [])}
+    changes = {}
+    for node in latest["payload"].get("nodes", []):
+        path = node["path"]
+        if path == root or Path(root) not in Path(path).parents:
+            continue
+        delta = int(node["bytes"]) - int(prior.get(path, 0))
+        sign = "+" if delta > 0 else "−" if delta < 0 else ""
+        changes[path] = sign + format_size(abs(delta))
+    return span, changes
 
 
 def deltas_for_top_level(snapshots: list[dict[str, Any]], root: str, days: int,
                          now: datetime | None = None) -> dict[str, str]:
-    """Deltas for each current top-level directory, relative to the oldest selected sample."""
-    history = snapshots_in_window(snapshots, days, now)
-    if len(history) < 2:
-        return {}
-    first, latest = history[0], history[-1]
-    first_nodes = {str(node.get("path")): node for node in first["payload"].get("nodes", [])}
-    latest_nodes = {str(node.get("path")): node for node in latest["payload"].get("nodes", [])}
-    root_path = str(root)
-    latest_time, first_time = _timestamp(latest), _timestamp(first)
-    if latest_time is None or first_time is None:
-        return {}
-    result: dict[str, str] = {}
-    for path, node in latest_nodes.items():
-        if str(Path(path).parent) != root_path:
-            continue
-        prior = first_nodes.get(path, {})
-        result[path] = format_storage_delta(int(node.get("bytes", 0)),
-                                            int(prior.get("bytes", 0)),
-                                            (latest_time - first_time).total_seconds())
-    return result
+    """Retain the original one-line summary API for direct Theatre children."""
+    span, changes = folder_changes(snapshots, root, days, now)
+    unit = "day" if span == 1 else "days"
+    return {path: f"{value} in {span} {unit}" for path, value in changes.items()
+            if str(Path(path).parent) == root}
 
 
 def sparkline_values(snapshots: list[dict[str, Any]], days: int,
