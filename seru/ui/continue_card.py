@@ -1,7 +1,10 @@
 """Native playback cards for the Home carousel, shelves and Watching views."""
 from __future__ import annotations
 
-from ..presentation.wording import UNKNOWN_YEAR
+from ..metadata.title_logos import load_title_logo
+from ..presentation.wording import ACTIONS, UNKNOWN_YEAR
+from .home_feature import FEATURE_HEIGHT, FeatureInfo, episode_key, remaining_time
+from .library_background import fetch_episode_titles, run_in_daemon_thread
 from .library_gi import Adw, GdkPixbuf, Gtk, Pango
 from .library_images import TextureCache
 from .library_cards import poster_picture
@@ -72,7 +75,8 @@ def _label(style, lines=1):
 class ContinueCard(Gtk.Box):
     """The artwork opens details. Playback is a separate sibling button."""
 
-    def __init__(self, card, on_resume, *, on_open=None, layout="shelf"):
+    def __init__(self, card, on_resume, *, on_open=None, layout="shelf",
+                 on_toggle_watching=None, on_open_watching=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         install_detail_css()
         self.layout = layout
@@ -82,7 +86,7 @@ class ContinueCard(Gtk.Box):
         self.set_overflow(Gtk.Overflow.HIDDEN)
         self.set_hexpand(layout != "shelf")
         featured, listing = layout == "feature", layout == "listing"
-        self.set_size_request(*{"feature": (-1, 302), "shelf": (272, 164),
+        self.set_size_request(*{"feature": (-1, FEATURE_HEIGHT), "shelf": (272, 164),
                                 "grid": (300, 226), "listing": (-1, 104)}[layout])
 
         # The art never contributes its natural dimensions to the layout.
@@ -93,6 +97,13 @@ class ContinueCard(Gtk.Box):
         artwork = Gtk.Overlay(child=Gtk.Box())
         artwork.add_overlay(self.fallback_poster)
         if featured:
+            # Keep the poster's portrait proportions if no landscape art is available.
+            self.fallback_poster.set_halign(Gtk.Align.END)
+            self.fallback_poster.set_valign(Gtk.Align.CENTER)
+            self.fallback_poster.set_size_request(184, 276)
+            self.fallback_poster.set_margin_end(72)
+            self.fallback_poster.set_margin_bottom(16)
+            self.fallback_poster.add_css_class("poster-art")
             # Leave room for labels on the shaded left edge. The backdrop
             # keeps its focal point toward the upper right of the banner.
             composition = Gtk.Grid(column_homogeneous=True)
@@ -117,6 +128,7 @@ class ContinueCard(Gtk.Box):
         self.bar.add_css_class("continue-progress")
         self.caption = _label("playback-caption", 2)
         self.timestamp = _label("continue-time") if featured else None
+        self.queue_button = None
         self.title = _label("playback-title", 2)
         self.title.set_label(str(card["title"]))
         self.title.set_tooltip_text(str(card["title"]))
@@ -140,29 +152,12 @@ class ContinueCard(Gtk.Box):
                              valign=Gtk.Align.END)
         self.shade.add_css_class("playback-shade")
         if featured:
-            anchor.set_halign(Gtk.Align.START)
-            info = Gtk.Button(child=Adw.ButtonContent(label="More info", icon_name="dialog-information-symbolic"))
-            info.add_css_class("feature-info")
-            if on_open:
-                info.connect("clicked", lambda *_: on_open(self.card))
-            controls.append(info)
-            eyebrow = Gtk.Box(spacing=9)
-            eyebrow.add_css_class("feature-kicker")
-            eyebrow.append(Gtk.Image(icon_name="document-open-recent-symbolic"))
-            eyebrow.append(Gtk.Label(label="CONTINUE WATCHING"))
-            text.append(eyebrow)
-            text.append(self.title)
-            text.append(self.caption)
-            progress = Gtk.Box(spacing=14, margin_top=10, margin_bottom=12)
-            self.bar.set_valign(Gtk.Align.CENTER)
-            self.bar.set_size_request(170, -1)
-            progress.append(self.bar)
-            progress.append(self.timestamp)
-            text.append(progress)
+            self._build_feature(text, controls, on_open, on_toggle_watching, on_open_watching)
             text.append(space)
             self.shade.append(text)
             self.shade.set_valign(Gtk.Align.FILL)
             text.set_valign(Gtk.Align.END)
+            anchor.set_halign(Gtk.Align.START)
             anchor.set_margin_start(32)
             anchor.set_margin_bottom(54)
         else:
@@ -207,6 +202,118 @@ class ContinueCard(Gtk.Box):
             cache = FEATURE_ART if featured else ROW_ART
             cache.load_async(str(card['backdrop_path']), ready)
 
+    def _build_feature(self, text, controls, on_open, on_toggle, on_watching):
+        self.feature = self.card.get("feature_info") or FeatureInfo()
+        self._logo_requested = False
+        self._episode_key = None
+        self._requested_seasons = set()
+        self._names = {}
+        self.connect("map", self._load_extras)
+        text.set_halign(Gtk.Align.START)
+        eyebrow = Gtk.Box(spacing=9)
+        eyebrow.add_css_class("feature-kicker")
+        eyebrow.append(Gtk.Image(icon_name="document-open-recent-symbolic"))
+        eyebrow.append(Gtk.Label(label="CONTINUE WATCHING"))
+        text.append(eyebrow)
+
+        # Keep the same title area as artwork arrives. The button's accessible
+        # name and tooltip always contain the plain-text title.
+        self.title.set_max_width_chars(25)
+        self.heading = Gtk.Stack(height_request=72, halign=Gtk.Align.START, hhomogeneous=False)
+        self.logo = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True)
+        self.logo_frame = Gtk.Overlay(child=Gtk.Box(), height_request=72, valign=Gtk.Align.CENTER)
+        self.logo_frame.add_overlay(self.logo)
+        self.heading.add_child(self.title)
+        self.heading.add_child(self.logo_frame)
+        text.append(self.heading)
+        facts = _label("feature-facts")
+        facts.set_label(self.feature.facts)
+        facts.set_visible(bool(self.feature.facts))
+        text.append(facts)
+        self.caption.set_max_width_chars(55)
+        text.append(self.caption)
+        synopsis = _label("feature-synopsis", 2)
+        synopsis.set_max_width_chars(66)
+        synopsis.set_label(self.feature.synopsis)
+        synopsis.set_visible(bool(self.feature.synopsis))
+        text.append(synopsis)
+        self.bar.set_halign(Gtk.Align.START)
+        self.bar.set_size_request(300, -1)
+        self.bar.set_margin_top(8)
+        text.append(self.bar)
+        self.timestamp.set_margin_bottom(8)
+        text.append(self.timestamp)
+
+        if on_open:
+            info = Gtk.Button(child=Adw.ButtonContent(label="More info", icon_name="dialog-information-symbolic"))
+            info.add_css_class("feature-info")
+            info.connect("clicked", lambda *_: on_open(self.card))
+            controls.append(info)
+        if on_toggle or on_watching:
+            actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            popover = Gtk.Popover(child=actions)
+            menu = Gtk.MenuButton(icon_name="view-more-symbolic", popover=popover,
+                                  tooltip_text="More actions")
+            menu.add_css_class("feature-menu")
+            menu.update_property([Gtk.AccessibleProperty.LABEL], [f"More actions for {self.card['title']}"])
+
+            def add_action(label, callback):
+                button = Gtk.Button(label=label)
+                button.add_css_class("flat")
+                def activate(_button):
+                    popover.popdown()
+                    callback()
+                button.connect("clicked", activate)
+                actions.append(button)
+                return button
+
+            if on_toggle:
+                self.queue_button = add_action("", lambda: on_toggle(self.card, self.queue_button))
+                self.update_membership(self.card.get("watching", False))
+            if on_watching:
+                add_action("Open Watching", on_watching)
+            controls.append(menu)
+
+    def update_membership(self, saved):
+        self.card["watching"] = saved
+        if self.queue_button is not None:
+            self.queue_button.set_label(ACTIONS["remove_from_watching" if saved else "add_to_watching"])
+
+    def _load_extras(self, *_args):
+        # A banner owns its own callbacks. Rotating cannot apply old artwork
+        # to the new feature or make an offscreen shelf fetch a season.
+        if not self.feature.tmdb or not self.get_mapped():
+            return
+        kind, tmdb_id = self.feature.tmdb
+        if not self._logo_requested:
+            self._logo_requested = True
+            run_in_daemon_thread(lambda: load_title_logo(kind, tmdb_id),
+                                 self._show_logo, "Home title logo")
+        if kind == "tv" and self._episode_key:
+            season = self._episode_key[0]
+            if season not in self._requested_seasons:
+                self._requested_seasons.add(season)
+                run_in_daemon_thread(lambda: fetch_episode_titles(tmdb_id, {season}),
+                                     self._show_names, "Home episode titles")
+
+    def _show_logo(self, result):
+        image, dark = result
+        self.logo_frame.set_size_request(min(380, round(72 * image.get_width() / image.get_height())), 72)
+        self.logo.set_paintable(image)
+        if dark:
+            self.logo.add_css_class("feature-dark-logo")
+        self.heading.set_visible_child(self.logo_frame)
+
+    def _show_names(self, names):
+        self._names.update(names)
+        self._show_caption()
+
+    def _show_caption(self):
+        name = self._names.get(self._episode_key, "")
+        if name and self._episode_key and name.casefold() == f"episode {self._episode_key[1]}":
+            name = ""
+        self.caption.set_label(" · ".join(filter(None, (self._item, name))))
+
     def update_action(self, card, *, snapshot=None):
         """Apply a live tick in place without resetting scroll or decoding art."""
         self.card = card
@@ -218,10 +325,18 @@ class ContinueCard(Gtk.Box):
         item, timestamp, label = playback_labels(action, progress, featured=featured)
         if action and action.kind == "unplayed":
             item = " · ".join(filter(None, (str(card.get("year") or UNKNOWN_YEAR), item)))
-        self.caption.set_label(item if featured else " · ".join(filter(None, (item, timestamp))))
-        if self.timestamp is not None:
-            self.timestamp.set_label(timestamp)
+        if featured:
+            self._item = item
+            key = episode_key(action)
+            if key != self._episode_key:
+                self._episode_key = key
+                self._load_extras()
+            self._show_caption()
+            remaining = remaining_time(progress.get("position_ms"), progress.get("duration_ms")) if timestamp else ""
+            self.timestamp.set_label("  ·  ".join(filter(None, (timestamp, remaining))))
             self.timestamp.set_visible(bool(timestamp))
+        else:
+            self.caption.set_label(" · ".join(filter(None, (item, timestamp))))
         status = action.status if action else None
         self.open_button.set_tooltip_text("\n".join(filter(None, (str(card["title"]), status))))
         icon = {"Next": "media-skip-forward-symbolic", "Replay": "media-playlist-repeat-symbolic"}

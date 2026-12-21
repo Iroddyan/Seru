@@ -1,8 +1,16 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.1 (Commit-101)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.2 (Commit-102)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Home featured banner (Commit-102)
+
+The banner keeps manual rotation and stable selection. Artwork and More info open details. The primary button follows the current playback action, including episode-gap confirmation. The overflow menu shares Up Next membership with Pick for me. Smaller Continue cards and the Watching layout retain their existing designs.
+
+A matched title can use a transparent TMDB logo. The banner starts with text, keeps it when no suitable logo is available, and uses a portrait poster if the backdrop is missing. The selected banner alone requests optional artwork and episode names in background threads. The existing TMDB credential enables downloads. Cached logos and episode names work offline. Facts and the synopsis come from local metadata. Single-episode names follow the actual playback destination. Ranges keep their existing labels, and unknown durations omit the remaining-time estimate.
+
+Headless fixture tests covered provider matches, year corrections, offline caches, logo transparency, episode transitions, live time and queue updates during rotation. GTK parsed the stylesheet without errors. Desktop review, live TMDB responses and real playback remain unverified.
 
 ## Home loading, navigation and playback safeguards (Commit-101)
 

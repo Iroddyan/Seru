@@ -170,7 +170,7 @@ class D3InterfaceTests(unittest.TestCase):
             tile.resume.emit('clicked')
             self.assertEqual(played, [tile.card])
             if tile.layout == "feature":
-                self.assertEqual(tile.timestamp.get_text(), "0:30 / 2:00")
+                self.assertEqual(tile.timestamp.get_text(), "0:30 / 2:00  ·  2 minutes remaining")
             self.assertEqual(tile.caption.get_text(), "Season 1 · Episode 1" if tile.layout == "feature"
                              else "S1 E1 · 0:30 / 2:00")
         watching.tabs["Finished"].set_active(True)
@@ -187,6 +187,31 @@ class D3InterfaceTests(unittest.TestCase):
         self.assertEqual(row.layout, "listing")
         row.resume.emit("clicked")
         self.assertEqual(played[-1]["title_key"], "finale")
+
+    def test_feature_menu_and_info_follow_manual_rotation(self):
+        for name in ("First", "Second"):
+            self.index(name)
+        opened, saved, watching = [], [], []
+        def save(title_id, identity, done):
+            saved.append((title_id, identity))
+            done(True, None)
+        page = HomePage(self.f.database, on_open_title=lambda i, *_: opened.append(i),
+                        on_toggle_watching=save, on_open_watching=lambda: watching.append(True))
+        self.pages.append(page)
+        page.reload()
+        self.wait(lambda: not page._pending)
+        page._select_feature(None, 1, False)
+        hero = page._feature.get_child()
+        self.assertIs(hero.heading.get_visible_child(), hero.title)
+        self.assertEqual(hero.queue_button.get_label(), "Save for Up Next")
+        hero.queue_button.emit("clicked")
+        self.assertEqual(saved, [(hero.card["anime_id"], ("tv", hero.card["title_key"]))])
+        self.assertEqual(hero.queue_button.get_label(), "Remove from Up Next")
+        hero.queue_button.get_next_sibling().emit("clicked")
+        self.assertEqual(watching, [True])
+        info = next(w for w in children(hero) if isinstance(w, Gtk.Button) and w.has_css_class("feature-info"))
+        info.emit("clicked")
+        self.assertEqual(opened, [hero.card["anime_id"]])
 
     def test_hero_navigation_keeps_every_title_once_and_uses_selected_actions(self):
         for i in range(4):

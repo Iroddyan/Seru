@@ -85,6 +85,7 @@ def _write_cache(path: Path, cached: dict[str, dict]) -> None:
 def load_episode_titles(tmdb_id: int, seasons: set[int], credential: str) -> dict[tuple[int, int], str]:
     """Return names per season, retaining stale names when optional lookups fail.
 
+    Without a credential, use the local cache even when stale.
     Successful seasons are fresh for 90 days. A 404 is a missing resource, not a
     failed page: remember it for one day and continue other seasons. Authentication
     errors and outages are not saved as missing seasons and can be retried later.
@@ -99,7 +100,7 @@ def load_episode_titles(tmdb_id: int, seasons: set[int], credential: str) -> dic
         previous = cached.get(key, {})
         age = now - previous.get("fetched_at", 0)
         ttl = _MISSING_TTL if previous.get("missing") else _CACHE_TTL
-        if previous and 0 <= age < ttl:
+        if not credential or (previous and 0 <= age < ttl):
             continue
         try:
             data = _get_json(f"/tv/{int(tmdb_id)}/season/{season}", credential,

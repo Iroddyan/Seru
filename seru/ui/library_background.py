@@ -88,11 +88,9 @@ def fetch_and_cache_details(database_path: Path, provider: str, provider_id: str
     return details
 
 
-def fetch_episode_titles(tmdb_id: int, seasons: set[int]) -> dict[tuple[int, int], str] | None:
+def fetch_episode_titles(tmdb_id: int, seasons: set[int]) -> dict[tuple[int, int], str]:
     from ..metadata.episode_titles import load_episode_titles
     from ..metadata.sync import load_tmdb_credential
 
     credential = load_tmdb_credential()
-    if not credential:
-        return None
     return load_episode_titles(tmdb_id, seasons, credential)

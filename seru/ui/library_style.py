@@ -124,13 +124,20 @@ button.playback-open:focus-visible { outline: 3px solid @seru_playback; outline-
 .listing .playback-shade { background: none; color: @window_fg_color; padding: 12px 16px; }
 .listing .playback-title, .listing .playback-caption { text-shadow: none; color: @window_fg_color; }
 .feature .playback-shade {
-    background-image: linear-gradient(to right, @seru_playback_well 16.7%, rgba(16,17,26,0.86) 29%,
-                                     rgba(13,14,22,0.32) 57%, rgba(13,14,22,0.04) 100%),
-                      linear-gradient(to bottom, transparent 40%, rgba(6,7,12,0.55));
-    padding: 30px 32px 54px;
+    background-image: linear-gradient(to right, @seru_playback_well 16.7%, rgba(16,17,26,0.91) 30%,
+                                     rgba(13,14,22,0.69) 47%, rgba(13,14,22,0.04) 78%),
+                      linear-gradient(to bottom, transparent 38%, rgba(6,7,12,0.68));
+    padding: 24px 32px 54px;
 }
-.feature .playback-title { font-size: 3.4em; font-weight: 800; }
-.feature .playback-caption { font-size: 1.15em; font-weight: 600; }
+.feature .playback-title { font-size: 2.75em; font-weight: 800; }
+.feature .playback-caption { font-size: 1.12em; font-weight: 700; margin-top: 5px; }
+.feature-facts { color: alpha(white, 0.86); font-size: 0.96em; font-weight: 600; }
+.feature-synopsis { color: alpha(white, 0.86); }
+.feature-facts, .feature-synopsis { text-shadow: 0 1px 4px rgba(0,0,0,0.92); }
+.feature-dark-logo { background: alpha(white,0.90); padding: 4px 10px; border-radius: 8px; }
+.feature-menu > button { min-height: 38px; min-width: 34px; padding: 3px 5px;
+                         background: alpha(white,0.16); color: white; border-radius: 11px; }
+.feature-menu > button:hover { background: alpha(white,0.26); }
 .feature-kicker { color: @seru_playback; font-size: 0.88em; font-weight: 800; letter-spacing: 1.3px; margin-bottom: 5px; }
 button.playback-action { color: @seru_playback_fg; background: @seru_playback; font-weight: 750; border-radius: 99px; }
 button.playback-action:hover { background: mix(@seru_playback, white, 0.25); }

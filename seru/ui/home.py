@@ -27,6 +27,7 @@ from .library_style import install_detail_css
 from .dashboard_tasks import dashboard_task
 from .continue_card import ContinueCard
 from .home_sections import HomeSectionsDialog
+from .home_feature import FEATURE_HEIGHT, home_continue
 
 # Home fills the available width with a page inset and only clamps on
 # very wide displays. The threshold sits just under the maximum because Adw.Clamp eases
@@ -160,7 +161,7 @@ def _feature_index(cards, preferred):
 
 def _same_tiles(widgets, cards):
     """Playback state and index IDs may change without invalidating the artwork."""
-    fields = ("library_type", "title_key", "title", "artwork_path", "backdrop_path")
+    fields = ("library_type", "title_key", "title", "artwork_path", "backdrop_path", "feature_info")
     return len(widgets) == len(cards) and all(
         all(widget.card.get(key) == card.get(key) for key in fields)
         for widget, card in zip(widgets, cards))
@@ -359,6 +360,7 @@ class HomePage(Gtk.ScrolledWindow):
         self._remember_taste_playback(session_state)
         self._continue_widgets = []
         self._up_next_widgets = []
+        self._pick_queue_button = None
         self._pick_play_button = None
         self._pick_result: Gtk.Box | None = None
         self._recent_row: PosterRow | None = None
@@ -561,6 +563,7 @@ class HomePage(Gtk.ScrolledWindow):
         box = self._pick_result
         if box is None:
             return
+        self._pick_queue_button = None
         self._pick_play_button = None
         while child := box.get_first_child():
             box.remove(child)
@@ -650,18 +653,8 @@ class HomePage(Gtk.ScrolledWindow):
         if self._on_toggle_watching is not None:
             watching = Gtk.Button(label=ACTIONS['remove_from_watching'] if self._pick_watching
                                   else ACTIONS['add_to_watching'])
-            card = self._pick
-            identity = (str(card['library_type']), str(card['title_key']))
-            def toggled(_button):
-                watching.set_sensitive(False)
-                def done(active, error):
-                    watching.set_sensitive(True)
-                    if error is None and self._pick is card:
-                        self._pick_watching = active
-                        watching.set_label(ACTIONS['remove_from_watching'] if active else ACTIONS['add_to_watching'])
-                        self.refresh_up_next()
-                self._on_toggle_watching(int(card['anime_id']), identity, done)
-            watching.connect("clicked", toggled)
+            self._pick_queue_button = watching
+            watching.connect("clicked", lambda button: self._toggle_saved(self._pick, button))
             actions.append(watching)
         side.append(actions)
         box.append(side)
@@ -710,6 +703,31 @@ class HomePage(Gtk.ScrolledWindow):
                 self._restore_after_layout()
         self._jobs[key] = dashboard_task(self.database_path, query, done)
 
+    def _toggle_saved(self, card, button):
+        """Keep both Home entry points in sync, even if the feature rotates mid-save."""
+        identity = _identity(card)
+        button.set_sensitive(False)
+        def done(active, error):
+            button.set_sensitive(True)
+            if error:
+                return
+            for widget in self._continue_widgets:
+                if _identity(widget.card) == identity:
+                    widget.update_membership(active)
+            if self._pick and _identity(self._pick) == identity:
+                self._pick_watching = active
+                if self._pick_queue_button is not None:
+                    key = "remove_from_watching" if active else "add_to_watching"
+                    self._pick_queue_button.set_label(ACTIONS[key])
+            self.refresh_up_next()
+        self._on_toggle_watching(int(card["anime_id"]), identity, done)
+
+    def _featured_card(self, card):
+        return ContinueCard(card, self._on_resume_title or self._open_continue_title,
+                            layout="feature", on_open=self._open_continue_title,
+                            on_toggle_watching=self._toggle_saved if self._on_toggle_watching else None,
+                            on_open_watching=self._on_open_watching)
+
     def _continue_section(self, cards):
         section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=22)
         feature = Gtk.Overlay()
@@ -735,8 +753,8 @@ class HomePage(Gtk.ScrolledWindow):
         self._continue_row = row
         self._continue_widgets = []
         for index, card in enumerate(cards):
-            widget = ContinueCard(card, callback, on_open=self._open_continue_title,
-                                  layout="feature" if index == self._featured_index else "shelf")
+            widget = (self._featured_card(card) if index == self._featured_index else
+                      ContinueCard(card, callback, on_open=self._open_continue_title))
             self._continue_widgets.append(widget)
             if index == self._featured_index:
                 feature.set_child(widget)
@@ -783,7 +801,7 @@ class HomePage(Gtk.ScrolledWindow):
         previous = next((self._continue_widgets[i] for i in range(old - 1, -1, -1)
                          if i != index), None)
         row.strip.insert_child_after(tile, previous)
-        hero = ContinueCard(cards[index], callback, on_open=self._open_continue_title, layout="feature")
+        hero = self._featured_card(cards[index])
         self._feature.set_child(hero)
         self._continue_widgets[old] = tile
         self._continue_widgets[index] = hero
@@ -808,6 +826,7 @@ class HomePage(Gtk.ScrolledWindow):
             if cards and _same_tiles(self._continue_widgets, cards):
                 for widget, card in zip(self._continue_widgets, cards):
                     widget.card = card
+                    widget.update_membership(card.get("watching", False))
             else:
                 self._remember_row("continue")
                 while child := slot.get_first_child():
@@ -824,8 +843,7 @@ class HomePage(Gtk.ScrolledWindow):
             self.refresh_up_next()
 
         snapshot, active = self._session_state, self._window_active
-        self._load("continue", lambda repo: repo.continue_titles(
-            7, session_state=snapshot, window_active=active), ready, slot)
+        self._load("continue", lambda repo: home_continue(repo, snapshot, active), ready, slot)
 
     def _remember_taste_playback(self, snapshot) -> bool:
         """Remember a live title so slow recommendation jobs cannot reinsert it."""
@@ -1022,7 +1040,7 @@ class HomePage(Gtk.ScrolledWindow):
         self.content.append(status)
         self._sections_anchor = status
         self._placeholders = {}
-        self._recent_row = self._pick_result = self._pick_play_button = None
+        self._recent_row = self._pick_result = self._pick_play_button = self._pick_queue_button = None
         self._continue_row = self._feature = None
         self._feature_dots = []
         self._slots = {}
@@ -1050,7 +1068,7 @@ class HomePage(Gtk.ScrolledWindow):
         self._load("overview", lambda repo: repo.home_overview(), overview_ready, self.content)
         self._load_status()
         if "continue" not in hidden:
-            waiting = Gtk.Label(label="Loading Continue…", height_request=302)
+            waiting = Gtk.Label(label="Loading Continue…", height_request=FEATURE_HEIGHT)
             waiting.add_css_class("dim-label")
             self._placeholders["continue"] = waiting
             self._slots["continue"].append(waiting)

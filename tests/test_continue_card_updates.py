@@ -1,5 +1,6 @@
 """Playback action changes update existing Continue card controls."""
 from types import SimpleNamespace
+from unittest.mock import Mock
 import unittest
 
 from seru.presentation.watch_state import Action, NextAction
@@ -19,9 +20,14 @@ class Control:
 
 
 def card_controls(layout):
-    return SimpleNamespace(layout=layout, timestamp=Control() if layout == "feature" else None,
+    controls = SimpleNamespace(layout=layout, timestamp=Control() if layout == "feature" else None,
                            open_button=Control(), caption=Control(), resume=Control(),
                            action_content=Control(), bar=Control())
+    controls._episode_key = None
+    controls._names = {}
+    controls._show_caption = lambda: ContinueCard._show_caption(controls)
+    controls._load_extras = Mock()
+    return controls
 
 
 class ContinueCardUpdateTests(unittest.TestCase):
@@ -79,7 +85,7 @@ class ContinueCardUpdateTests(unittest.TestCase):
         snapshot = SimpleNamespace(state="playing", title_ref=("tv", "example"), episode_ref=4,
                                    position_ms=75_000, duration_ms=100_000)
         ContinueCard.update_action(controls, card, snapshot=snapshot)
-        self.assertEqual(controls.timestamp.label, "1:15 / 1:40")
+        self.assertEqual(controls.timestamp.label, "1:15 / 1:40  ·  Less than a minute remaining")
         self.assertEqual(controls.bar.fraction, .75)
         self.assertEqual(card["progress"]["position_ms"], 33_000)
 
