@@ -11,9 +11,11 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from ..database.credits import CreditJob
 from ..database.repository import is_unwatched_location
 from ..library.summary import resolution_label
 from ..media.player import CelluloidBackend, PlaybackSnapshot, PlayerBackend
+from ..metadata.credit_sync import refresh_title
 from ..presentation.cards import TitleCardData
 from ..presentation.story_units import (
     EpisodeLayout,
@@ -27,6 +29,7 @@ from ..presentation.wording import ACTIONS
 from ..presentation.watch_state import (Action, NextAction, detail_watch_line, next_action,
                                         resume_position_ms, season_totals)
 from .card_grid import align_card_grid
+from .credits import FullCredits, HeroCredits
 from .library_background import (
     fetch_and_cache_details,
     fetch_episode_titles,
@@ -36,7 +39,7 @@ from .library_background import (
 from .library_data import open_repository
 from .library_format import format_size
 from .library_gi import Adw, Gdk, GdkPixbuf, GLib, Gtk, Pango
-from .library_images import ThumbnailBatch, backdrops, posters
+from .library_images import ThumbnailBatch, backdrops, local_backdrop, posters
 from .library_metadata import parse_show_metadata
 from .library_style import (
     EPISODE_THUMB_HEIGHT,
@@ -230,19 +233,10 @@ def episode_chips(episode: Episode, kinds: Mapping[int, str], multiple_seasons: 
     return chips
 
 
-def show_season_heading(layout: EpisodeLayout, folder_filter: str | None) -> bool:
-    """Whether the page names the season it is showing above the episode grid.
-
-    Several groups always need the drop-down. A lone group is named too when it is not
-    the obvious Season 1, or when this is the Unwatched side, which often holds only a
-    later season and otherwise gives no hint which one.
-    """
-    if layout.needs_selector:
-        return True
-    if len(layout.choices) != 1:
-        return False
-    key = layout.choices[0][0]
-    return key != MOVIES_KEY and (key != 1 or folder_filter == "downloads")
+def show_season_heading(layout: EpisodeLayout) -> bool:
+    """A lone Season 1 or movie needs no heading on either library side."""
+    return layout.needs_selector or (
+        len(layout.choices) == 1 and layout.choices[0][0] not in (1, MOVIES_KEY))
 
 
 def backdrop_path(row: Mapping[str, object] | None) -> str | None:
@@ -258,6 +252,7 @@ class DetailHeroMixin:
 
     def _build_hero(self) -> Gtk.Overlay:
         self._backdrop_identity: tuple[str, str] | None = None
+        self._poster_fallback: str | None = None
         self._backdrop_generation = 0
         self._poster_generation = 0
         self.hero = Gtk.Overlay()
@@ -321,18 +316,9 @@ class DetailHeroMixin:
             lambda *_args: ((self.on_open_personal_favorites()
                              if self.on_open_personal_favorites else None), True)[1],
         )
-        self._tag_bar_values: dict[str, list[str]] = {"genre": [], "studio": []}
-        self.genre_chips = self._build_tag_bar()
-        self.studio_chips = self._build_tag_bar()
-        # Movies only: a show's page keeps its height for the episode cards.
-        self._synopsis = ""
-        self._single_movie = False
-        self.synopsis_label = Gtk.Label(xalign=0, halign=Gtk.Align.START, wrap=True, lines=3,
-                                        ellipsize=Pango.EllipsizeMode.END, max_width_chars=90,
-                                        margin_top=4)
-        self.synopsis_label.add_css_class("hero-synopsis")
-        self.synopsis_label.set_visible(False)
-        self.hero_info.append(self.synopsis_label)
+        self._tag_headings = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self.studio_chips = self._build_tag_bar("Studios")
+        self.genre_chips = self._build_tag_bar("Genres")
         self.watch_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
                                   hexpand=True, halign=Gtk.Align.START,
                                   valign=Gtk.Align.CENTER)
@@ -346,7 +332,12 @@ class DetailHeroMixin:
         self.watch_line.append(self.watch_tag)
         self.watch_line.append(self.progress_label)
         self.watch_line.append(self.playback_status)
-        self.hero_spacer = Gtk.Box(vexpand=True)
+        self._credit_job = None
+        self._credit_dialog = None
+        self._staff = ()
+        self._staff_status = "unsupported"
+        self.hero_spacer = HeroCredits(self._open_person, self._full_credits, self._tag_headings,
+                                       row_spacing=self.hero_info.get_spacing())
         self.hero_info.append(self.hero_spacer)
         self.playback_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0,
                                         halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
@@ -387,17 +378,27 @@ class DetailHeroMixin:
         self.hero_action_row.append(self.side_switch)
         self.hero_info.append(self.hero_action_row)
 
-    def _build_tag_bar(self) -> Gtk.Box:
-        links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7,
-                        halign=Gtk.Align.START)
-        links.add_css_class("hero-tag-row")
-        self.hero_info.append(links)
+    def _build_tag_bar(self, caption: str) -> Gtk.Widget:
+        row = Gtk.Box(spacing=12, visible=False)
+        row.add_css_class("hero-tag-row")
+        heading = Gtk.Label(label=caption, xalign=0, width_chars=7, valign=Gtk.Align.START)
+        heading.add_css_class("hero-tag-heading")
+        self._tag_headings.add_widget(heading)
+        row.append(heading)
+        if hasattr(Adw, "WrapBox"):
+            links = Adw.WrapBox(child_spacing=12, line_spacing=4)
+        else:
+            links = Gtk.Box(spacing=12)
+        links.update_property([Gtk.AccessibleProperty.LABEL], [caption])
+        row.append(links)
+        self.hero_info.append(row)
         return links
 
     # Artwork
 
     def _reset_hero(self) -> None:
         self._backdrop_identity = None
+        self._poster_fallback = None
         self._show_backdrop(None)
         self._show_hero_poster(None)
         self.hero.set_visible(False)
@@ -408,8 +409,22 @@ class DetailHeroMixin:
             return
         with open_repository(self.database_path) as repository:
             row = repository.metadata_backdrop(*self._backdrop_identity)
-        self._show_backdrop(backdrop_path(row))
+        self._show_title_backdrop(row)
         self.hero.set_visible(True)
+
+    def _show_title_backdrop(self, row: Mapping[str, object] | None) -> None:
+        frame = row.get("local_frame") if row else None
+        if not frame:
+            self._show_backdrop(backdrop_path(row))
+            return
+        self._show_backdrop(self._poster_fallback)
+        generation = self._backdrop_generation
+
+        def ready(path):
+            if generation == self._backdrop_generation:
+                self._show_backdrop(str(path))
+
+        run_in_pool(lambda: local_backdrop(frame, Path(row["artwork_path"])), ready, "Local backdrop")
 
     def _show_backdrop(self, path: str | None) -> None:
         """Show the art at path. Art already on screen stays until its replacement is ready."""
@@ -476,8 +491,6 @@ class DetailHeroMixin:
         self.original_title.set_visible(bool(original_title) and not same_title(original_title, show.english_title))
         self._set_tag_bar(self.genre_chips, "genre", show.genres)
         self._set_tag_bar(self.studio_chips, "studio", show.studios)
-        self._synopsis = show.description
-        self._update_synopsis()
         if anime is not None:
             self._fact_summary = TitleCardData.from_record(anime).content_summary
             self._fact_size = format_size(int(anime["total_size"] or 0))
@@ -509,13 +522,6 @@ class DetailHeroMixin:
             return
         if self.on_switch_side and self.anime_id is not None:
             self.on_switch_side(self.anime_id, side)
-
-    def _update_synopsis(self) -> None:
-        """Show the cached synopsis on a single-movie page; a show's page never shows it."""
-        text = self._synopsis if self._single_movie else ""
-        self.synopsis_label.set_label(text)
-        self.synopsis_label.set_tooltip_text(text or None)
-        self.synopsis_label.set_visible(bool(text))
 
     def _set_metadata_links(self, year: str | None, score: float | None) -> None:
         while child := self.metadata_links.get_first_child():
@@ -561,20 +567,16 @@ class DetailHeroMixin:
             button.set_sensitive(False)
         self.metadata_links.append(button)
 
-    def _set_tag_bar(self, label: Gtk.Box, tag_type: str, names: list[str]) -> None:
-        self._tag_bar_values[tag_type] = names
-        while child := label.get_first_child():
-            label.remove(child)
-        for index, name in enumerate(names):
-            if index:
-                separator = Gtk.Label(label="|")
-                separator.add_css_class("hero-tag-separator")
-                label.append(separator)
+    def _set_tag_bar(self, links: Gtk.Widget, tag_type: str, names: list[str]) -> None:
+        while child := links.get_first_child():
+            links.remove(child)
+        for name in names:
             button = Gtk.Button(label=name)
             button.add_css_class("show-tag-link")
             button.add_css_class("flat")
             button.set_tooltip_text(f"Show {tag_type}: {name}")
             link_label = button.get_child()
+            link_label.set_ellipsize(Pango.EllipsizeMode.END)
             motion = Gtk.EventControllerMotion()
 
             def underline(_controller, _x, _y, *, item=button, child=link_label, text=name):
@@ -592,21 +594,8 @@ class DetailHeroMixin:
                 button.connect("clicked", lambda _button, value=name: self.on_open_tag(tag_type, value))
             else:
                 button.set_sensitive(False)
-            label.append(button)
-        label.set_visible(bool(names))
-
-    def _on_tag_bar_link(self, _label: Gtk.Label, uri: str) -> bool:
-        if not self.on_open_tag:
-            return True
-        try:
-            scheme, tag_type, index_text = uri.split(":", 2)
-            if scheme != "seru-tag":
-                return False
-            value = self._tag_bar_values[tag_type][int(index_text)]
-        except (ValueError, KeyError, IndexError):
-            return False
-        self.on_open_tag(tag_type, value)
-        return True
+            links.append(button)
+        links.get_parent().set_visible(bool(names))
 
     def _load_metadata_details_async(self, anime_id: int, generation: int,
                                      anime: Mapping[str, object], provider: str,
@@ -747,6 +736,10 @@ class _TitleData:
     resume_episode: Mapping[str, object] | None = None
     watch_files: Sequence[Mapping[str, object]] = ()
     side_counts: Mapping[str, int] | None = None
+    credit_job: CreditJob | None = None
+    staff: tuple[dict, ...] = ()
+    staff_status: str = "unsupported"
+    credits_due: bool = False
 
 
 def _payload(metadata: Mapping[str, object] | None) -> dict[str, object] | None:
@@ -849,6 +842,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.add_to_collection_button = Gtk.Button(label="Add to collection…")
         self.add_to_collection_button.connect("clicked", self._add_to_collection)
         collection_actions.append(self.add_to_collection_button)
+        self.credits_button = Gtk.Button(label="Full Credits")
+        self.credits_button.connect("clicked", self._full_credits)
+        collection_actions.append(self.credits_button)
         self.correct_year_button = Gtk.Button(label="Correct release year…")
         self.correct_year_button.connect("clicked", self._correct_year)
         collection_actions.append(self.correct_year_button)
@@ -864,6 +860,59 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.collection_menu.popdown()
         if self.watching_identity is not None and self.on_add_to_collection is not None:
             self.on_add_to_collection(self.watching_identity)
+
+    def _open_person(self, person_id):
+        if self.on_open_tag:
+            self.on_open_tag("person", str(person_id))
+
+    def _full_credits(self, *_args):
+        self.collection_menu.popdown()
+        dialog = FullCredits(self.window_title.get_title(), self._open_person)
+        self._credit_dialog = dialog
+        dialog.update(self._staff, self._staff_status)
+
+        def closed(*_):
+            if self._credit_dialog is dialog:
+                self._credit_dialog = None
+
+        dialog.connect("closed", closed)
+        dialog.present(self)
+
+    def refresh_credit_rows(self, job):
+        if not job or self._credit_job != job:
+            return
+        with open_repository(self.database_path) as repo:
+            if repo.credit_job(job.library, job.key, job.kind) != job:
+                return
+            self._staff = repo.title_credits(job)
+            self._staff_status = repo.credit_state(job)["status"]
+        self.hero_spacer.set_credits(job.library, self._staff)
+        if self._credit_dialog:
+            self._credit_dialog.update(self._staff, self._staff_status)
+
+    def _load_credits(self, data: _TitleData):
+        job = self._credit_job = data.credit_job
+        if not job:
+            return
+        self._staff, self._staff_status = data.staff, data.staff_status
+        self.hero_spacer.set_credits(job.library, self._staff)
+        if not data.credits_due:
+            return
+        path = self.database_path
+
+        def preview():
+            GLib.idle_add(self.refresh_credit_rows, job)
+
+        def finished(status):
+            if self._credit_job != job:
+                return
+            self.refresh_credit_rows(job)
+            if status == "credential":
+                self._staff_status = status
+                if self._credit_dialog:
+                    self._credit_dialog.update(self._staff, status)
+
+        run_in_daemon_thread(lambda: refresh_title(path, job, preview), finished, "Title credits")
 
     def _correct_year(self, _button: Gtk.Button) -> None:
         self.collection_menu.popdown()
@@ -930,6 +979,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.episodes_heading.connect("notify::selected", self._on_episode_season_changed)
         self.episodes_heading.set_visible(False)
         body.append(self.episodes_heading)
+        self.episode_group_label = Gtk.Label(xalign=0, wrap=True, visible=False)
+        self.episode_group_label.add_css_class("episode-season-selector")
+        body.append(self.episode_group_label)
         self.episodes = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,
             min_children_per_line=1,
@@ -988,9 +1040,17 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._watch_files = data.watch_files
         self._show_saved_progress()
         self.playback_state_changed(getattr(self.player_backend, "snapshot", PlaybackSnapshot()))
+        self._load_credits(data)
         self._request_episode_titles(data, anime_id)
 
     def _reset_view(self) -> None:
+        self._credit_job = None
+        self._staff = ()
+        self._staff_status = "unsupported"
+        self.hero_spacer.set_credits(None, [])
+        if self._credit_dialog:
+            self._credit_dialog.close()
+            self._credit_dialog = None
         self._metadata_detail_generation += 1
         self._episode_metadata_generation += 1
         self._thumbnails.cancel()
@@ -999,6 +1059,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._episode_state_labels.clear()
         self._episode_tiles.clear()
         self.episodes_heading.set_visible(False)
+        self.episode_group_label.set_visible(False)
         self._reset_hero()
         self.title_heading.set_source(None)
         self._set_playback_status("")
@@ -1011,8 +1072,6 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.mark_watched_button.set_visible(False)
         self._fact_summary = self._fact_size = self._fact_specs = ""
         self._fact_year, self._fact_rating = None, None
-        self._synopsis, self._single_movie = "", False
-        self._update_synopsis()
         self.side_switch.set_visible(False)
         self.personal_rank_tag.set_visible(False)
         self._set_metadata_links(None, None)
@@ -1041,23 +1100,30 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
                 resume_episode = next((episode for episode in watch_files
                                        if episode["media_file_id"] == progress["media_file_id"]), None)
             side_counts = repository.title_side_counts(anime_id)
+            job = repository.credit_job(*identity, anime["kind"])
+            staff = tuple(repository.title_credits(job))
+            status = repository.credit_state(job)["status"]
+            due = repository.credits_due(job)
         return _TitleData(anime, episodes, backdrop, source, metadata, progress, resume_episode,
-                          watch_files, side_counts)
+                          watch_files, side_counts, job, staff, status, due)
 
     def _show_header(self, data: _TitleData) -> None:
         anime = data.anime
         self.window_title.set_title(anime["title"])
         self._backdrop_identity = (str(anime["library_type"]), str(anime["title_key"]))
-        self._show_backdrop(backdrop_path(data.backdrop))
         poster_path = (anime.get("artwork_path")
                        or (data.metadata["artwork_path"] if data.metadata is not None else None))
-        self._show_hero_poster(str(poster_path) if poster_path else None)
+        self._poster_fallback = str(poster_path) if poster_path else None
+        self._show_title_backdrop(data.backdrop)
+        self._show_hero_poster(self._poster_fallback)
         payload = _payload(data.metadata)
         unwatched = bool(data.episodes) and all(
             is_unwatched_location(str(episode["location_id"])) for episode in data.episodes)
         self._set_show_metadata(payload, str(anime["title"]), anime, unwatched)
         source = data.metadata_source
-        self.title_heading.set_source(logo_source(source, data.backdrop, anime.get("kind")))
+        # A series-wide logo can obscure the sequel number. Keep the matched title.
+        logo = logo_source(source, data.backdrop, anime.get("kind"))
+        self.title_heading.set_source(None if data.backdrop and data.backdrop.get("tmdb_season") else logo)
         if source is not None and not (payload and payload.get("seru_details_cached")):
             self._load_metadata_details_async(
                 self.anime_id, self._metadata_detail_generation, anime,
@@ -1069,8 +1135,6 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def _populate_episodes(self, episodes: Sequence[Mapping[str, object]],
                            folder_filter: str | None) -> None:
         single_movie = len(episodes) == 1 and bool(episodes[0]["is_movie"])
-        self._single_movie = single_movie
-        self._update_synopsis()
         layout = None if single_movie else build_episode_layout(episodes)
         facts = [format_specs(summary_specs(episodes))]
         if single_movie and (duration := duration_fact(episodes[0].get("duration_seconds"))):
@@ -1081,6 +1145,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             spec_line = f"All seasons: {spec_line}"
         self._fact_specs = spec_line
         self._set_metadata_links(self._fact_year, self._fact_rating)
+        self.episode_group_label.set_visible(False)
         if layout is None:
             self._configure_episode_selector([], 0)
             self.episodes_heading.set_visible(False)
@@ -1094,13 +1159,16 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         # Aim for two rows so a typical season fits without scrolling; FlowBox still
         # falls back to fewer columns when the window is too narrow.
         self.episodes.set_max_children_per_line(episode_column_limit(len(episodes)))
-        heading = show_season_heading(layout, folder_filter)
+        heading = show_season_heading(layout)
         for episode, group in zip(episodes, layout.groups, strict=True):
             # When the heading already says "Season 3", the tiles need not repeat it.
             named = heading and group == season_number(episode)
             self._add_episode_tile(episode, group, episode_chips(
                 episode, kinds, multiple_seasons, folder_filter, named, baselines[group]))
-        self.episodes_heading.set_visible(heading)
+        self.episodes_heading.set_visible(layout.needs_selector)
+        if heading and not layout.needs_selector:
+            self.episode_group_label.set_label(layout.choices[0][1])
+            self.episode_group_label.set_visible(True)
         self._apply_episode_selection()
 
     def _add_episode_tile(self, episode: Mapping[str, object], group: GroupKey,
@@ -1203,7 +1271,8 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
             return
         tmdb_id = int(backdrop["tmdb_id"])
         generation = self._episode_metadata_generation
-        run_in_daemon_thread(lambda: fetch_episode_titles(tmdb_id, seasons),
+        season_one = backdrop.get("tmdb_season", 1)
+        run_in_daemon_thread(lambda: fetch_episode_titles(tmdb_id, seasons, season_one),
                              partial(self._apply_episode_titles, anime_id, generation),
                              "Episode title fetch")
 
@@ -1334,7 +1403,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         for index, widget in enumerate(widgets):
             if index:
                 separator = Gtk.Label(label="|")
-                separator.add_css_class("hero-tag-separator")
+                separator.add_css_class("hero-fact-separator")
                 self.watch_line.append(separator)
             self.watch_line.append(widget)
         self.watch_line.set_visible(bool(widgets))

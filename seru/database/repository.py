@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import shutil
 import sqlite3
 import uuid
 
+from .credits import CreditsRepositoryMixin
 from .watching import WatchingRepositoryMixin
 from .wishlist import WishlistRepositoryMixin
 from .recommendations import RankedTasteRepositoryMixin
@@ -35,6 +37,11 @@ from ..presentation.cards import resolve_release_year
 
 
 LIBRARY_TYPES = ("anime", "tv", "movies", "cartoons")
+# AniList indexes some sequels separately while TMDB numbers them as seasons.
+# Match both provider IDs so a rematch or a similarly named title is unaffected.
+_TMDB_ANIME_SEASONS = {
+    105248: {"195539": 2},  # Cyberpunk: Edgerunners 2
+}
 YEAR_SUFFIX = re.compile(r"\s*\(((?:19|20|21)\d{2})\)\s*$")
 TECHNICAL_TAG = re.compile(r"\s*\[[^]]*\]\s*$")
 # Index locations under the "Unwatched folder" carry this prefix; every other one is watched.
@@ -122,7 +129,7 @@ def _metadata_studios(payload: object) -> list[dict[str, object]]:
     return result
 
 
-class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
+class LibraryRepository(CreditsRepositoryMixin, TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                         WatchingRepositoryMixin, CollectionsRepositoryMixin,
                         WishlistRepositoryMixin, RankedTasteRepositoryMixin):
     """Repository façade preserving the old anime-named UI methods.
@@ -157,7 +164,8 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         # Back up both files before the first schema or ownership change.
         if had_index and schema_version(self.connection) < INDEX_SCHEMA_VERSION:
             backup_database(self.database_path)
-        if had_user and schema_version(self.user_connection) < USER_SCHEMA_VERSION:
+        if had_user and (schema_version(self.user_connection) < USER_SCHEMA_VERSION
+                         or not self._table_exists(self.user_connection, "credit_fetch_state")):
             backup_database(self.user_database_path)
 
         initialize_user_database(self.user_connection)
@@ -754,11 +762,46 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
             (library_type, title_key),
         ).fetchone()
 
-    def metadata_backdrop(self, library_type: str, title_key: str) -> sqlite3.Row | None:
-        return self.user_connection.execute(
+    def metadata_backdrop(self, library_type: str, title_key: str) -> dict | None:
+        row = self.user_connection.execute(
             "SELECT * FROM metadata_backdrops WHERE library_type=? AND title_key=?",
             (library_type, title_key),
         ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        seasons = _TMDB_ANIME_SEASONS.get(row["tmdb_id"])
+        if library_type != "anime" or row["tmdb_kind"] != "tv" or not seasons:
+            return result
+        match = (self.metadata_override(library_type, title_key)
+                 or self.metadata_match(library_type, title_key))
+        if not match or match["provider"] != "anilist":
+            return result
+        season = seasons.get(match["provider_id"])
+        if season is None:
+            return result
+        result.update(tmdb_season=season, status="none", artwork_path=None)
+
+        # Resolve this at read time so old caches work immediately. Keep the shared
+        # artwork and match untouched in case the user changes a match later.
+        episode = self.connection.execute(
+            """SELECT l.root_path,m.relative_path,m.duration_seconds,m.device_id,m.inode,
+                      m.file_size,m.modified_ns
+               FROM titles t JOIN episodes e USING(title_id) JOIN media_files m USING(episode_id)
+               JOIN library_locations l ON l.location_id=m.location_id
+               WHERE t.library_type='anime' AND t.title_key=? AND e.needs_review=0
+                 AND COALESCE(e.season_number,1)>0 AND e.episode_number>0
+               ORDER BY e.season_number,e.episode_number,m.media_file_id LIMIT 1""",
+            (title_key,)).fetchone()
+        if not episode:
+            return result
+        token = (title_key, episode["device_id"], episode["inode"],
+                 episode["file_size"], episode["modified_ns"])
+        key = hashlib.sha256(repr(token).encode()).hexdigest()
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        path = cache / "seru" / "episode-backdrops" / f"hero-1-{key}.jpg"
+        result.update(status="ok", artwork_path=str(path), local_frame=dict(episode))
+        return result
 
     def set_metadata_match_status(self, library_type: str, title_key: str, status: str) -> None:
         self.connection.execute(

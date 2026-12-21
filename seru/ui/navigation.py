@@ -28,6 +28,7 @@ VIEW_HANDLERS = {
     "statistics": "show_statistics",
     "review": "show_review",
     "genres": "show_genres",
+    "people": "show_people",
     "settings": "_open_settings",
     "rankings": "show_rankings",
     "years": "show_years",
@@ -109,6 +110,7 @@ class NavigationMixin:
         for view, label, icon in (
             ("studio", DESTINATIONS["studio"], "applications-graphics-symbolic"),
             ("genres", DESTINATIONS["genres"], "tag-symbolic"),
+            ("people", DESTINATIONS["people"], "system-users-symbolic"),
             ("years", DESTINATIONS["years"], "x-office-calendar-symbolic"),
             ("collections", "Collections", "folder-symbolic"),
             ("rankings", DESTINATIONS["rankings"], "view-list-ordered-symbolic"),
@@ -401,17 +403,20 @@ class NavigationMixin:
 
     def show_tag_page(self, tag_type: str, tag_value: str,
                       highlight_title_id: int | None = None) -> None:
-        if tag_type not in {"genre", "studio", "year", "rating"} or not tag_value.strip():
+        if tag_type not in {"genre", "studio", "year", "rating", "person"} or not tag_value.strip():
             return
         self._tag_origin_title_id = self.detail_page.anime_id
         self._tag_origin_side = self.detail_page.folder_filter
         self._tag_origin_view = self.active_view
         self.active_view = "tag"
-        self._select_library_row(self.library_type,
-                                 "downloads" if self.folder_filter == "downloads" else "watched")
+        if self._tag_origin_view != "people":
+            self._select_library_row(self.library_type,
+                                     "downloads" if self.folder_filter == "downloads" else "watched")
         self.search.set_visible(True)
         self.tag_results_page.show_tag(tag_type, tag_value.strip(), highlight_title_id)
         self.stack.set_visible_child_name("tag-results")
+        if self._tag_origin_view == "people":
+            self.search.set_text("")
 
 
     def _tag_page_back(self) -> None:
@@ -424,6 +429,8 @@ class NavigationMixin:
             self.show_studios()
         elif origin_view == "genres":
             self.show_genres()
+        elif origin_view == "people":
+            self.show_people(restore=True)
         elif origin_view == "years":
             self.show_years()
         elif origin_id is not None:
@@ -455,6 +462,8 @@ class NavigationMixin:
             self.show_review()
         elif self.active_view == "genres":
             self.show_genres()
+        elif self.active_view == "people":
+            self.show_people(restore=True)
         elif self.active_view in {"years", "placeholder"}:
             self.show_years()
         elif self.active_view == "collections":
@@ -568,6 +577,21 @@ class NavigationMixin:
     def show_placeholder(self, title: str) -> None:
         # Retain compatibility with older in-process callers while replacing the stub.
         self.show_years()
+
+
+    def show_people(self, *, restore: bool = False) -> None:
+        self.active_view = "people"
+        self._select_navigation("people")
+        self.stack.set_visible_child_name("people")
+        self.search.set_visible(True)
+        if restore:
+            self.search.set_text(self.people_page.search)
+            if self.people_page.dirty:
+                self.people_page.reload()
+        elif self.people_page.search != self.search.get_text():
+            self.people_page.set_search(self.search.get_text())
+        else:
+            self.people_page.reload()
 
 
     def show_years(self) -> None:

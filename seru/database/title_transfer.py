@@ -9,7 +9,8 @@ from pathlib import Path
 
 
 _KEYED_TABLES = ("favorites", "playback_positions", "metadata_overrides", "year_corrections",
-                 "metadata_matches", "metadata_pending", "metadata_backdrops")
+                 "metadata_matches", "metadata_pending", "metadata_backdrops",
+                 "media_credits", "credit_fetch_state")
 _ITEM_FIELDS = ("item_kind", "season_number", "episode_number", "episode_end_number")
 
 

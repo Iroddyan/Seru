@@ -23,29 +23,29 @@ button.show-more-link:active { padding: 0; min-height: 0; background: transparen
 .hero-title { color: @window_fg_color; }
 .hero-meta, .hero-secondary, .hero-watch-state, .hero-status { color: @window_fg_color; }
 .hero-meta, .hero-secondary, .hero-watch-state, .hero-status { font-size: 16px; }
-.hero-synopsis { font-size: 15px; color: alpha(@window_fg_color, 0.86); }
-.hero-on-art .hero-synopsis { color: alpha(white, 0.90); text-shadow: 0 1px 5px rgba(0, 0, 0, 0.90); }
 .hero-watch-state { font-weight: 700; }
 .hero-status { font-weight: 600; }
-.hero-fact-separator, .hero-tag-separator { color: alpha(@window_fg_color, 0.68); }
+.hero-fact-separator, .hero-tag-heading { color: alpha(@window_fg_color, 0.68); }
 .hero-info label { min-width: 0; }
 .hero-info .personal-rank { font-size: 15px; font-weight: 700; }
-.hero-tag-row { min-height: 0; }
+.hero-tag-heading { font-size: 15px; font-weight: 600; }
+.hero-tag-row button.show-tag-link { font-size: 15px; font-weight: 500; }
 button.show-tag-link,
 button.show-tag-link:hover,
 button.show-tag-link:active { min-height: 0; padding: 0; border-radius: 0; color: @window_fg_color; background: transparent; box-shadow: none; }
 .hero-on-art button.show-tag-link,
 .hero-on-art button.show-tag-link:hover,
 .hero-on-art button.show-tag-link:active { color: white; }
+.hero-on-art button.show-tag-link label,
 .hero-on-art .hero-title,
 .hero-on-art .hero-meta,
 .hero-on-art .hero-secondary,
 .hero-on-art .hero-watch-state,
 .hero-on-art .hero-status,
 .hero-on-art .hero-fact-separator,
-.hero-on-art .hero-tag-separator { color: white; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.90); }
+.hero-on-art .hero-tag-heading { color: white; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.90); }
 .hero-on-art .hero-fact-separator,
-.hero-on-art .hero-tag-separator { color: alpha(white, 0.72); }
+.hero-on-art .hero-tag-heading { color: alpha(white, 0.72); }
 .hero-watch-button { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: 700; }
 .hero-watch-button:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
 .hero-playback-actions.linked { margin-top: 0; }

@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v10.3** (Commit-103).
+Current version: **v10.4** (Commit-104).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-104** adds **People** between Genres and Years. Browse creative leads with two or more local titles, open a filmography from a portrait, or search for anyone in the saved credits. Filters lets you choose a library and role, include single titles or show all staff. Sort by most titles, name or highest average rating. Use **Settings → Library → Update Details** to fill missing credits.
 
 **Commit-103** adds playback states and a menu to Home’s Continue cards. Resume, start over, mark the displayed file finished, choose an episode or show the file in its folder. Hide a title with Undo or restore it later in Customize Home. Title pages now share the banner’s logo and text styling and show one compact playback summary.
 
@@ -36,9 +38,13 @@ Storage covers the whole Theatre folder, including non-media files. Compare Thea
 
 Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 21, 2026**.
 
-Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a Watching page populated from playback. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
+Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, people, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a Watching page populated from playback. Title details show clickable Studios and Genres rows when metadata is available. Watch status sits beside the playback actions. Title-page heroes omit the synopsis for every library. The episode selector appears only when there are multiple groups.
 
 Personal Favorites keeps the Taste summary and Share of library panels at a compact width, shrinking them when necessary on narrow windows. Their height follows their contents.
+
+**Creative credits** appear on Anime, TV Shows, Movies and Cartoons title pages. A ⦁ separates names on the same row. Select a name for a filterable filmography of your local titles. The heading shows a cached provider portrait when available and initials otherwise. Open **⋯ → Full Credits** to search all saved staff. **Linked Profiles** lets you confirm or undo a link between an AniList and a TMDB profile.
+
+Opening a matched title refreshes missing or stale credits in the background. Use **Settings → Library → Update Details** to fill the cache across libraries. TMDB uses your existing credential. Unmatched and local-only titles need a provider match for credits. The Home carousel keeps its own synopsis.
 
 Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library, About and App Info sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 

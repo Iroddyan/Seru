@@ -1,13 +1,15 @@
 """Native playback cards for the Home carousel, shelves and Watching views."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from ..presentation.wording import ACTIONS, UNKNOWN_YEAR
 from ..presentation.continue_actions import continue_choices, gap_question, state_label
 from .title_heading import TitleHeading
 from .home_feature import FEATURE_HEIGHT, FeatureInfo, episode_key, remaining_time
-from .library_background import fetch_episode_titles, run_in_daemon_thread
+from .library_background import fetch_episode_titles, run_in_daemon_thread, run_in_pool
 from .library_gi import Adw, GdkPixbuf, Gtk, Pango
-from .library_images import TextureCache
+from .library_images import TextureCache, local_backdrop
 from .library_cards import poster_picture
 from .library_style import install_detail_css
 from .library_widgets import HeroBackdrop
@@ -232,7 +234,12 @@ class ContinueCard(Gtk.Box):
                 self.picture.set_visible(texture is not None)
                 self.fallback_poster.set_visible(texture is None)
             cache = FEATURE_ART if featured else ROW_ART
-            cache.load_async(str(card['backdrop_path']), ready)
+            path = Path(card["backdrop_path"])
+            if featured and self.feature.local_frame:
+                run_in_pool(lambda: local_backdrop(self.feature.local_frame, path),
+                            lambda image: cache.load_async(str(image), ready), "Home backdrop")
+            else:
+                cache.load_async(str(path), ready)
 
     def _build_feature(self, text, controls, on_open, on_toggle, on_watching):
         self.feature = self.card.get("feature_info") or FeatureInfo()
@@ -251,7 +258,7 @@ class ContinueCard(Gtk.Box):
         # name and tooltip always contain the plain-text title.
         self.title.set_max_width_chars(25)
         self.heading = TitleHeading(self.title)
-        self.heading.set_source(self.feature.tmdb)
+        self.heading.set_source(self.feature.tmdb if self.feature.tmdb_season == 1 else None)
         text.append(self.heading)
         facts = _label("feature-facts")
         facts.set_label(self.feature.facts)
@@ -334,8 +341,9 @@ class ContinueCard(Gtk.Box):
             season = self._episode_key[0]
             if season not in self._requested_seasons:
                 self._requested_seasons.add(season)
-                run_in_daemon_thread(lambda: fetch_episode_titles(tmdb_id, {season}),
-                                     self._show_names, "Home episode titles")
+                run_in_daemon_thread(
+                    lambda: fetch_episode_titles(tmdb_id, {season}, self.feature.tmdb_season),
+                    self._show_names, "Home episode titles")
 
     def _show_names(self, names):
         self._names.update(names)

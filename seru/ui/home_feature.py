@@ -1,7 +1,7 @@
 """Data and display rules for the manually selected Home feature."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 
 from ..config.settings import LIBRARY_LABELS
@@ -17,13 +17,15 @@ class FeatureInfo:
     facts: str = ""
     synopsis: str = ""
     tmdb: tuple[str, int] | None = None
+    tmdb_season: int = 1
+    local_frame: dict | None = field(default=None, hash=False)
 
 
 def feature_info(repo, card) -> FeatureInfo:
     """Use the same local match and year correction as the title page."""
     identity = (card["library_type"], card["title_key"])
     source = repo.metadata_override(*identity) or repo.metadata_match(*identity)
-    backdrop = repo.metadata_backdrop(*identity)
+    backdrop = repo.metadata_backdrop(*identity) or {}
     tmdb = logo_source(source, backdrop, card.get("kind"))
     if tmdb and not source:
         source = {"provider": "tmdb", "provider_id": str(tmdb[1])}
@@ -41,7 +43,8 @@ def feature_info(repo, card) -> FeatureInfo:
     facts = [LIBRARY_LABELS.get(card["library_type"]), str(year) if year else None, *genres[:2]]
     if score and 0 < score <= 10:
         facts.append(f"★ {score:.1f}")
-    return FeatureInfo("  ·  ".join(filter(None, facts)), show.description, tmdb)
+    return FeatureInfo("  ·  ".join(filter(None, facts)), show.description, tmdb,
+                       backdrop.get("tmdb_season", 1), backdrop.get("local_frame"))
 
 
 def home_continue(repo, snapshot, active, hidden=frozenset()):

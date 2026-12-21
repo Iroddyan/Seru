@@ -16,6 +16,7 @@ DESTINATIONS = MappingProxyType({
     "personal-favorites": "Personal Favorites",
     "studio": "Studios",
     "genres": "Genres",
+    "people": "People",
     "years": "Years",
     "rankings": "Top Rated",
     "review": "Review",

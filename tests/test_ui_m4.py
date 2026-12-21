@@ -167,6 +167,69 @@ class M4InterfaceTests(unittest.TestCase):
         labels = self.labels(self.page.grid)
         self.assertLess(labels.index("Alpha"), labels.index("Zebra"))
 
+    def test_people_directory_search_and_return(self):
+        from seru.metadata.credits import Credit, CreditBatch
+        repo = self.fixture.repo
+        for number, library in enumerate(("tv", "cartoons"), 1):
+            self.fixture.index("Show", library=library)
+            repo.set_metadata_match(library, "show", "tmdb", str(number))
+            job = repo.credit_job(library, "show", "series")
+            staff = [Credit("4", "Alex Smith", "composer", "Music")]
+            if number == 1:
+                staff.append(Credit("5", "Kim Lee", "other", "Key Animation"))
+            repo.save_credits(job, repo.claim_credits(job), CreditBatch(tuple(staff)))
+        self.window.show_people()
+        page = self.window.people_page
+        self.wait_for(lambda: "Alex Smith" in self.labels(page.grid))
+        self.assertEqual(self.window.navigation.get_selected_row(), self.window.navigation_rows["people"])
+        self.assertNotIn("Kim Lee", self.labels(page.grid))
+        self.window.search.set_text("Kim")
+        self.wait_for(lambda: "Kim Lee" in self.labels(page.grid))
+        page.grid.get_first_child().get_child().emit("clicked")
+        self.wait_for(lambda: self.window.tag_results_page.tag_heading.get_label() == "Kim Lee")
+        self.window._tag_page_back()
+        self.assertEqual(self.window.stack.get_visible_child_name(), "people")
+        self.assertEqual(self.window.search.get_text(), "Kim")
+        self.assertIn("Kim Lee", self.labels(page.grid))
+
+    def test_credits_dialog_filmography_role_filter_and_back(self):
+        from seru.metadata.credits import Credit, CreditBatch
+        repo = self.fixture.repo
+        for library, title, role in (("movies", "Film", "director"), ("cartoons", "Show", "composer")):
+            title_id, _ = self.fixture.index(title, library=library, relative=f"{title}/File.mkv")
+            repo.set_metadata_match(library, title.lower(), "tmdb", str(title_id))
+            job = repo.credit_job(library, title.lower(), "movie" if library == "movies" else "series")
+            batch = CreditBatch((Credit("4", "Alex", role, role.title()),))
+            repo.save_credits(job, repo.claim_credits(job), batch)
+            repo.cache_metadata("tmdb", str(title_id), '{"seru_details_cached":true,"overview":"Plot text"}', None)
+            self.window.show_title(title_id)
+            detail = self.window.detail_page
+            self.wait_for(lambda: detail.get_mapped() and detail.hero_spacer.get_height() > 0)
+            self.assertNotIn("Plot text", self.labels(detail.hero_info))
+            self.assertEqual(detail.hero_spacer._links.get_spacing(), detail.hero_info.get_spacing())
+            self.assertEqual(detail.hero_spacer._rows[0][2][0].get_label(), "Alex")
+        detail.credits_button.emit("clicked")
+        self.wait_for(lambda: detail._credit_dialog and detail._credit_dialog.get_mapped())
+        dialog = detail._credit_dialog
+        dialog.search.set_text("composer")
+        dialog._filter()
+        dialog.rows.get_first_child().emit("activated")
+        page = self.window.tag_results_page
+        self.wait_for(lambda: page.get_mapped() and page.role_filter.get_visible())
+        self.assertEqual(page.tag_heading.get_label(), "Alex")
+        self.assertTrue(page.portrait.get_visible())
+        self.assertEqual(page.portrait.get_text(), "Alex")
+        self.assertIsNone(page.portrait.get_custom_image())
+        self.assertGreater(page.poster_grid.get_margin_start(), 0)
+        self.assertEqual(page.poster_grid.get_margin_start(), page.header.get_margin_start())
+        self.assertEqual(page.poster_grid.get_margin_end(), page.header.get_margin_end())
+        self.assertEqual(sum(isinstance(node, Gtk.FlowBoxChild) for node in children(page.poster_grid)), 2)
+        page.role_filter.set_selected(page._roles.index("director"))
+        self.assertEqual(sum(isinstance(node, Gtk.FlowBoxChild) for node in children(page.poster_grid)), 1)
+        self.window._tag_page_back()
+        self.assertEqual(detail.anime_id, title_id)
+        self.assertEqual(self.window.stack.get_visible_child_name(), "detail")
+
     def test_detail_metadata_uses_plain_links_and_hides_duplicate_original(self):
         title_id, _ = self.add_fixture()
         self.window.show_title(title_id)
@@ -182,10 +245,15 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertTrue(all(link.has_css_class("show-tag-link") for link in links))
         self.assertFalse(any(link.has_css_class("show-tag-bar") for link in links))
         links[1].emit("clicked")
-        self.assertEqual(calls, [("genre", "Comedy")])
+        studio = detail.studio_chips.get_first_child()
+        self.assertEqual(studio.get_label(), "Studio")
+        studio.emit("clicked")
+        self.assertEqual(calls, [("genre", "Comedy"), ("studio", "Studio")])
+        self.assertTrue(detail.studio_chips.get_parent().get_visible())
         detail._set_show_metadata({"title": "A Film", "genres": [
             {"name": name} for name in ("Drama", "Comedy", "Action", "Mystery", "Sci-Fi", "Fantasy")
         ]}, "A Film")
+        self.assertFalse(detail.studio_chips.get_parent().get_visible())
         self.assertEqual(sum(isinstance(node, Gtk.Button)
                              for node in children(detail.genre_chips)), 6)
         self.assertTrue(detail.watching_button.has_css_class("show-detail-control"))

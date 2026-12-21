@@ -5,7 +5,8 @@ and the detail record used to be fetched (and cached with `seru_details_cached`)
 title's page was opened, so the Genres and Studio pages could only list titles already visited.
 This runner fills in the rest in the background.
 
-  * Titles whose cached payload already has `seru_details_cached` are skipped.
+  * Skip cached detail records. The separate credit pass checks its own freshness
+    markers even if all the genre and studio data was already present.
   * A provider error stores nothing, so that title is retried on the next run. Several errors in
     a row (rate limiting, offline) stop the run early instead of hammering the provider.
   * AniList is rate limited to roughly 90 requests a minute, so calls are spaced out.
@@ -34,9 +35,16 @@ class DetailBackfillReport:
     skipped: int = 0     # already had details (or provider unavailable)
     unsupported: int = 0  # manual/local matches: there is no provider record to fetch
     stopped: bool = False
+    credits: int = 0
+    deferred: int = 0
+    credits_unsupported: int = 0
+    missing_credential: int = 0
 
     def summary(self) -> str:
-        return (f"{self.fetched} detail records cached, {self.failed} failed (will retry), "
+        return (f"{self.fetched} detail records, {self.credits} credit updates, {self.deferred} deferred, "
+                f"{self.failed} failed (will retry), "
+                f"{self.credits_unsupported} without a credit source, "
+                f"{self.missing_credential} waiting for a TMDB credential, "
                 f"{self.skipped} already cached, {self.unsupported} manual/local (nothing to fetch)"
                 + (", stopped early" if self.stopped else ""))
 
@@ -120,4 +128,7 @@ def backfill_details(database_path: Path, providers_for, artwork_dir: Path, *, c
             time.sleep(_PAUSE_SECONDS.get(provider, 0.5))
     finally:
         repository.close()
+    if not (should_stop and should_stop()):
+        from .credit_sync import backfill_credits
+        backfill_credits(database_path, report, credential, should_stop or (lambda: False), on_result)
     return report

@@ -2,12 +2,12 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from seru.database.repository import LibraryRepository, unwatched_location_id
 from seru.media.ffprobe import MediaMetadata
 from seru.ui.library_detail import (
-    default_playback_episode, dominant_specs, duration_fact, episode_chips,
+    DetailHeroMixin, default_playback_episode, dominant_specs, duration_fact, episode_chips,
     dominant_specs_by_group, episode_column_limit, format_specs, resolution_fact,
     show_season_heading, summary_specs, technical_specs,
 )
@@ -148,6 +148,27 @@ class SideCountsTests(unittest.TestCase):
             self.assertEqual(repo.title_side_counts(title_id + 999), {"watched": 0, "downloads": 0})
 
 
+class DetailHeroTests(unittest.TestCase):
+    def test_late_local_art_cannot_replace_another_title(self):
+        hero = Mock(_poster_fallback="poster.png", _backdrop_generation=5)
+        with patch("seru.ui.library_detail.run_in_pool") as worker:
+            DetailHeroMixin._show_title_backdrop(
+                hero, {"local_frame": {"inode": 4}, "artwork_path": "sequel.jpg"})
+        hero._show_backdrop.assert_called_once_with("poster.png")
+        ready = worker.call_args.args[1]
+        hero._backdrop_generation += 1
+        ready(Path("sequel.jpg"))
+        hero._show_backdrop.assert_called_once_with("poster.png")
+
+    def test_metadata_does_not_add_a_synopsis_to_title_heroes(self):
+        for field in ("overview", "description"):
+            hero = Mock()
+            DetailHeroMixin._set_show_metadata(hero, {field: "Plot text"}, "Title")
+            hero.synopsis_label.set_label.assert_not_called()
+            hero._update_synopsis.assert_not_called()
+            hero.hero_info.append.assert_not_called()
+
+
 class SeasonHeadingTests(unittest.TestCase):
     @staticmethod
     def layout(*seasons):
@@ -155,21 +176,28 @@ class SeasonHeadingTests(unittest.TestCase):
             {"season_number": season, "relative_path": f"Show/S{season:02d}E01.mkv",
              "is_movie": False} for season in seasons])
 
-    def test_lone_later_season_is_named_on_either_side(self):
-        for side in ("downloads", None):
-            self.assertTrue(show_season_heading(self.layout(3, 3), side))
+    def test_lone_later_season_or_story_unit_gets_a_plain_heading(self):
+        layouts = [self.layout(3, 3)]
+        for name in ("Cour 1", "Final Arc", "Part 1"):
+            layouts.append(build_episode_layout([
+                {"season_number": 1, "relative_path": f"Show/{name}/E1.mkv"}]))
+        for layout in layouts:
+            self.assertTrue(show_season_heading(layout))
+            self.assertFalse(layout.needs_selector)
 
-    def test_lone_season_one_is_named_only_on_the_unwatched_side(self):
-        self.assertTrue(show_season_heading(self.layout(1), "downloads"))
-        self.assertFalse(show_season_heading(self.layout(1), None))
+    def test_lone_season_one_needs_no_heading_on_either_side(self):
+        self.assertFalse(show_season_heading(self.layout(1, 1)))
+        self.assertFalse(show_season_heading(self.layout()))
 
     def test_several_seasons_always_use_the_selector(self):
-        self.assertTrue(show_season_heading(self.layout(1, 2), None))
+        layout = self.layout(1, 2)
+        self.assertTrue(show_season_heading(layout))
+        self.assertTrue(layout.needs_selector)
 
     def test_a_movie_page_has_no_season_heading(self):
         movie = build_episode_layout([{"season_number": None, "relative_path": "Film.mkv",
                                        "is_movie": True}])
-        self.assertFalse(show_season_heading(movie, "downloads"))
+        self.assertFalse(show_season_heading(movie))
 
 
 class DefaultPlaybackTests(unittest.TestCase):

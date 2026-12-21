@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from seru.metadata import title_logos as logos, episode_titles
@@ -12,6 +13,8 @@ from seru.presentation.watch_state import next_action
 from seru.ui.continue_card import ContinueCard
 from seru.ui.home import HomePage
 from seru.ui.home_feature import FeatureInfo, episode_key, home_continue, remaining_time
+from seru.ui.library_background import fetch_episode_titles
+from seru.ui.library_images import local_backdrop
 from seru.ui.library_gi import Gdk, GLib
 from test_continue_card_updates import card_controls
 import test_progress as fixtures
@@ -49,6 +52,51 @@ class FeatureTests(unittest.TestCase):
         BackdropStore(repo).save("anime", "example", "tv", 32, None, "none")
         info = home_continue(repo, None, True)[0]["feature_info"]
         self.assertEqual(info, FeatureInfo("Anime  ·  ★ 8.4", "A story.", ("tv", 32)))
+
+    def test_separate_anilist_sequel_uses_its_own_art_without_changing_the_match(self):
+        repo = self.fixture("anime")
+        identity = ("anime", "example")
+        store = BackdropStore(repo)
+        store.save(*identity, "tv", 105248, "original.jpg", "ok")
+        repo.set_metadata_match(*identity, "anilist", "120377")
+        self.assertEqual(repo.metadata_backdrop(*identity)["artwork_path"], "original.jpg")
+        repo.set_metadata_match(*identity, "anilist", "195539")
+        with patch.dict(os.environ, XDG_CACHE_HOME=str(repo.database_path.parent)):
+            art = repo.metadata_backdrop(*identity)
+            card = home_continue(repo, None, True)[0]
+        self.assertEqual(card["feature_info"].tmdb_season, 2)
+        self.assertEqual(card["feature_info"].tmdb, ("tv", 105248))
+        self.assertEqual(card["backdrop_path"], art["artwork_path"])
+        self.assertEqual(card["feature_info"].local_frame, art["local_frame"])
+        self.assertNotEqual(card["backdrop_path"], "original.jpg")
+        self.assertEqual(store.row(*identity)["artwork_path"], "original.jpg")
+        self.assertEqual(card["watch_files"][0]["season_number"], 1)
+        frame, dest = art["local_frame"], Path(art["artwork_path"])
+        with patch("seru.ui.library_images.generate_episode_thumbnail") as generate:
+            self.assertIsNone(local_backdrop(dict(frame, inode=-1), dest))
+            generate.assert_not_called()
+            local_backdrop(frame, dest)
+            generate.assert_called_once_with(Path(frame["root_path"]) / frame["relative_path"],
+                                             dest, frame["duration_seconds"], hero=True)
+            dest.parent.mkdir(parents=True)
+            dest.write_bytes(b"cached")
+            self.assertEqual(local_backdrop(frame, dest), dest)
+            self.assertEqual(generate.call_count, 1)
+        repo.set_metadata_override(*identity, "tmdb", "105248")
+        self.assertEqual(repo.metadata_backdrop(*identity)["artwork_path"], "original.jpg")
+
+    def test_episode_names_use_the_mapped_season_without_reusing_the_original(self):
+        with patch("seru.metadata.sync.load_tmdb_credential", return_value=""), \
+                patch.object(episode_titles, "load_episode_titles") as fetch:
+            fetch.return_value = {(2, 1): "Sequel", (0, 2): "Special"}
+            self.assertEqual(fetch_episode_titles(105248, {0, 1}, 2),
+                             {(1, 1): "Sequel", (0, 2): "Special"})
+            fetch.assert_called_once_with(105248, {0, 2}, "")
+            fetch.return_value = {}
+            self.assertEqual(fetch_episode_titles(105248, {1}, 2), {})
+            fetch.assert_called_with(105248, {2}, "")
+            fetch_episode_titles(105248, {1})
+            fetch.assert_called_with(105248, {1}, "")
 
     def test_no_metadata_and_bad_movie_payload_fall_back(self):
         repo = self.fixture("movies")

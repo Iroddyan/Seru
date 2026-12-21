@@ -160,15 +160,16 @@ def _has_content(path: Path) -> bool:
         return False
 
 
-def _extract_frame(media_path: Path, output: Path, seek_seconds: float) -> bool:
+def _extract_frame(media_path: Path, output: Path, seek_seconds: float, *, hero: bool = False) -> bool:
     # ffmpeg can succeed without writing anything (a seek past the end), so an earlier
     # attempt must not be left behind to pass for this one.
     output.unlink(missing_ok=True)
+    size = "1920:1080" if hero else "480:270"
     result = subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss",
          f"{seek_seconds:.2f}", "-i", str(media_path), "-frames:v", "1",
-         "-vf", "scale=480:270:force_original_aspect_ratio=increase,crop=480:270",
-         "-q:v", "5", "-y", str(output)],
+         "-vf", f"scale={size}:force_original_aspect_ratio=increase,crop={size}",
+         "-q:v", "2" if hero else "5", "-y", str(output)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25, check=False,
     )
     return result.returncode == 0 and _has_content(output)
@@ -186,23 +187,24 @@ def _frame_detail(image: Path) -> float:
     return statistics.pstdev(result.stdout)
 
 
-def _write_best_frame(media_path: Path, output: Path, duration_seconds: float) -> bool:
+def _write_best_frame(media_path: Path, output: Path, duration_seconds: float, *, hero: bool = False) -> bool:
     """Leave the first frame with enough detail in `output`, else the least flat one."""
     best_detail, best_position = -1.0, 0.0  # 0.0 covers clips too short for any position
-    for share in _FRAME_POSITIONS:
+    # Choose a different shot for the wide, top-aligned hero than for the tile.
+    for share in ((0.325, 0.36, 0.42) if hero else _FRAME_POSITIONS):
         position = max(duration_seconds * share, 1.0)
-        if not _extract_frame(media_path, output, position):
+        if not _extract_frame(media_path, output, position, hero=hero):
             continue
         detail = _frame_detail(output)
         if detail >= _MIN_FRAME_DETAIL:
             return True
         if detail > best_detail:
             best_detail, best_position = detail, position
-    return _extract_frame(media_path, output, best_position)
+    return _extract_frame(media_path, output, best_position, hero=hero)
 
 
 def generate_episode_thumbnail(media_path: Path, destination: Path,
-                               duration_seconds: float | None) -> Path | None:
+                               duration_seconds: float | None, *, hero: bool = False) -> Path | None:
     """Write the thumbnail atomically, so an interrupted run never leaves a broken one cached."""
     if _has_content(destination):
         return destination
@@ -214,7 +216,7 @@ def generate_episode_thumbnail(media_path: Path, destination: Path,
         return None
     partial = Path(name)
     try:
-        if not _write_best_frame(media_path, partial, duration_seconds or 300):
+        if not _write_best_frame(media_path, partial, duration_seconds or 300, hero=hero):
             return None
         os.replace(partial, destination)
         return destination
@@ -222,6 +224,24 @@ def generate_episode_thumbnail(media_path: Path, destination: Path,
         return None
     finally:
         partial.unlink(missing_ok=True)
+
+
+def local_backdrop(frame: dict, destination: Path) -> Path | None:
+    """Worker only. Reuse a local still offline, or extract one from the indexed file."""
+    if _has_content(destination):
+        return destination
+    root = Path(frame["root_path"])
+    path = root / frame["relative_path"]
+    try:
+        if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+            return None
+        stat = path.stat()
+    except (OSError, RuntimeError):
+        return None
+    expected = tuple(frame[key] for key in ("device_id", "inode", "file_size", "modified_ns"))
+    if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != expected:
+        return None
+    return generate_episode_thumbnail(path, destination, frame["duration_seconds"], hero=True)
 
 
 def _read_cached_thumbnail(path: Path) -> GdkPixbuf.Pixbuf | None:

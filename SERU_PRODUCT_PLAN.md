@@ -1,8 +1,32 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.3 (Commit-103)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.4 (Commit-104)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## People (Commit-104)
+
+People sits between Genres and Years. It uses saved staff identities and current local titles from Anime, TV Shows, Movies and Cartoons. The initial view shows creative leads with two or more qualifying titles. Filters can include single-title leads, show all staff or restrict results to one library or role. Name searches include linked names and all staff within the chosen library and role.
+
+The directory sorts by most titles, name or highest average rating. Each qualifying local title counts once per person, even when they held several jobs. Unrated titles count toward totals and are excluded from averages. People without ratings sort last by rating. Portraits load for visible cards in groups of up to three concurrent requests. Each page holds up to 48 cards. Opening a card leads to the existing filmography and Back restores the directory.
+
+Offline checks cover identity links, filtering, counts, averages, paging, rematches, navigation and portrait scheduling. The directory was also queried against a copy of the library. Live desktop verification of the People grid remains pending.
+
+**Next planned milestone** is New Episodes and Recently Added on Home (Commit-105).
+
+## Title details (Commit-104)
+
+Studios and Genres have labeled links. Single groups need no dropdown. A later season, cour, arc or part keeps its name as a plain heading. All four title-page heroes omit the synopsis, including movies. Home retains its separate banner text.
+
+For the separately indexed Cyberpunk sequel, title details and the Home feature use TMDB season 2 names for local season 1 and a still from the sequel’s first indexed episode. The original keeps its existing art and episode names. Neither the library numbering nor playback history changes.
+
+## Creative credits (Commit-104)
+
+Title details show up to four prioritized credit rows with ⦁ between visible names. The [detail page rules](docs/DETAIL_PAGES.md) list the roles per library. Select a name for a local filmography, filter it by role, or use Linked Profiles to join or separate two provider identities. Filmographies load portraits on demand from saved staff profiles and fall back to initials. The searchable Full Credits dialog includes episode staff and the original provider roles.
+
+Opening a title and Update Details share a durable credit cache. The additive tables extend user schema 11 so the installed v10.3 build can still open the database. The rebuildable file index holds no person links.
+
+Offline checks cover provider responses, re-matching, profile links, title transfers, index rebuilds and backfill. The migration preserved all existing rows on a copy of the library and the installed build reopened it. The owner reviewed title heroes for all four libraries on the desktop. Live provider error handling and portrait downloads still need verification.
 
 ## Home Continue actions and title details (Commit-103)
 

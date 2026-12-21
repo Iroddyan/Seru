@@ -88,9 +88,15 @@ def fetch_and_cache_details(database_path: Path, provider: str, provider_id: str
     return details
 
 
-def fetch_episode_titles(tmdb_id: int, seasons: set[int]) -> dict[tuple[int, int], str]:
+def fetch_episode_titles(tmdb_id: int, seasons: set[int], season_one: int = 1) -> dict[tuple[int, int], str]:
+    """Request provider seasons but return keys in the library's own numbering."""
     from ..metadata.episode_titles import load_episode_titles
     from ..metadata.sync import load_tmdb_credential
 
     credential = load_tmdb_credential()
-    return load_episode_titles(tmdb_id, seasons, credential)
+    if season_one == 1 or 1 not in seasons:
+        return load_episode_titles(tmdb_id, seasons, credential)
+    names = load_episode_titles(tmdb_id, (seasons - {1}) | {season_one}, credential)
+    local = {key: name for key, name in names.items() if key[0] in seasons}
+    local.update({(1, number): name for (season, number), name in names.items() if season == season_one})
+    return local

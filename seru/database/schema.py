@@ -304,3 +304,36 @@ CREATE TABLE IF NOT EXISTS year_corrections (
     PRIMARY KEY(library_type,title_key)
 );
 """
+
+# Independent additive extension. Older v10.3 installs reject user_version > 11.
+CREDIT_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS people (
+    person_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    display_name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS person_provider_ids (
+    provider TEXT NOT NULL, provider_person_id TEXT NOT NULL,
+    person_id INTEGER NOT NULL REFERENCES people(person_id),
+    name TEXT NOT NULL, portrait TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(provider, provider_person_id), UNIQUE(person_id, provider)
+);
+CREATE TABLE IF NOT EXISTS media_credits (
+    library_type TEXT NOT NULL, title_key TEXT NOT NULL,
+    provider TEXT NOT NULL, provider_id TEXT NOT NULL, kind TEXT NOT NULL,
+    provider_person_id TEXT NOT NULL, role_type TEXT NOT NULL, raw_role TEXT NOT NULL,
+    department TEXT NOT NULL, is_primary INTEGER NOT NULL, display_order INTEGER NOT NULL,
+    episode_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(library_type,title_key,provider,provider_id,kind,provider_person_id,raw_role,department),
+    FOREIGN KEY(provider,provider_person_id) REFERENCES person_provider_ids(provider,provider_person_id)
+);
+CREATE INDEX IF NOT EXISTS credits_by_person ON media_credits(provider,provider_person_id);
+CREATE TABLE IF NOT EXISTS credit_fetch_state (
+    library_type TEXT NOT NULL, title_key TEXT NOT NULL, provider TEXT NOT NULL,
+    provider_id TEXT NOT NULL, kind TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','complete','partial','empty','failed','unsupported')),
+    attempts INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER, retry_at INTEGER NOT NULL DEFAULT 0,
+    lease TEXT, lease_until INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(library_type,title_key)
+);
+"""
+USER_SCHEMA_SQL += CREDIT_SCHEMA_SQL

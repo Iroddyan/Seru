@@ -69,6 +69,13 @@ class CoverageYearActionsTests(unittest.TestCase):
                 child = child.get_next_sibling()
         return found
 
+    def test_selector_disappears_when_switching_to_a_single_season(self):
+        self.page.show_anime(self.ids["naruto"])
+        self.assertTrue(self.page.episodes_heading.get_visible())
+        self.page.show_anime(self.ids["example"])
+        self.assertFalse(self.page.episodes_heading.get_visible())
+        self.assertFalse(self.page.episode_group_label.get_visible())
+
     def test_coverage_action_only_for_curated_title_and_displays_uncertainty(self):
         self.page.show_anime(self.ids["example"])
         self.assertFalse(self.page.file_coverage_button.get_visible())

@@ -30,6 +30,7 @@ from .home import HomePage
 from .personal_favorites import PersonalFavoritesPage
 from .rankings import RankingsPage
 from .genres import GenresPage
+from .people import PeoplePage
 from .global_search import GlobalSearchPage
 from .page_header import PageHeader
 from .library import AnimeDetailPage
@@ -115,7 +116,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         search_clamp.set_child(self.search)
         header.set_title_widget(search_clamp)
         self.details_control = SyncControl(
-            ACTIONS["update_details"], "Fetch genres, studios and ratings for every title",
+            ACTIONS["update_details"], "Fetch genres, studios, ratings and credits for every title",
             self._start_details_backfill, self._cancel_details_sync)
         self.metadata_control = SyncControl(
             ACTIONS["match_titles"], "Match new titles and download posters and backdrops",
@@ -193,9 +194,10 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             on_switch_side=self.show_title,
             on_add_to_collection=lambda identity: self.collections_page.open_add_title_dialog(identity),
         )
+        self.people_page = PeoplePage(self.database_path, self.show_tag_page)
         self.tag_results_page = TagResultsPage(
             self.database_path, self.show_title, self._tag_page_back,
-            self.show_personal_favorites,
+            self.show_personal_favorites, on_profiles_changed=self.people_page.invalidate,
         )
         self.global_search_page = GlobalSearchPage(
             self.database_path, self.show_title, self.show_personal_favorites)
@@ -261,6 +263,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.stack.add_named(self.wishlist_page, "wishlist")
         self.stack.add_named(self.review_page, "review")
         self.stack.add_named(self.genres_page, "genres")
+        self.stack.add_named(self.people_page, "people")
         self.stack.add_named(self.personal_favorites_page, "personal-favorites")
         self.stack.add_named(self.rankings_page, "rankings")
         self.stack.add_named(self.years_page, "years")
@@ -701,6 +704,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self.watching_page.set_search(self.search.get_text())
         elif visible == "genres":
             self.genres_page.reload(self.search.get_text())
+        elif visible == "people":
+            self.people_page.set_search(query)
         elif visible == "years":
             self.years_page.reload(self.search.get_text())
         elif visible == "collections":
@@ -954,7 +959,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             page.reload(self.search.get_text(), favorites_only=self.favorites_only)
 
     _REFRESH_PAGES = {"home": "Home", "watching": "Watching", "wishlist": "Wishlist",
-                      "statistics": "Statistics"}
+                      "statistics": "Statistics", "people": "People"}
 
     def _background_view_changed(self, *_args: object) -> None:
         """One current-page action. The Storage tab owns its separate disk scan."""
@@ -1112,11 +1117,14 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         if worker.start():
             self._details_sync_worker = worker
             self._details_sync_running = True
-            self.details_control.set_running("Checking…", "Fetching genres and studios.")
+            self.details_control.set_running("Checking…", "Fetching genres, studios and credits.")
 
     def _details_sync_progress(self, title: object, outcome: str, detail: str) -> None:
         if self._details_cancelled:
             return
+        job = getattr(title, "credit_job", None)
+        if job and self.stack.get_visible_child_name() == "detail":
+            self.detail_page.refresh_credit_rows(job)
         # detail looks like "12/87" (optionally followed by an error message).
         position, _, _rest = detail.partition(" ")
         done, _, total = position.partition("/")
@@ -1134,12 +1142,24 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         if report is None:
             self.details_control.set_idle("Cancelled" if self._details_cancelled else "No result")
             return
-        text = f"{report.fetched:,} cached" if report.fetched else "Up to date"
+        results = [f"{report.fetched:,} details"] if report.fetched else []
+        if getattr(report, "credits", 0):
+            results.append(f"{report.credits:,} credit updates")
+        if getattr(report, "missing_credential", 0):
+            results.append("TMDB credential needed")
+        if getattr(report, "deferred", 0):
+            results.append(f"{report.deferred:,} deferred")
         if report.failed:
-            text = f"{report.failed:,} failed" if not report.fetched else f"{text} · {report.failed} failed"
+            results.append(f"{report.failed:,} failed")
+        text = " · ".join(results) or "Up to date"
         self.details_control.set_idle("Cancelled · " + text if self._details_cancelled else text, report.summary())
         if report.fetched:
             self._refresh_library_in_background()
+        if getattr(report, "credits", 0):
+            self.people_page.invalidate()
+        if (getattr(report, "credits", 0) and self.stack.get_visible_child_name() == "tag-results"
+                and self.tag_results_page.tag_type == "person"):
+            self.tag_results_page.reload_tag()
 
     def _backdrop_sync_finished(self, report: object | None, error: Exception | None) -> None:
         self._backdrop_sync_running = False
@@ -1719,6 +1739,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self._archive_watcher.close()
         self.statistics_page.stop()
         self.years_page.stop()
+        self.people_page.stop()
         self.collections_page.stop()
         for worker in (self._metadata_sync_worker, self._backdrop_sync_worker, self._details_sync_worker):
             if worker is not None:

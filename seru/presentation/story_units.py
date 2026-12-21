@@ -25,7 +25,7 @@ class EpisodeLayout:
 
     @property
     def needs_selector(self) -> bool:
-        return any(group != key for key in self.keys for group in self.groups)
+        return len(self.choices) > 1
 
     def default_index(self, previous: GroupKey | None = None) -> int:
         for wanted in (previous, 1):
