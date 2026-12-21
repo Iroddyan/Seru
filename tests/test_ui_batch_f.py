@@ -67,7 +67,7 @@ class BatchFNavigationTests(unittest.TestCase):
                 while child is not None:
                     pending.append(child)
                     child = child.get_next_sibling()
-            sections = (self.page.basic, self.page.maintenance, self.page.advanced,
+            sections = (self.page.basic, self.page.maintenance,
                         self.page.about, self.page.app_info)
             self.assertEqual(len(buttons), len(sections))
             for button, section in zip(reversed(buttons), sections):
@@ -83,7 +83,7 @@ class BatchFNavigationTests(unittest.TestCase):
     def test_opening_and_navigating_does_not_save_or_change_settings(self):
         before = dict(self.settings.data)
         for section in (self.page.about, self.page.app_info, self.page.maintenance,
-                        self.page.advanced, self.page.basic):
+                        self.page.basic):
             self.page.set_visible_page(section)
             self.pump()
         self.assertEqual(self.settings.data, before)

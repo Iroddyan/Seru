@@ -1,11 +1,8 @@
-"""Settings navigation and PIN-gated advanced preferences."""
+"""Settings navigation, library maintenance and preferences."""
 from __future__ import annotations
 
 import copy
 from datetime import datetime
-import hashlib
-import hmac
-import secrets
 import threading
 import weakref
 from pathlib import Path
@@ -20,20 +17,6 @@ from .about import AboutPage
 from .app_info import AppInfoPage
 from .appearance import apply_appearance
 from .page_header import PageHeader
-
-
-def _pin_hash(pin: str, salt: bytes | None = None) -> str:
-    salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, 180_000)
-    return f"{salt.hex()}:{digest.hex()}"
-
-
-def _pin_matches(pin: str, stored: str) -> bool:
-    try:
-        salt_hex, digest_hex = stored.split(":", 1)
-        return hmac.compare_digest(_pin_hash(pin, bytes.fromhex(salt_hex)).split(":", 1)[1], digest_hex)
-    except (ValueError, TypeError):
-        return False
 
 
 class LocationRow(Adw.ActionRow):
@@ -143,13 +126,9 @@ class SettingsPage(Gtk.Box):
         self.basic = Adw.PreferencesPage()
         self.basic.set_title("General")
         self.basic.set_icon_name("preferences-system-symbolic")
-        self.advanced = Adw.PreferencesPage()
-        self.advanced.set_title("Advanced")
-        self.advanced.set_icon_name("applications-engineering-symbolic")
         self.add_settings_section(self.basic, "basic", "General", "preferences-system-symbolic")
         self.maintenance = Adw.PreferencesPage(title="Library", icon_name="folder-symbolic")
         self.add_settings_section(self.maintenance, "maintenance", "Library", "folder-symbolic")
-        self.add_settings_section(self.advanced, "advanced", "Advanced", "applications-engineering-symbolic")
         self.about = AboutPage()
         self.add_settings_section(self.about, "about", "About", "help-about-symbolic")
         self.app_info = AppInfoPage()
@@ -266,27 +245,20 @@ class SettingsPage(Gtk.Box):
         self.basic_status = self._status_label()
         appearance.add(self.basic_status)
         self.basic.add(appearance)
-        self._build_maintenance(maintenance_widgets or {})
-        gate = Adw.PreferencesGroup(title="Advanced Settings", description="Protected by a local six-digit PIN.")
-        self.pin = Adw.PasswordEntryRow(title="Six-Digit PIN")
-        gate.add(self.pin)
-        self.pin_status = Gtk.Label(label="", xalign=0, wrap=True)
-        gate.add(self.pin_status)
-        gate.add(self._action_row("Unlock Advanced Settings", self._unlock))
-        self.advanced.add(gate)
-        self.advanced_group = Adw.PreferencesGroup(title="Advanced")
-        self.advanced_group.set_visible(False)
-        self.probe_metadata = Adw.SwitchRow(title="Read Media Details", subtitle="Use ffprobe to read technical metadata.")
+        scanning = Adw.PreferencesGroup(title=SETTINGS_GROUPS["scanning"])
+        self.probe_metadata = Adw.SwitchRow(
+            title="Read Media Details",
+            subtitle="Use ffprobe during library scans to read resolution, codecs and duration. "
+                     "Turning this off keeps details already collected.")
         self.probe_metadata.set_active(bool(settings.data.get("probe_metadata", True)))
         self.probe_metadata.add_suffix(self._reset_button(lambda: self.probe_metadata.set_active(True)))
-        self.advanced_group.add(self.probe_metadata)
-        self.advanced_pin = Adw.PasswordEntryRow(title="New Six-Digit PIN")
-        self.advanced_group.add(self.advanced_pin)
-        self.advanced_group.add(self._action_row("Apply Advanced Settings", self._apply_advanced))
-        self.advanced_group.add(self._action_row("Reset Advanced Settings", self._reset_advanced))
-        self.advanced.add(self.advanced_group)
-        self.probe_metadata.connect("notify::active", self._advanced_changed)
-        self.advanced_pin.connect("changed", self._advanced_changed)
+        scanning.add(self.probe_metadata)
+        scanning.add(self._action_row("Apply Scan Preferences", self._apply_scanning))
+        self.scanning_status = self._status_label()
+        scanning.add(self.scanning_status)
+        self.probe_metadata.connect("notify::active", self._scanning_changed)
+        self.maintenance.add(scanning)
+        self._build_maintenance(maintenance_widgets or {})
 
     def _switcher_visibility_changed(self, *_args: object) -> None:
         self.switcher_bar.set_reveal(self.switcher.get_title_visible())
@@ -423,10 +395,18 @@ class SettingsPage(Gtk.Box):
                    self.startup.get_active() != bool(self.settings.data.get("scan_on_startup", True)))
         self.behavior_status.set_label("Behavior has unapplied changes." if pending else "")
 
-    def _advanced_changed(self, *_args: object) -> None:
-        pending = (self.probe_metadata.get_active() != bool(self.settings.data.get("probe_metadata", True))
-                   or bool(self.advanced_pin.get_text().strip()))
-        self.pin_status.set_label("Advanced settings have unapplied changes." if pending else "")
+    def _scanning_changed(self, *_args: object) -> None:
+        pending = self.probe_metadata.get_active() != bool(self.settings.data.get("probe_metadata", True))
+        self.scanning_status.set_label("Scan preferences have unapplied changes." if pending else "")
+
+    def _apply_scanning(self, *_args: object) -> None:
+        try:
+            self.settings.set_probe_metadata(self.probe_metadata.get_active())
+        except OSError as error:
+            self.scanning_status.set_label(f"Could not save scan preferences: {error}")
+            return
+        self.on_saved("scanning")
+        self.scanning_status.set_label("Scan preferences saved for the next scan.")
 
     def _apply_locations(self, *_args: object) -> None:
         previous = copy.deepcopy(self.settings.data)
@@ -559,61 +539,3 @@ class SettingsPage(Gtk.Box):
         self.theme.set_selected(0)
         self.font.set_selected(0)
         self._apply_appearance()
-
-    def _unlock(self, *_args: object) -> None:
-        pin = self.pin.get_text().strip()
-        if not (pin.isascii() and pin.isdigit() and len(pin) == 6):
-            self.pin_status.set_label("Enter exactly six digits.")
-            return
-        stored = self.settings.data.get("advanced_pin_hash", "")
-        if stored and not _pin_matches(pin, stored):
-            self.pin_status.set_label("That PIN did not match.")
-            return
-        if not stored:
-            previous = copy.deepcopy(self.settings.data)
-            self.settings.data["advanced_pin_hash"] = _pin_hash(pin)
-            try:
-                self.settings.save()
-            except OSError as error:
-                self.settings.data.clear()
-                self.settings.data.update(previous)
-                self.pin_status.set_label(f"Could not save PIN: {error}")
-                return
-        self.advanced_group.set_visible(True)
-        self.pin_status.set_label("Advanced settings unlocked for this session.")
-
-    def _apply_advanced(self, *_args: object) -> None:
-        pin = self.advanced_pin.get_text().strip()
-        if pin and not (pin.isascii() and pin.isdigit() and len(pin) == 6):
-            self.pin_status.set_label("A new PIN must contain exactly six digits.")
-            return
-        previous = copy.deepcopy(self.settings.data)
-        if pin:
-            self.settings.data["advanced_pin_hash"] = _pin_hash(pin)
-        self.settings.data["probe_metadata"] = self.probe_metadata.get_active()
-        try:
-            self.settings.save()
-        except OSError as error:
-            self.settings.data.clear()
-            self.settings.data.update(previous)
-            self.pin_status.set_label(f"Could not save advanced settings: {error}")
-            return
-        self.on_saved("advanced")
-        self.advanced_pin.set_text("")
-        self.pin_status.set_label("Advanced settings applied.")
-
-    def _reset_advanced(self, *_args: object) -> None:
-        previous = copy.deepcopy(self.settings.data)
-        self.settings.data["advanced_pin_hash"] = ""
-        self.settings.data["probe_metadata"] = True
-        try:
-            self.settings.save()
-        except OSError as error:
-            self.settings.data.clear()
-            self.settings.data.update(previous)
-            self.pin_status.set_label(f"Could not reset advanced settings: {error}")
-            return
-        self.probe_metadata.set_active(True)
-        self.advanced_pin.set_text("")
-        self.on_saved("advanced")
-        self.pin_status.set_label("Advanced settings reset. Choose a new PIN when you unlock them.")

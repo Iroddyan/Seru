@@ -161,35 +161,40 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertEqual(row.get_subtitle(), "Not set")
         self.assertEqual(self.settings.library_paths("anime"), [])
 
-    def test_profile_behavior_and_advanced_save_failures_roll_back(self) -> None:
+    def test_profile_behavior_and_scanning_save_failures_roll_back(self) -> None:
         import copy
         before = copy.deepcopy(self.settings.data)
         self.dialog.name.set_text("Pending name")
         self.dialog.watch.set_active(True)
         self.dialog.probe_metadata.set_active(True)
-        self.dialog.advanced_pin.set_text("123456")
         with patch.object(self.settings, "save", side_effect=OSError("Read-only settings")), \
                 patch.object(self.dialog, "on_saved") as saved:
             for apply, status in ((self.dialog._apply_profile, self.dialog.profile_status),
                                   (self.dialog._apply_behavior, self.dialog.behavior_status),
-                                  (self.dialog._apply_advanced, self.dialog.pin_status),
-                                  (self.dialog._reset_advanced, self.dialog.pin_status)):
+                                  (self.dialog._apply_scanning, self.dialog.scanning_status)):
                 apply()
                 self.assertEqual(self.settings.data, before)
                 self.assertIn("Read-only settings", status.get_label())
             saved.assert_not_called()
         self.assertEqual(self.dialog.name.get_text(), "Pending name")
-        self.assertEqual(self.dialog.advanced_pin.get_text(), "123456")
+        self.assertTrue(self.dialog.probe_metadata.get_active())
 
-    def test_failed_initial_advanced_unlock_keeps_gate_locked(self) -> None:
-        import copy
-        before = copy.deepcopy(self.settings.data)
-        self.dialog.pin.set_text("123456")
-        with patch.object(self.settings, "save", side_effect=OSError("Read-only settings")):
-            self.dialog._unlock()
-        self.assertEqual(self.settings.data, before)
-        self.assertFalse(self.dialog.advanced_group.get_visible())
-        self.assertIn("Read-only settings", self.dialog.pin_status.get_label())
+    def test_read_media_details_is_in_library_and_applies_independently(self) -> None:
+        from seru.config.settings import Settings
+        self.assertIsNone(self.dialog.sections.get_child_by_name("advanced"))
+        self.dialog.set_visible_page(self.dialog.maintenance)
+        self.assertTrue(self.is_inside(self.dialog.probe_metadata, self.dialog.maintenance))
+        self.assertFalse(self.dialog.probe_metadata.get_active())
+        self.dialog.rows["tv"].set_text(str(self.root))
+        with patch.object(self.window, "_start_startup_scans") as scan, \
+                patch.object(self.window, "_reset_watchers") as monitor:
+            self.dialog.probe_metadata.set_active(True)
+            self.dialog._apply_scanning()
+            scan.assert_not_called()
+            monitor.assert_not_called()
+        stored = Settings(self.settings.path)
+        self.assertTrue(stored.data["probe_metadata"])
+        self.assertEqual(stored.library_paths("tv"), [])
 
     def test_settings_navigation_accepts_additional_sections(self) -> None:
         about = Adw.PreferencesPage()
@@ -324,14 +329,12 @@ class M2InterfaceTests(unittest.TestCase):
         self.dialog.startup.set_active(True)
         self.assertIn("unapplied", self.dialog.behavior_status.get_label())
 
-        self.dialog._apply_advanced()
-        self.assertEqual(self.dialog.pin_status.get_label(), "Advanced settings applied.")
+        self.dialog._apply_scanning()
+        self.assertEqual(self.dialog.scanning_status.get_label(), "Scan preferences saved for the next scan.")
         self.dialog.probe_metadata.set_active(True)
-        self.assertIn("unapplied", self.dialog.pin_status.get_label())
+        self.assertIn("unapplied", self.dialog.scanning_status.get_label())
         self.dialog.probe_metadata.set_active(False)
-        self.assertEqual(self.dialog.pin_status.get_label(), "")
-        self.dialog.advanced_pin.set_text("123456")
-        self.assertIn("unapplied", self.dialog.pin_status.get_label())
+        self.assertEqual(self.dialog.scanning_status.get_label(), "")
 
         self.dialog._apply_appearance()
         self.assertEqual(self.dialog.basic_status.get_label(), "Appearance applied.")

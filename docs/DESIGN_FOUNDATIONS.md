@@ -34,8 +34,10 @@ Add to Favorites, Remove from Favorites, Compare Titles…, and Edit Ranking….
 An ellipsis indicates that more input or confirmation follows. For example,
 Mark as Watched… must open the reviewed workflow specified in M6.
 
-Settings groups are Profile, Libraries, Appearance, Library Maintenance,
-Organization, and Advanced. Keep common maintenance outside the Advanced PIN.
+Settings has four sections. General contains Profile, Behavior and Appearance.
+Library contains locations, storage, scanning, maintenance, organization and
+history. Read Media Details sits alongside scan preferences. About and App Info
+keep credits and package information separate.
 
 Use title-style capitalization for destinations, named headings, menu items,
 and button labels. Use sentence-style capitalization for prose, errors, status,

@@ -1092,7 +1092,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self.home_page.display_name = self.settings.data.get("display_name", "")
             if self.active_view == "home":
                 self.home_page.reload()
-        # Appearance applies in Settings; Advanced affects future probes only.
+        # Scan preferences take effect on the next scan. Appearance applies in Settings.
 
     def _organize(self, _button: Gtk.Button) -> None:
         if not self.library_root or self._rescan_running:

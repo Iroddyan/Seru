@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v9.3** (Commit-093).
+Current version: **v9.4** (Commit-094).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-094** moves **Read Media Details** to **Settings → Library → Scanning** and removes the Advanced page and PIN prompt. Select **Apply Scan Preferences** to save the switch independently of library paths. The next library scan uses the new preference. Turning it off keeps existing technical details. The old PIN hash is discarded on the next settings save.
 
 **Commit-093** separates Statistics into Overview, Video quality and Storage. Overview shows title counts, measured runtime, monthly growth, indexed sizes, the largest titles and shortcuts to Watching. Select a library beside the ring to see its Watched and Unwatched sizes. Select it again to return to the total. Video quality switches between counts and percentages, including unknown files.
 
@@ -20,7 +22,7 @@ Implemented areas include first-run setup, configurable library roots, Watched L
 
 Personal Favorites keeps the Taste summary and Share of library panels at a compact width, shrinking them when necessary on narrow windows. Their height follows their contents.
 
-Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library, PIN-gated Advanced, About and App Info sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
+Seru launches one monitored Celluloid session, records launches, and captures playback progress while Seru remains open. Later Play actions replace the current item in that window over mpv IPC. Watched state is derived per file from its library side and matching saved progress; Home, Watching and title details share one next-action function. It supports incremental scanning, startup reconciliation, event-driven monitoring while open, optional metadata sync, an in-window Settings page with General, Library, About and App Info sections, and organization preview/confirmation/manifests/undo. The media index and durable user database are separate.
 
 Anime cards and title details recognize the canon episode runs for Naruto and Naruto: Shippuden. They show the canon total and mark the run complete only when all expected absolute episode numbers are indexed; filler files do not inflate that count.
 
@@ -62,7 +64,7 @@ M6 used M5's safe file operations and preserves the user-managed Watching model 
 
 ### Settings page
 
-Settings now opens inside the main Seru window as a selectable destination. General, Library, Advanced, About and App Info are separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
+Settings now opens inside the main Seru window as a selectable destination. General, Library, About and App Info are separate sections; Library Activity opens the Library section directly, and maintenance dialogs use the main window. The Settings page conversion was delivered ahead of the remaining D2 redesign.
 
 Verification: **165 tests passed** with display-backed GTK checks and temporary data. The Settings checks include navigation and focused activation, activity shortcuts, applying library locations, background refresh, and scrolling the Basic and Library sections in a short window at 150% text size. No live settings, media or databases were changed during validation.
 
@@ -120,9 +122,9 @@ M1 verification: **34 tests passed**, all **30 UI modules imported**, and the ne
 
 - Cantarell is the default. Settings → General → Appearance offers all four bundled families, a sample preview, pending-change feedback, Apply, and reset. Changes persist and apply to existing/new windows without restarting Seru or installing fonts system-wide.
 - The sidebar uses consistent top/left alignment, row spacing, and scrollable groups. Short windows no longer inherit the minimum height of hidden pages, and startup preserves the restored library selection.
-- Scan Library, Match Titles, Update Details, Organize Files…, and Undo Organization… now live under Settings → Library, outside the Advanced PIN. That page includes session results and recent operation records, and explains each action's scope.
+- Scan Library, Match Titles, Update Details, Organize Files…, and Undo Organization… now live under Settings → Library. That page includes session results and recent operation records, and explains each action's scope.
 - A compact header activity indicator opens Library settings. It shows ongoing work and errors even while Settings is closed. Title/artwork matching and detail updates can be cancelled after the current title; scans and file moves do not claim mid-operation cancellation.
-- Profile and appearance saves do not trigger scans or sync. Behavior changes refresh monitoring without starting a scan; library-location changes reconcile the affected configuration. Advanced probe preferences apply on a subsequent scan.
+- Profile and appearance saves do not trigger scans or sync. Behavior changes refresh monitoring without starting a scan; library-location changes reconcile the affected configuration. Read Media Details applies on the next scan.
 - Canonical names such as Watched, Unwatched, Studios, Years, Top Rated, and Compare Titles are applied. Card metadata and artwork changes were delivered in M3.
 
 M2 verification: **47 tests passed**, including **13 display-backed integration tests** using temporary settings/databases/media and mocked network workers. Checks cover all fonts, regular/bold loading, Japanese fallback, persistence/reset, failed saves, independent preferences, cancellation, activity/errors, operation history, an actual fixture scan, initial selection, keyboard access, and a short scrollable sidebar. Font previews and maintenance layouts were rendered and visually inspected, including increased text scaling. No live library data or settings were changed during verification.
@@ -256,7 +258,7 @@ Settings → About presents creator and AI assistance credits, contact links, an
 
 ### Commit-082 — Settings navigation and library controls
 
-Settings uses adaptive navigation, with library locations and storage settings grouped under Library. General retains personal preferences and the saved Library Name; Advanced retains its existing PIN flow.
+Settings uses adaptive navigation, with library locations and storage settings grouped under Library. General retains personal preferences and the saved Library Name. Library includes the Read Media Details switch.
 
 ### Commit-081 — Versioned title bar
 

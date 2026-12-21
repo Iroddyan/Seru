@@ -51,7 +51,7 @@ SETTINGS_GROUPS = MappingProxyType({
     "appearance": "Appearance",
     "maintenance": "Library Maintenance",
     "organization": "Organization",
-    "advanced": "Advanced",
+    "scanning": "Scanning",
 })
 
 UNKNOWN_YEAR = "Year Unknown"

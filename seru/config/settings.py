@@ -38,13 +38,16 @@ class Settings:
         self.data: dict[str, Any] = {
             "display_name": "", "library_name": "", "last_library": "anime", "libraries": {},
             "theme": "system", "font": DEFAULT_FONT_KEY,
-            "watch_changes": True, "advanced_pin_hash": "",
+            "watch_changes": True, "probe_metadata": True,
             "scan_on_startup": True,
             "theatre_root": "",
         }
         try:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(stored, dict):
+                # Retire the old gate on the next normal save. Opening Settings
+                # must not write to disk or change the user's probe preference.
+                stored.pop("advanced_pin_hash", None)
                 self.data.update(stored)
         except (OSError, json.JSONDecodeError):
             pass
@@ -54,6 +57,16 @@ class Settings:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         temporary.replace(self.path)
+
+    def set_probe_metadata(self, enabled: bool) -> None:
+        """Save the scan preference independently of folder and monitoring edits."""
+        previous = self.data["probe_metadata"]
+        self.data["probe_metadata"] = bool(enabled)
+        try:
+            self.save()
+        except OSError:
+            self.data["probe_metadata"] = previous
+            raise
 
     def home_sections(self) -> tuple[list[str], set[str]]:
         """Return valid section preferences, appending sections added in newer versions."""

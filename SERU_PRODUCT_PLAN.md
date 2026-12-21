@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.3 (Commit-093)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.4 (Commit-094)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Library scan preferences (Commit-094)
+
+Settings now has General, Library, About and App Info. Library → Scanning contains Read Media Details, its reset control and Apply Scan Preferences. Saving this group does not start a scan, restart watchers or apply draft locations. The previous on/off value is preserved, with probing enabled by default for new profiles. The removed Advanced page no longer reads or creates a PIN. The next regular settings save omits its obsolete hash.
+
+The headless suite passed 391 tests and skipped 163. Coverage includes the legacy preference, persistence, rollback and the Statistics changes in Commit-093. Manual review remains open for the Statistics tabs, storage chart controls, Watching shortcuts and compact Settings navigation.
 
 ## Statistics and Storage redesign (Commit-093)
 
@@ -92,7 +98,7 @@ Settings → About shows the creator and supplied AI assistance credits, actiona
 
 ## F1 / E9 — Settings structure (Commit-082 / v8.2)
 
-Settings uses adaptive section navigation. Library locations and Storage Statistics are grouped with library maintenance; General retains personal preferences and Advanced remains PIN-gated. The saved Library Name is retained and marked for future use. The source E9 screenshots were unavailable; Batch F implements the subsequently approved redesign plan instead. Display-backed settings tests passed with isolated data; normal-desktop visual and physical-keyboard review remain open.
+Settings uses adaptive section navigation. Library locations and Storage Statistics are grouped with library maintenance; General retains personal preferences. Commit-094 supersedes the original Advanced section. The saved Library Name is retained and marked for future use. The source E9 screenshots were unavailable; Batch F implements the subsequently approved redesign plan instead. Display-backed settings tests passed with isolated data; normal-desktop visual and physical-keyboard review remain open.
 
 ## E8 — Top 20 by library (Commit-080 / v8.0)
 
@@ -218,7 +224,7 @@ Seru is a lightweight native desktop app for local Anime, TV Shows, Movies, and 
 | Data | Shared titles/seasons/episodes/movies, review queue, migrations, separate index and user databases |
 | Maintenance | Reconciliation, debounced monitoring while open, optional metadata/artwork sync and detail backfill |
 | Organization | Preview, confirmation, manifests, partial-error reporting, undo; further hardening needed |
-| Settings | In-window page with Basic preferences, Library maintenance/organization/history, PIN-gated Advanced controls, and independent Apply/reset behavior |
+| Settings | In-window page with General, Library (including scanning, maintenance, organization and history), About and App Info with independent preference groups |
 | Incomplete | A year-correction interface remains a separate proposal |
 
 Baseline verification passed 18 tests, integrity checks, and 30 UI-module imports. Reconciliation using temporary databases matched all 5,838 files without new probes, errors, or stale removals. The later M7 checks add automated coverage for watcher recovery. Some automated GTK checks and organization failure cases remain unverified as noted below; the owner has closed M7's visual review with no issues encountered so far.
@@ -423,12 +429,12 @@ Interpret relocation as both top-bar sync controls plus the three sidebar mainte
 - Use one top-aligned navigation flow with consistent leading insets, icon slots, row heights, and spacing; use a consistent larger gap between groups.
 - Keep labels left aligned. Do not distribute rows vertically to fill the window. Scroll the sidebar on short windows.
 - Keep Home, Watching, library sections, browsing destinations, and Settings easy to find.
-- Put scan/sync actions in Settings with progress, last result, and cancellation where supported. Common maintenance stays outside the Advanced PIN.
+- Put scan/sync actions in Settings with progress, last result, and cancellation where supported.
 - Put organization preview, operation history, and undo in an Organization group.
 - Retain a small global status/progress indicator so ongoing work and failures remain visible after Settings closes; opening it leads to details in Settings.
 - Keep search in browsing. Font/theme/wording changes must not trigger unrelated scans or network sync.
 
-Recommended Settings groups: Profile, Libraries, Appearance, Library Maintenance, Organization, and Advanced. Preferences retain independent Apply/reset; maintenance commands run only when explicitly invoked.
+Recommended Settings groups: Profile, Libraries, Appearance, Scanning, Library Maintenance and Organization. Preferences retain independent Apply/reset; maintenance commands run only when explicitly invoked.
 
 ## Suggested additions
 
@@ -466,10 +472,10 @@ M1–M7 implementations and D1–D3 were delivered through Commit-033; the live 
 - Cantarell is the default. All four bundled families load into Pango without a system-wide installation; one app-wide provider replaces the Adwaita Sans override and leaves size/scaling intact.
 - Appearance includes preview, pending-change feedback, independent Apply, reset to Cantarell/system theme, saved font selection, and immediate application to existing/new windows. Failed saves preserve the current preferences and report the problem.
 - Sidebar rows have uniform leading alignment, icon slots, minimum heights, and spacing, with distinct group gaps and short-window scrolling. Hidden pages no longer force the current page's minimum window size. Initial keyboard focus preserves the restored library selection.
-- Maintenance actions moved from the header/sidebar into Settings → Library, outside the PIN. Scan covers the selected library's watched/unwatched roots; organization continues to use its primary watched root. Matching/details cover all libraries.
+- Maintenance actions moved from the header/sidebar into Settings → Library. Scan covers the selected library's watched/unwatched roots; organization continues to use its primary watched root. Matching/details cover all libraries.
 - Settings shows session results and recent recorded operations. A compact global activity indicator opens that page and retains visible errors while Settings is closed. Organization failures remain visible after follow-up scans.
 - Cancellation is available for matching/artwork and detail workers after the current title. Cancelling matching suppresses automatic follow-up jobs. Scan/file-operation cancellation is not offered by the current backends.
-- Saving profile, appearance, or Advanced preferences does not launch unrelated scans or network work. Behavior applies monitoring changes without an immediate scan; applying library locations reconciles the configuration.
+- Saving profile, appearance or scanning preferences does not launch unrelated scans or network work. Behavior applies monitoring changes without an immediate scan; applying library locations reconciles the configuration.
 - M1 names are applied to navigation, Settings, setup, common commands, rankings, and comparison controls. Watching's page was delivered in M4; Mark as Watched was delivered in M6.
 
 **Validation:** All 47 tests passed, including 13 UI integration cases with display access and temporary app data. Coverage includes font persistence/reset and failed saves; regular/bold loading and Japanese fallback for all four families; text scaling; independent settings groups; a real temporary-library scan from Settings; cancellation/follow-up suppression; history and persistent error visibility; restored selection; keyboard traversal; and a 1120×520 scrollable sidebar. Rendered previews were inspected for all four fonts, a 650×680 Settings window, maintenance, and increased text scaling. No live settings/databases/media were modified by validation. The UI tests skip in headless environments.
@@ -552,7 +558,7 @@ Keep README and this plan current whenever a change affects behavior, scope, dec
 
 **D1 verification:** 131 automated tests passed with GTK display access and temporary data. Fixture screenshots cover the requested page/activity states in both themes, four fonts and 100%/150% text. Accent token behavior was tested with isolated color overrides; a real GNOME accent switch and the user's live library remain to be checked. At D1 delivery, historical Git commits and local scope documents were not rewritten.
 
-**Settings page update:** Settings is an in-window, selectable destination, delivered separately ahead of D2. It retains Basic, Library and Advanced sections and supports opening Library directly from the activity indicator. This supersedes D2's earlier proposal for a non-selectable footer button opening a dialog; the revised [D2 scope](seru-redesign-phase-2-structure.md) records the decision.
+**Settings page update:** Settings is an in-window, selectable destination, delivered separately ahead of D2. The activity indicator opens Library directly. Commit-094 lists the current sections. This supersedes D2's earlier proposal for a non-selectable footer button opening a dialog; the revised [D2 scope](seru-redesign-phase-2-structure.md) records the decision.
 
 **Settings verification:** 165 tests passed with display-backed GTK checks and temporary data. Checks cover selection and keyboard activation, section deep links, applying library locations, background refresh, and Basic/Library scrolling in a short window at 150% text size. No live settings, databases or media were changed during validation.
 
@@ -606,7 +612,7 @@ Media on disk defines file existence, paths, and current watched/unwatched place
 
 ### Setup and preferences
 
-Keep display names local. Allow any subset of libraries, clear empty/unconfigured states, remembered selection, and resumable setup. Inspect existing layouts. Preview and obtain consent before creating starter folders. Location changes preserve user-owned data. Keep grouped Apply/reset and individual resets. Store the Advanced PIN as a salted hash and design a deliberate recovery/reset path; it is a convenience gate, not strong machine security.
+Keep display names local. Allow any subset of libraries, clear empty/unconfigured states, remembered selection, and resumable setup. Inspect existing layouts. Preview and obtain consent before creating starter folders. Location changes preserve user-owned data. Keep grouped Apply/reset and individual resets. Read Media Details belongs with library scanning preferences.
 
 ### Scanning and responsiveness
 
