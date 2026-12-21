@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.9 (Commit-099)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.0 (Commit-100)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Archive title counts (Commit-100)
+
+The existing background storage walk collects title counts for each direct Archive subfolder. It groups videos by title folder or infers names for loose videos, saves only the counts per category and skips hidden entries and symbolic links for title counting. Storage sizes and file totals retain their original meaning. A connected drive with an older Archive snapshot gets a fresh measurement when Statistics opens. The Overview shortcut and Storage show the same counts.
+
+Headless checks cover season grouping, loose files, multiple categories, empty folders, symbolic links, changes after an archive move and refreshing older cached snapshots. A read-only check against a populated archive matched its independent folder and file counts. No desktop display tests were run.
 
 ## Final Statistics adjustments and file actions (Commit-099)
 

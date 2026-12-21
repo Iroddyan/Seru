@@ -10,6 +10,8 @@ import threading
 import time
 from typing import Callable
 
+from .parser import VIDEO_EXTENSIONS, infer_movie_title, infer_show_name
+
 
 MAX_VISIBLE_DEPTH = 3
 PROGRESS_INTERVAL = 1.0
@@ -23,10 +25,16 @@ class StorageNode:
     files: int = 0
     children: list["StorageNode"] = field(default_factory=list)
 
+    # Group names and title keys are collected only for the outer Archive node.
+    # The snapshot stores counts, never individual archived filenames.
+    archive_titles: dict[str, set[str]] | None = field(default=None, repr=False)
+
     def records(self) -> list[dict[str, object]]:
         """Flatten visible nodes for durable JSON storage; deeper files aggregate at depth 3."""
         result = [{"name": self.name, "path": self.path,
                    "bytes": self.apparent_bytes, "files": self.files}]
+        if self.archive_titles is not None:
+            result[0]["archive_titles"] = {group: len(keys) for group, keys in self.archive_titles.items()}
         for child in sorted(self.children, key=lambda item: (item.name.casefold(), item.name)):
             result.extend(child.records())
         return result
@@ -62,6 +70,20 @@ class StorageWalkError(OSError):
     def __init__(self, error_count: int):
         self.error_count = error_count
         super().__init__(f"Could not read {error_count} path(s); the previous snapshot was kept.")
+
+
+def _archive_video(groups: dict[str, set[str]], folders: tuple[str, ...], filename: str) -> None:
+    """Group Archive/<category>/<title>/... once across seasons and video variants."""
+    if filename.startswith(".") or Path(filename).suffix.casefold() not in VIDEO_EXTENSIONS:
+        return
+    group = folders[0] if folders else ""
+    if len(folders) >= 2:
+        title = folders[1]
+    else:
+        # Also support loose episodes and standalone films in a category.
+        title = None if group.casefold() == "movies" else infer_show_name(filename, False)
+        title = title or infer_movie_title(filename) or Path(filename).stem
+    groups.setdefault(group, set()).add(" ".join(title.split()).casefold())
 
 
 def walk_storage_tree(root: Path, *, progress: Callable[[dict[str, object]], None] | None = None,
@@ -114,6 +136,16 @@ def walk_storage_tree(root: Path, *, progress: Callable[[dict[str, object]], Non
         cancelled()
         directory, depth, node, ancestors = pending.pop()
         directories += 1
+        archive = next((item for item in ancestors if item.archive_titles is not None), None)
+        if archive is None and depth <= max_depth and directory.name.casefold() == "archive":
+            archive = node
+            archive.archive_titles = {}
+        if archive is not None:
+            folders = directory.relative_to(archive.path).parts
+            if any(part.startswith(".") for part in folders):
+                archive = None
+            elif len(folders) == 1:
+                archive.archive_titles.setdefault(folders[0], set())
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
@@ -142,7 +174,10 @@ def walk_storage_tree(root: Path, *, progress: Callable[[dict[str, object]], Non
                                 visible_ancestors = ancestors
                             pending.append((child_path, child_depth, visible_node, visible_ancestors))
                         else:
-                            size = int(entry.stat(follow_symlinks=False).st_size)
+                            info = entry.stat(follow_symlinks=False)
+                            if archive is not None and stat.S_ISREG(info.st_mode):
+                                _archive_video(archive.archive_titles, folders, entry.name)
+                            size = int(info.st_size)
                             files += 1
                             for ancestor in ancestors:
                                 ancestor.apparent_bytes += size

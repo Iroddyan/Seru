@@ -67,6 +67,7 @@ class ArchiveRefreshTests(unittest.TestCase):
             send.assert_called_with("done")
             latest = repo.storage_snapshots(str(self.root))[-1]["payload"]
             self.assertEqual(archive_nodes(latest)[0]["bytes"], len(b"fixture"))
+            self.assertEqual(archive_nodes(latest)[0]["archive_titles"], {"Anime": 1})
             self.assertEqual(latest["files"], 1)
             self.assertEqual(moved.read_bytes(), b"fixture")
         finally:

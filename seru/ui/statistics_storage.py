@@ -22,6 +22,30 @@ from ..library.storage_tree import StorageWalkCancelled, walk_storage_tree
 STORAGE_WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="SeruStorage")
 
 
+def _title_count(count: int) -> str:
+    return f"{count:,} title{'s' if count != 1 else ''}"
+
+
+def _archive_summary(nodes):
+    """Return the shared totals and a folder breakdown for the Archive shortcut."""
+    size = sum(n["bytes"] for n in nodes)
+    files = sum(n["files"] for n in nodes)
+    detail = f"{format_size(size)}  ·  {files:,} file{'s' if files != 1 else ''}"
+    if any("archive_titles" not in n for n in nodes):
+        return detail, ""  # Cached snapshots from before v10 have no title measurement.
+    groups = {}
+    for node in nodes:
+        for name, count in node["archive_titles"].items():
+            groups[name] = groups.get(name, 0) + count
+    detail += "  ·  " + _title_count(sum(groups.values()))
+    if len(groups) == 1:
+        name = next(iter(groups))
+        return detail + (f" in {name}" if name else ""), ""
+    breakdown = "    ·    ".join(f"{name or 'Archive root'} ({_title_count(groups[name])})"
+                               for name in sorted(groups, key=str.casefold))
+    return detail, breakdown
+
+
 class _StorageTreeItem(GObject.Object):
     __gtype_name__ = "SeruStatisticsStorageTreeItem"
 
@@ -31,6 +55,8 @@ class _StorageTreeItem(GObject.Object):
         self.path = str(record.get("path", ""))
         self.apparent_bytes = max(0, int(record.get("bytes", 0)))
         self.files = max(0, int(record.get("files", 0)))
+        self.archive_titles = record.get("archive_titles")
+        self.titles = sum(self.archive_titles.values()) if self.archive_titles is not None else None
         self.parent_bytes = max(0, int(parent_bytes))
         self.delta = delta
         self.children = Gio.ListStore.new(_StorageTreeItem)
@@ -77,6 +103,8 @@ def _tree_store(records: list[dict[str, Any]], root: str, changes=None) -> tuple
             continue
         delta = (changes or {}).get(path, "—")
         item = _StorageTreeItem(record, parent.apparent_bytes, delta)
+        if parent.archive_titles is not None:
+            item.titles = parent.archive_titles.get(item.name)
         parent.children.append(item)
         items[path] = item
     if root_item is None:
@@ -106,7 +134,9 @@ class StorageSection(Gtk.Box):
         self._scope = "Theatre"
         self._expanded = set()
         self._tree = None
-        self.archive_link = Gtk.Button(visible=False)
+        self.archive_text = Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                      justify=Gtk.Justification.CENTER, xalign=.5)
+        self.archive_link = Gtk.Button(child=self.archive_text, visible=False)
         self.archive_link.add_css_class("stats-panel")
         self.archive_link.set_tooltip_text("View Archive storage history")
         self.archive_link.connect("clicked", lambda *_: self._open_archive(open_storage))
@@ -336,11 +366,12 @@ class StorageSection(Gtk.Box):
         if not has_archive and self._scope == "Archive":
             self.scope.get_first_child().set_active(True)
         if nodes:
-            size = sum(n["bytes"] for n in nodes)
-            files = sum(n["files"] for n in nodes)
-            detail = f"{format_size(size)}  ·  {files:,} files"
-            self.archive_link.set_label(f"Archive  ·  {detail}  ·  {stamp}   ›")
+            detail, breakdown = _archive_summary(nodes)
+            caption = f"Archive  ·  {detail}  ·  {stamp}   ›"
+            self.archive_text.set_label(caption + ("\n" + breakdown if breakdown else ""))
             self.capacity.append(label(f"Archive  ·  {detail}", "heading"))
+            if breakdown:
+                self.capacity.append(label(breakdown, "stats-note"))
             self.capacity.append(label("Archive is already included in the Theatre total.", "stats-note"))
             self.archive_link.set_tooltip_text("\n".join(n["path"] for n in nodes))
         trash = reclaimable_bytes(payload)
@@ -441,8 +472,10 @@ class StorageSection(Gtk.Box):
         row = expander.get_child()
         expander.set_list_row(tree_row)
         label = "Trash (reclaimable)" if item.name.casefold() == "trash(bin)" else item.name
+        if item.titles is not None:
+            label += f"  ·  {_title_count(item.titles)}"
         row.name.set_label(label)
-        row.name.set_tooltip_text(item.path)
+        row.name.set_tooltip_text(item.path if item.titles is None else f"{item.path}\n{_title_count(item.titles)}")
         row.size.set_label(format_size(item.apparent_bytes))
         row.files.set_label(f"{item.files:,}")
         row.percent.set_label(percent(item.apparent_bytes, item.parent_bytes))
@@ -481,7 +514,8 @@ def _load_or_scan(database_path: Path, root: Path, force: bool,
                 raise OSError("Theatre drive unavailable. Keeping the last complete snapshot.")
             if not force and not snapshot_is_stale(snapshots, str(root)):
                 latest = _latest_for_root(snapshots, str(root))
-                if not watch_changes or not _archive_changed(latest, root, cancel_event):
+                needs_counts = any("archive_titles" not in node for node in archive_nodes(latest["payload"]))
+                if not needs_counts and (not watch_changes or not _archive_changed(latest, root, cancel_event)):
                     send("done")
                     return
             result = walk_storage_tree(
