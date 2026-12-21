@@ -93,9 +93,6 @@ class WishlistPage(Gtk.Box):
         self._busy: set[tuple[str, str]] = set()
         self._toast: Adw.Toast | None = None
         self.header = PageHeader("Wishlist", "Titles you want to add to your library.")
-        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Wishlist")
-        refresh.connect("clicked", lambda *_: self.reload())
-        self.header.actions.append(refresh)
         self.add_button = Gtk.Button(label="Add Title…")
         self.add_button.add_css_class("suggested-action")
         self.add_button.connect("clicked", lambda *_: self.open_add_dialog())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 import threading
 from typing import Any
@@ -10,6 +11,8 @@ from .library_gi import Gio, GLib, GObject, Gtk, Pango
 from .library import format_size
 from .statistics_widgets import Trend, column, grid, label, meter, section, switch, percent, storage_formatter
 from .library_data import open_repository
+from ..library.archive_watcher import archive_directories
+from ..library.availability import path_available
 from ..library.storage_history import (folder_changes, last_scanned_label,
                                       snapshot_is_stale, storage_samples, archive_nodes,
                                       reclaimable_bytes)
@@ -84,7 +87,7 @@ def _tree_store(records: list[dict[str, Any]], root: str, changes=None) -> tuple
 
 
 class StorageSection(Gtk.Box):
-    """Loads cached history immediately, then scans only on page open when stale or requested."""
+    """Shows cached history while checking for stale data, Archive changes or a manual rescan."""
 
     def __init__(self, database_path: Path, settings, open_storage=None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, hexpand=True)
@@ -96,6 +99,7 @@ class StorageSection(Gtk.Box):
         self._future: Future | None = None
         self._snapshots: list[dict[str, Any]] = []
         self._scanning = False
+        self._rescan_pending = False
         self._toggling = False
         self._days = 30
         self._scope = "Theatre"
@@ -132,7 +136,7 @@ class StorageSection(Gtk.Box):
         header.append(label("Theatre folders", "stats-heading", expand=True))
         self.spinner = Gtk.Spinner()
         header.append(self.spinner)
-        self.refresh_button = Gtk.Button(label="Rescan", tooltip_text="Refresh Theatre storage")
+        self.refresh_button = Gtk.Button(label="Rescan storage", tooltip_text="Measure all files under the Theatre root")
         self.refresh_button.connect("clicked", lambda *_: self.load(force=True))
         header.append(self.refresh_button)
         self.cancel_button = Gtk.Button(label="Cancel", visible=False)
@@ -170,6 +174,9 @@ class StorageSection(Gtk.Box):
         self._render_chart()
 
     def load(self, *, force: bool = False) -> None:
+        if self._scanning:
+            self._rescan_pending |= force
+            return
         if self.root is None:
             self.summary.set_label(
                 "Choose Theatre Root under Settings → Library → Storage Statistics, "
@@ -194,9 +201,11 @@ class StorageSection(Gtk.Box):
             GLib.idle_add(self._receive, generation, kind, value)
 
         self._future = STORAGE_WORKERS.submit(
-            _load_or_scan, self.database_path, self.root, force, cancel_event, send)
+            _load_or_scan, self.database_path, self.root, force, cancel_event, send,
+            bool(self.settings.data.get("watch_changes", True)))
 
     def cancel(self) -> None:
+        self._rescan_pending = False
         if self._cancel_event is not None and self._scanning:
             self._cancel_event.set()
             if self._future is not None:
@@ -208,6 +217,7 @@ class StorageSection(Gtk.Box):
             self.summary.set_label("Cancelling storage scan…")
 
     def stop(self) -> None:
+        self._rescan_pending = False
         self._generation += 1
         if self._cancel_event is not None:
             self._cancel_event.set()
@@ -250,12 +260,15 @@ class StorageSection(Gtk.Box):
             self.summary.set_label(str(value))
             if not self._snapshots:
                 self.capacity.get_last_child().set_label("No storage snapshot available")
+        if kind in {"done", "cancelled", "error"} and self._rescan_pending:
+            self._rescan_pending = False
+            self.load(force=True)
         return GLib.SOURCE_REMOVE
 
     def _summary_text(self) -> str:
         latest = _latest_for_root(self._snapshots, str(self.root))
         if latest is None:
-            return "No complete storage snapshot yet. Refresh to try again."
+            return "No complete snapshot yet. Select Rescan storage to try again."
         payload = latest.get("payload", {})
         return (f"{self.root} · {format_size(int(payload.get('apparent_bytes', 0)))} apparent · "
                 f"{int(payload.get('files', 0)):,} files · "
@@ -278,10 +291,11 @@ class StorageSection(Gtk.Box):
             if formatter(low).startswith("+"):
                 coverage += f" · Change above {low:,} B"
             self.coverage.set_label(coverage)
-        self.trend.set_data(samples, formatter, times=times)
+        self.trend.set_data(samples, formatter, times=times,
+                            scan_times=[when.astimezone().strftime("%H:%M") for when, _ in history])
         if len(samples) == 1:
             date, size = samples[0]
-            self.readout.set_label(f"{date} · {format_size(size)}\nOne snapshot in this period.")
+            self.readout.set_label(f"{date} · {history[0][0].astimezone():%H:%M} · {format_size(size)}\nOne snapshot in this period.")
         elif not samples:
             self.readout.set_label(f"No {self._scope} snapshots in the last {self._days} days.")
 
@@ -290,7 +304,9 @@ class StorageSection(Gtk.Box):
             self.capacity.remove(child)
         payload = latest["payload"]
         total, free = payload.get("disk_total", 0), payload.get("disk_free", 0)
+        stamp = last_scanned_label(latest.get("taken_at"))
         self.capacity.append(section("Drive capacity"))
+        self.capacity.append(label(stamp, "stats-note"))
         if total:
             self.capacity.append(label(f"{format_size(free)} free", "stats-value"))
             used = total - free
@@ -311,7 +327,7 @@ class StorageSection(Gtk.Box):
             size = sum(n["bytes"] for n in nodes)
             files = sum(n["files"] for n in nodes)
             detail = f"{format_size(size)}  ·  {files:,} files"
-            self.archive_link.set_label(f"Archive  ·  {detail}   ›")
+            self.archive_link.set_label(f"Archive  ·  {detail}  ·  {stamp}   ›")
             self.capacity.append(label(f"Archive  ·  {detail}", "heading"))
             self.capacity.append(label("Archive is already included in the Theatre total.", "stats-note"))
             self.archive_link.set_tooltip_text("\n".join(n["path"] for n in nodes))
@@ -432,22 +448,39 @@ def _latest_for_root(snapshots: list[dict[str, Any]], root: str) -> dict[str, An
     return max(matches, key=lambda row: str(row.get("taken_at", ""))) if matches else None
 
 
+def _archive_changed(latest, root, cancel_event):
+    """Catch moves made while Seru was closed, without probing media files."""
+    if not latest:
+        return False
+    _, paths, modified = archive_directories(root, cancel_event)
+    saved = {node["path"] for node in archive_nodes(latest["payload"])}
+    return paths != saved or int(modified) > datetime.fromisoformat(latest["taken_at"]).timestamp()
+
+
 def _load_or_scan(database_path: Path, root: Path, force: bool,
-                  cancel_event: threading.Event, send) -> None:
+                  cancel_event: threading.Event, send, watch_changes: bool = True) -> None:
     try:
         with open_repository(database_path) as repository:
             snapshots = repository.storage_snapshots(str(root))
             send("history", snapshots)
             if cancel_event.is_set():
                 raise StorageWalkCancelled()
+            if not path_available(root):
+                raise OSError("Theatre drive unavailable. Keeping the last complete snapshot.")
             if not force and not snapshot_is_stale(snapshots, str(root)):
-                send("done")
-                return
+                latest = _latest_for_root(snapshots, str(root))
+                if not watch_changes or not _archive_changed(latest, root, cancel_event):
+                    send("done")
+                    return
             result = walk_storage_tree(
                 root, progress=lambda info: send("progress", info), cancel_event=cancel_event)
             if cancel_event.is_set():
                 raise StorageWalkCancelled()
             payload = result.payload(repository.storage_library_counts())
+            if cancel_event.is_set():
+                raise StorageWalkCancelled()
+            if not path_available(root):
+                raise OSError("Theatre drive disconnected. Keeping the last complete snapshot.")
             repository.save_storage_snapshot(str(root), payload)
             send("history", repository.storage_snapshots(str(root)))
             send("done")

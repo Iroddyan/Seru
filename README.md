@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v9.6** (Commit-096).
+Current version: **v9.7** (Commit-097).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-097** rescans Theatre after Archive changes when **Watch for Changes** is on. Statistics also checks for moves made while Seru was closed. Folder totals show the scan time. Use the title bar arrow to refresh the current page, the list icon to open Library Activity and **Rescan storage** to measure Theatre again.
 
 **Commit-096** shows monthly additions as bars and storage as dated steps. Overview explains overlapping Watched and Unwatched titles. In Video quality, expand the missing-duration count to play any affected file.
 
@@ -16,7 +18,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 **Commit-093** separates Statistics into Overview, Video quality and Storage. Overview shows title counts, measured runtime, monthly growth, indexed sizes, the largest titles and shortcuts to Watching. Select a library beside the ring to see its Watched and Unwatched sizes. Select it again to return to the total. Video quality pairs counts with percentages, including unknown files.
 
-Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The Change column covers all visible folders and uses the actual interval between scans. Rescan refreshes the snapshot in the background, and Cancel keeps the last complete result.
+Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The Change column covers all visible folders and uses the actual interval between scans. **Rescan storage** refreshes the snapshot in the background, and Cancel keeps the last complete result.
 
 **Commit-092** brings a featured playback carousel to Home and adds tabs and grid/list views to Watching. The app still uses the shared search field and the existing title and Celluloid playback paths. The new layouts were checked on an isolated GTK display with fixture artwork. Live desktop playback remains unverified.
 
@@ -220,7 +222,7 @@ Commit-048 verification: **284 tests total; 202 passed and 82 display-dependent 
 
 ### Commit-049 — Whole-Theatre storage statistics and history
 
-Statistics keeps the existing index-based figures clearly labeled as indexed media and adds a separate expandable storage tree for the configured Theatre root. The read-only walker includes hidden files and all file types, skips symlinked directories, aggregates paths below the visible depth, and reports each folder's apparent bytes, file count, and share of its parent. Trash(Bin) appears as Reclaimable. Statistics shows drive capacity and free space, last scan time, progress, Refresh and Cancel. It scans only when Statistics opens and the cached snapshot is missing or older than 24 hours.
+Statistics keeps the existing index-based figures clearly labeled as indexed media and adds a separate expandable storage tree for the configured Theatre root. The read-only walker includes hidden files and all file types, skips symlinked directories, aggregates paths below the visible depth, and reports each folder's apparent bytes, file count, and share of its parent. Trash(Bin) appears as Reclaimable. Statistics shows drive capacity and free space, last scan time, progress, Refresh and Cancel. Opening Statistics checks for missing or stale snapshots. Commit-097 also checks for Archive changes.
 
 Daily snapshots live in `user.db` and retain the tree, disk capacity/free bytes, and indexed title/episode counts per library. Same-day scans replace that day's snapshot; older days remain. The 7/30/90-day selector controls each top-level folder's change label and one Theatre-total sparkline. A `theatre_root` setting can override the default inferred from `unwatched_folder`; Settings → Library → Storage Statistics lets you choose and validate the root or clear it to return to the inferred location.
 

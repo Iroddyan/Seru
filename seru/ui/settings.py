@@ -194,7 +194,7 @@ class SettingsPage(Gtk.Box):
         self.maintenance.add(storage)
         self.theatre_root_row.entry.connect("changed", self._storage_changed)
         behavior = Adw.PreferencesGroup(title="Behavior")
-        self.watch = Adw.SwitchRow(title="Watch for Changes", subtitle="Monitor folders while Seru is open.")
+        self.watch = Adw.SwitchRow(title="Watch for Changes", subtitle="Monitor library folders and rescan storage after Archive changes.")
         self.watch.set_active(bool(settings.data.get("watch_changes", True)))
         self.watch.add_suffix(self._reset_button(lambda: self.watch.set_active(True)))
         self.startup = Adw.SwitchRow(title="Scan on Startup", subtitle="Reconcile libraries when Seru opens.")

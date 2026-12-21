@@ -1,8 +1,12 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.6 (Commit-096)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.7 (Commit-097)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Automatic Archive snapshots and refresh controls (Commit-097)
+
+Archive monitors group nearby changes into one scan. Changes during a scan queue one more pass. Disk snapshots and the library index show their own timestamps. The app keeps the last snapshot if the drive is unavailable. Headless checks covered disconnected drives, offline moves, queued scans and refresh routing. Two real moves in a temporary Theatre tree triggered one snapshot with both files. Desktop review remains open.
 
 ## Statistics charts, folder changes and file inspection (Commit-096)
 

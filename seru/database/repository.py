@@ -1709,6 +1709,9 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
     def statistics_dashboard(self) -> dict[str, object]:
         """All-library statistics, independent of the last sidebar selection."""
         insights = self.home_insights()
+        insights["storage"]["indexed_at"] = self.connection.execute(
+            "SELECT datetime(MAX(updated_at), 'localtime') FROM library_locations"
+        ).fetchone()[0]
         insights['watching'] = {
             'members': self.user_connection.execute('SELECT COUNT(*) FROM watching').fetchone()[0],
             'in_progress': self.user_connection.execute(

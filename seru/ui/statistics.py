@@ -1,5 +1,5 @@
 """All-library Statistics. Indexed media and whole-drive snapshots have separate scopes."""
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
@@ -201,9 +201,6 @@ class StatisticsPage(Gtk.ScrolledWindow):
         self.header.title.add_css_class("media-page-title")
         self.tabs = switch(self.TABS, "Overview", self._select)
         self.header.actions.append(self.tabs)
-        self.refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Statistics")
-        self.refresh.connect("clicked", lambda *_: self.reload())
-        self.header.actions.append(self.refresh)
         self.content.append(self.header)
         self.content.append(self.stack)
 
@@ -214,7 +211,7 @@ class StatisticsPage(Gtk.ScrolledWindow):
     def _open_storage(self):
         self.tabs.get_last_child().set_active(True)
 
-    def stop(self):
+    def _cancel_queries(self):
         self._generation += 1
         self._pending = False
         if self._job:
@@ -223,21 +220,35 @@ class StatisticsPage(Gtk.ScrolledWindow):
             self._files_job.cancel()
         if self._watching_job:
             self._watching_job.cancel()
+
+    def stop(self):
+        self._cancel_queries()
         if self.storage_section:
             self.storage_section.stop()
 
+    def _storage_for_root(self):
+        if self.storage_section and self.storage_section.root != self.settings.theatre_root():
+            self.storage_section.stop()
+            self.storage_section = None
+        if self.storage_section is None:
+            self.storage_section = StorageSection(self.database_path, self.settings, self._open_storage)
+        return self.storage_section
+
+    def archive_changed(self):
+        """Measure storage independently, without switching views or rebuilding the index."""
+        self._storage_for_root().load(force=True)
+
     def reload(self):
-        self.stop()
+        self._cancel_queries()
         for pane in (self.overview, self.quality, self.storage):
             while child := pane.get_first_child():
                 pane.remove(child)
         self.header.subtitle.set_label("Loading all libraries…")
         self.header.subtitle.set_visible(True)
         # Keep the chosen interval, scope and expanded paths across dashboard refreshes.
-        if self.storage_section is None or self.storage_section.root != self.settings.theatre_root():
-            self.storage_section = StorageSection(self.database_path, self.settings, self._open_storage)
-        self.storage.append(self.storage_section)
-        self.storage_section.load()
+        storage = self._storage_for_root()
+        self.storage.append(storage)
+        storage.load()
         generation = self._generation
         self._pending = True
 
@@ -344,6 +355,9 @@ class StatisticsPage(Gtk.ScrolledWindow):
         box.append(Gtk.Separator())
         foot = label("", "stats-note")
         box.append(foot)
+        if storage.get("indexed_at"):
+            updated = datetime.fromisoformat(storage["indexed_at"])
+            box.append(label(f"Last library scan · {updated:%-d %b %Y · %H:%M}", "stats-note"))
         total = sum(sizes)
         buttons = []
 

@@ -210,7 +210,8 @@ class Trend(Gtk.DrawingArea):
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
 
-    def set_data(self, points, formatter=str, *, times=None):
+    def set_data(self, points, formatter=str, *, times=None, scan_times=None):
+        self.scan_times = scan_times
         self.points = points
         self.formatter = formatter
         self.positions = []
@@ -234,6 +235,8 @@ class Trend(Gtk.DrawingArea):
     def select(self, index):
         self.index = max(0, min(len(self.points) - 1, index))
         name, value = self.points[self.index]
+        if self.scan_times:
+            name += f" · {self.scan_times[self.index]}"
         self.readout.set_label(f"{name}  ·  {self.formatter(value)}")
         self.update_property([Gtk.AccessibleProperty.LABEL], [self.readout.get_text()])
         self.queue_draw()

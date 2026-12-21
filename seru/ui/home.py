@@ -868,12 +868,9 @@ class HomePage(Gtk.ScrolledWindow):
             label="Pick for me", icon_name="media-playlist-shuffle-symbolic"))
         self.pick_shortcut.connect("clicked", self._pick_from_header)
         self.header.actions.append(self.pick_shortcut)
-        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Home")
-        refresh.connect("clicked", lambda *_: self.reload())
         customize = Gtk.Button(icon_name="preferences-system-symbolic", tooltip_text="Customize Home")
         customize.connect("clicked", self._customize_home)
         self.header.actions.append(customize)
-        self.header.actions.append(refresh)
         self.content.append(self.header)
         self.summary = self.header.subtitle
         self.summary.set_label("Loading library…")

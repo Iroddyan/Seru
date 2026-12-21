@@ -17,6 +17,7 @@ from ..library.scan import default_database_path
 from ..library.scanner import LibraryScanner
 from ..library.availability import path_available
 from ..library.watcher import LibraryWatcher
+from ..library.archive_watcher import ArchiveWatcher
 from ..media.player import CelluloidBackend, PlaybackSnapshot
 from ..metadata.backdrops import sync_backdrops_library
 from ..metadata.detail_backfill import backfill_details
@@ -92,6 +93,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self._cartoon_migration_running = False
         self._deferred_paths: dict[tuple[str, str, str], set[Path]] = {}
         self._watchers: dict[str, LibraryWatcher] = {}
+        self._archive_watcher = None
         self._root_availability: dict[str, bool] = {}
         self._root_probe_running = False
         self._root_probe_source = 0
@@ -119,7 +121,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self._start_metadata_sync, self._cancel_metadata_sync)
         self.activity_spinner = Gtk.Spinner()
         self.activity_spinner.set_visible(False)
-        self.activity_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic")
+        self.activity_icon = Gtk.Image.new_from_icon_name("view-list-bullet-symbolic")
         self.activity_label = Gtk.Label(label="Library Activity", max_width_chars=20,
                                          ellipsize=Pango.EllipsizeMode.END)
         self.activity_label.set_visible(False)
@@ -132,8 +134,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.activity_button.add_css_class("flat")
         self.activity_button.connect("clicked", lambda _button: self._open_settings(section="maintenance"))
         header.pack_end(self.activity_button)
-        self.refresh_view_button = Gtk.Button(label="Refresh view", visible=False,
-                                              tooltip_text="Show the latest library updates on this page")
+        self.refresh_view_button = Gtk.Button(icon_name="view-refresh-symbolic", visible=False,
+                                              tooltip_text="Refresh this page")
         self.refresh_view_button.connect("clicked", self._refresh_background_view)
         header.pack_end(self.refresh_view_button)
         self.status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
@@ -267,6 +269,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.stack.add_named(self.years_page, "years")
         self.stack.add_named(self.collections_page, "collections")
         self.stack.connect("notify::visible-child-name", self._background_view_changed)
+        self.statistics_page.stack.connect("notify::visible-child-name", self._background_view_changed)
         self.toasts = Adw.ToastOverlay(child=toolbar)
         self.set_content(self.toasts)
 
@@ -345,7 +348,19 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             return "Checking the configured library folders…"
         return "This library is empty. Add media to its folder, then scan for changes."
 
+    def _reset_archive_watcher(self) -> None:
+        root = self.settings.theatre_root()
+        if self._archive_watcher:
+            self._archive_watcher.close()
+            self._archive_watcher = None
+        section = self.statistics_page.storage_section
+        if section and section.root != root:
+            section.stop()
+        if root and root != root.parent and self.settings.data.get("watch_changes", True):
+            self._archive_watcher = ArchiveWatcher(root, self.statistics_page.archive_changed)
+
     def _reset_watchers(self, *, reconcile_locations: bool = True) -> None:
+        self._reset_archive_watcher()
         for watcher in self._watchers.values():
             watcher.close()
         self._watchers.clear()
@@ -845,7 +860,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self._background_library_refresh_pending = False
             if visible not in {None, "setup", "settings"}:
                 self._background_refresh_view = visible
-                self.refresh_view_button.set_visible(True)
+                self._background_view_changed()
             return
         focus = self.get_focus()
         if (page.filter_control.popover.get_visible() or
@@ -858,17 +873,36 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         else:
             page.reload(self.search.get_text(), favorites_only=self.favorites_only)
 
+    _REFRESH_PAGES = {"home": "Home", "watching": "Watching", "wishlist": "Wishlist",
+                      "statistics": "Statistics"}
+
     def _background_view_changed(self, *_args: object) -> None:
-        if self.stack.get_visible_child_name() != self._background_refresh_view:
+        """One current-page action. The Storage tab owns its separate disk scan."""
+        visible = self.stack.get_visible_child_name()
+        if visible != self._background_refresh_view:
             self._background_refresh_view = None
-            self.refresh_view_button.set_visible(False)
+        pending = bool(visible and self._background_refresh_view == visible)
+        storage = visible == "statistics" and self.statistics_page.stack.get_visible_child_name() == "Storage"
+        button = self.refresh_view_button
+        button.set_visible(not storage and (pending or visible in self._REFRESH_PAGES))
+        action = "Refresh " + self._REFRESH_PAGES.get(visible, "this page")
+        if pending:
+            button.add_css_class("suggested-action")
+            action += " · Library updates available"
+        else:
+            button.remove_css_class("suggested-action")
+        button.set_tooltip_text(action)
+        button.update_property([Gtk.AccessibleProperty.LABEL], [action])
 
     def _refresh_background_view(self, _button: Gtk.Button) -> None:
         visible = self.stack.get_visible_child_name()
-        if visible != self._background_refresh_view:
+        if visible not in self._REFRESH_PAGES and visible != self._background_refresh_view:
             return
         self._background_refresh_view = None
-        self.refresh_view_button.set_visible(False)
+        self._background_view_changed()
+        if visible in self._REFRESH_PAGES:
+            getattr(self, visible + "_page").reload()
+            return
         if visible == "detail":
             self.detail_page.show_anime(self.detail_page.anime_id, self.detail_page.folder_filter)
         elif visible == "global-search":
@@ -1062,7 +1096,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self.activity_button.add_css_class("error")
         else:
             self.activity_button.remove_css_class("error")
-        self.activity_button.set_tooltip_text("\n\n".join(lines) if lines else "View library activity in Settings")
+        self.activity_button.set_tooltip_text("\n\n".join(["View library activity in Settings", *lines]))
 
     def _open_settings(self, _button: Gtk.Button | None = None, *, section: str = "basic") -> None:
         self._end_global_search(clear_query=True)
@@ -1098,6 +1132,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                 if visible_section is not None:
                     self.settings_page.set_visible_page(visible_section)
             self._start_startup_scans()
+        elif group == "storage":
+            self._reset_archive_watcher()
         elif group == "behavior":
             self._reset_watchers(reconcile_locations=False)
         elif group == "profile":
@@ -1586,6 +1622,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.wishlist_page.stop()
         self.home_page.stop()
         self.personal_favorites_page.stop()
+        if self._archive_watcher:
+            self._archive_watcher.close()
         self.statistics_page.stop()
         self.years_page.stop()
         self.collections_page.stop()
