@@ -44,6 +44,19 @@ class WatchingOverviewTests(unittest.TestCase):
         self.assertEqual(self.repo.watching_entries(), [])
         self.assertEqual(self.repo.continue_titles(0), [])
 
+    def test_finished_movie_and_series_are_kept_once_outside_continue(self):
+        title, _, path = self.add('Movie', 'movies', position=114000)
+        self.repo.set_watching(title, True)
+        self.add('Finale', position=120000)
+        self.add('Started')
+        self.assertEqual([c['title_key'] for c in self.repo.continue_titles()], ['started'])
+        self.assertEqual(self.repo.up_next_titles(), [])
+        finished = [e for e in self.repo.watching_overview() if e['next_action'].kind == 'finished']
+        self.assertCountEqual([self.identity(e) for e in finished], [('movies', 'movie'), ('tv', 'finale')])
+        self.assertEqual(sum(bool(e['watching_id']) for e in finished), 1)
+        playing = SimpleNamespace(state='playing', media_path=path, title_ref=('movies', 'movie'))
+        self.assertEqual(self.repo.continue_titles(session_state=playing)[0]['next_action'].kind, 'playing')
+
     def test_saved_entries_are_merged_and_up_next_is_preserved(self):
         started, _, _ = self.add('Started')
         unplayed, _, _ = self.add('Unplayed', position=None)

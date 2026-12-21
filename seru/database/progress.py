@@ -197,7 +197,7 @@ class ProgressRepositoryMixin:
                 self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
 
     def continue_titles(self, limit: int | None = 7, *, session_state: object | None = None,
-                        window_active: bool = True) -> list[dict]:
+                        window_active: bool = True, include_finished: bool = False) -> list[dict]:
         """Return saved or active titles with their shared next-action interpretation."""
         result = []
         if limit is not None and limit <= 0:
@@ -227,7 +227,8 @@ class ProgressRepositoryMixin:
             active = (isinstance(session_identity, (tuple, list)) and
                       tuple(session_identity) == (library_type, title_key) and
                       action.kind in {'playing', 'paused'})
-            if not active and action.kind not in {'continue', 'finished_next', 'finished'}:
+            if not active and action.kind not in {'continue', 'finished_next'} and not (
+                    include_finished and action.kind == 'finished'):
                 continue
             backdrop = self.metadata_backdrop(library_type, title_key)
             card['backdrop_path'] = backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None

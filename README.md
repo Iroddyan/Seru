@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v9.0** (Commit-090).
+Current version: **v9.1** (Commit-091).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -30,7 +30,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 
 | Area | Direction | Status |
 | --- | --- | --- |
-| Watching | An extended automatic Continue view, with separately saved Up Next entries | Implemented; visual review pending |
+| Watching | Automatic Continue and Finished sections, plus saved Up Next entries | Implemented; visual review pending |
 | Playback progress | Capture an observed item and position, show it in Watching, and resume an available incomplete item | Implemented; see playback progress below |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
@@ -83,7 +83,8 @@ D2 verification: **198 tests passed**, including display-backed GTK checks using
 ### D3 — Home, Watching and Statistics
 
 - Home now orders **Continue**, **Recently Added**, **Pick for me**, **Personal Favorites** (top eight with See All), and **Top Rated**. Its summary explicitly covers All titles. Library/State filters use Any, Watched and Unwatched; Pick Another is the only shuffle button.
-- Continue uses playback progress independently of Watching membership, including available next or replay actions. Up to seven titles appear as landscape tiles matching Personal Favorites, with progress and a playback action; Up Next uses the same tile style. Artwork is decoded to bounded sizes, with a poster fallback. The section is hidden when no item qualifies. Playback rereads the latest saved item through the detail-page path and verifies file identity before launch.
+- Continue shows up to seven titles in one scrolling row. Select artwork to open details or select the action to open details and play. Playing and paused cards show the live timestamp. A closed session keeps its saved position for Continue. After an episode ends, the card shows the completed episode and offers Next when another file follows. Finished movies and series with no next episode appear under **Finished** in Watching. Empty sections stay hidden.
+- Both Home rows use bounded artwork with a poster fallback. Playback rereads the latest saved item through the detail page and verifies file identity before launch.
 - Dashboard queries run off GTK in a dedicated pool, with independent sections, stale-result guards and Refresh on errors. Slow artwork or Favorites work does not block Continue.
 - Statistics now reads **all libraries and both folder sides**, fixing the old selected-library/Watched-only empty result. It contains the six scoped tiles, Titles added, Storage, Quality and Largest Titles. **Library Runtime** sums known file durations, with probe coverage; Watching figures count manual membership and saved last-item records, including unavailable titles. Neither is claimed as viewing time. Titles added uses the first indexed month. Storage charts cover indexed files; free space names its drive. Charts use fixed named libadwaita colors and text legends.
 - Watching adds compact captions, **In Progress** and **Recently Watched**, retaining Library, Availability and search. Titles without progress sort last; unavailable titles remain filterable.

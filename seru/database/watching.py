@@ -33,7 +33,8 @@ class WatchingRepositoryMixin:
         }
         result = []
         seen = set()
-        for card in self.continue_titles(None, session_state=session_state, window_active=window_active):
+        for card in self.continue_titles(None, session_state=session_state,
+                                         window_active=window_active, include_finished=True):
             identity = (card['library_type'], card['title_key'])
             entry = saved_by_identity.get(identity)
             if entry is None:

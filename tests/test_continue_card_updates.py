@@ -18,7 +18,7 @@ class Control:
 
 class ContinueCardUpdateTests(unittest.TestCase):
     def test_action_updates_existing_controls_and_callback_data(self):
-        controls = SimpleNamespace(caption=Control(), resume=Control(), bar=Control())
+        controls = SimpleNamespace(compact=True, timestamp=Control(), caption=Control(), resume=Control(), bar=Control())
         progress = {"item_kind": "episode", "episode_number": 2, "position_ms": 60000,
                     "duration_ms": 120000, "available": True}
         paused = NextAction("paused", "In progress", "", "Paused, Episode 2, 1:00",
@@ -27,7 +27,8 @@ class ContinueCardUpdateTests(unittest.TestCase):
         card = {"title": "Example", "next_action": paused, "progress": progress}
         ContinueCard.update_action(controls, card)
         self.assertIs(controls.card, card)
-        self.assertEqual(controls.caption.label, "Paused, Episode 2, 1:00")
+        self.assertEqual(controls.caption.label, "E2 |")
+        self.assertEqual(controls.timestamp.label, "1:00")
         self.assertEqual(controls.resume.label, "Resume")
         self.assertTrue(controls.resume.visible)
         self.assertTrue(controls.resume.sensitive)
@@ -41,14 +42,46 @@ class ContinueCardUpdateTests(unittest.TestCase):
         ContinueCard.update_action(controls, changed)
         self.assertIs(controls.card, changed)
         self.assertEqual((controls.caption, controls.resume, controls.bar), (caption, button, bar))
-        self.assertEqual(caption.label, "Playing Episode 2")
+        self.assertEqual(caption.label, "E2 | Playing")
+        self.assertFalse(controls.timestamp.visible)
         self.assertFalse(button.visible)
         self.assertFalse(button.sensitive)
         self.assertFalse(bar.visible)
         self.assertEqual(bar.fraction, 0)
 
+    def test_saved_next_and_finished_have_no_live_timestamp(self):
+        controls = SimpleNamespace(compact=True, timestamp=Control(), caption=Control(),
+                                   resume=Control(), bar=Control())
+        progress = dict(position_ms=60000, duration_ms=120000, available=True)
+        for kind, label, item, button in [
+                ("continue", "Episode 4–5 of Season 2", "S2 E4–5 |", "Continue"),
+                ("finished_next", "Episode 6 of Cour 2", "Finished Cour 2 E6 |", "Next"),
+                ("finished_next", "Episode 7 of Yorknew Arc", "Finished Yorknew Arc E7 |", "Next"),
+                ("finished", "Example", "Finished Movie |", "Replay")]:
+            file = {"item_kind": "movie" if kind == "finished" else "episode"}
+            action = NextAction(kind, "", "", None, Action("play", "Play", file), (),
+                                current_file=file, current_label=label, progress_matches_current=True)
+            ContinueCard.update_action(controls, dict(title="Example", next_action=action, progress=progress))
+            self.assertEqual((controls.caption.label, controls.resume.label), (item, button))
+            self.assertFalse(controls.timestamp.visible)
+            self.assertEqual(controls.bar.visible, kind == "continue")
+
+    def test_live_timestamp_does_not_overwrite_saved_progress(self):
+        controls = SimpleNamespace(compact=True, timestamp=Control(), caption=Control(),
+                                   resume=Control(), bar=Control())
+        action = NextAction("playing", "", "", None, None, (), current_file={"episode_id": 4},
+                            current_label="Episode 1 of Season 1")
+        card = dict(title="Example", library_type="tv", title_key="example", next_action=action,
+                    progress={"position_ms": 33_000})
+        snapshot = SimpleNamespace(state="playing", title_ref=("tv", "example"), episode_ref=4,
+                                   position_ms=75_000, duration_ms=100_000)
+        ContinueCard.update_action(controls, card, snapshot=snapshot)
+        self.assertEqual(controls.timestamp.label, "1:15")
+        self.assertEqual(controls.bar.fraction, .75)
+        self.assertEqual(card["progress"]["position_ms"], 33_000)
+
     def test_missing_position_with_duration_is_safe(self):
-        controls = SimpleNamespace(caption=Control(), resume=Control(), bar=Control())
+        controls = SimpleNamespace(compact=True, timestamp=Control(), caption=Control(), resume=Control(), bar=Control())
         ContinueCard.update_action(controls, {"title": "Example", "progress": {
             "duration_ms": 120000, "position_ms": None}})
         self.assertEqual(controls.bar.fraction, 0)
@@ -65,7 +98,7 @@ class ContinueCardUpdateTests(unittest.TestCase):
             def queue_resize(self): self.resize_count += 1
 
         parent = Parent()
-        controls = SimpleNamespace(shade=Measured(90), resume=Measured(0),
+        controls = SimpleNamespace(compact=True, shade=Measured(90), resume=Measured(0),
                                    ROW_WIDTH=200, get_parent=lambda: parent)
         controls._measure_tile_height = lambda: ContinueCard._measure_tile_height(controls)
         controls.set_size_request = lambda width, height: setattr(controls, 'request', (width, height))
@@ -77,11 +110,11 @@ class ContinueCardUpdateTests(unittest.TestCase):
         controls.shade.height = 150
         controls.resume.height = 60
         ContinueCard._resize_to_fit(controls)
-        self.assertEqual(controls.request, (200, 234))
+        self.assertEqual(controls.request, (200, 192))
         self.assertEqual(parent.resize_count, 2)
         slot = SimpleNamespace(_child=controls)
         self.assertEqual(ContinueTileSlot.do_measure(slot, Gtk.Orientation.VERTICAL, 200),
-                         (234, 234, -1, -1))
+                         (192, 192, -1, -1))
 
 
 if __name__ == "__main__":

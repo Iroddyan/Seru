@@ -677,30 +677,20 @@ class HomePage(Gtk.ScrolledWindow):
         self._jobs[key] = dashboard_task(self.database_path, query, done)
 
     def _continue_section(self, cards):
-        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        heading = Gtk.Label(label="Continue", xalign=0)
-        heading.add_css_class("home-section-title")
-        heading.set_tooltip_text("Progress is recorded for playback started from Seru.")
-        section.append(heading)
-        callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
-        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                           min_children_per_line=1, max_children_per_line=4,
-                           row_spacing=12, column_spacing=12, hexpand=True,
-                           valign=Gtk.Align.START)
-        grid.add_css_class("favorites-flat")
+        section = PosterRow("Continue", self)
+        section.title_label.set_tooltip_text("Progress is recorded for playback started from Seru.")
+        callback = self._on_resume_title or self._open_continue_title
         self._continue_widgets = []
         for card in cards[:7]:
             widget = ContinueCard(card, callback, on_open=self._open_continue_title)
             self._continue_widgets.append(widget)
-            grid.append(continue_tile_slot(widget))
-        section.append(grid)
+            slot = continue_tile_slot(widget)
+            slot.set_size_request(300, -1)
+            section.strip.append(slot)
+        section._refresh_arrows_after_layout()
         return section
 
     def _open_continue_title(self, card):
-        if self._on_open_title is None:
-            if self._on_resume_title is not None:
-                self._on_resume_title(card)
-            return
         self._open(int(card['anime_id']), card.get('collection'))
 
     def refresh_continue(self) -> None:
@@ -775,6 +765,8 @@ class HomePage(Gtk.ScrolledWindow):
     def _render_up_next(self) -> None:
         slot = getattr(self, '_slots', {}).get('up_next')
         if slot is None:
+            # Continue still needs live timestamps when Up Next is hidden.
+            self.set_playback_snapshot(self._session_state, window_active=self._window_active)
             return
         continued = {(card['library_type'], card['title_key']) for card in self._continue_cards}
         cards = [card for card in self._up_next_cards
@@ -787,7 +779,7 @@ class HomePage(Gtk.ScrolledWindow):
             row = PosterRow(UP_NEXT, self)
             callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
             for card in cards:
-                widget = ContinueCard(card, callback, on_open=self._open_continue_title)
+                widget = ContinueCard(card, callback, on_open=self._open_continue_title, compact=False)
                 self._up_next_widgets.append(widget)
                 row.strip.append(continue_tile_slot(widget))
             slot.append(row)
@@ -910,7 +902,7 @@ class HomePage(Gtk.ScrolledWindow):
             card = widget.card
             card['next_action'] = next_action(card, card.get('watch_files', ()), card.get('progress'),
                                              snapshot, window_active=self._window_active)
-            widget.update_action(card)
+            widget.update_action(card, snapshot=snapshot)
         if self._pick and self._pick_play_button is not None:
             self._pick_action = next_action(self._pick, self._pick.get('watch_files', ()),
                                             self._pick.get('progress'), snapshot,

@@ -29,10 +29,10 @@ class DashboardDataTests(unittest.TestCase):
         self.repo.user_connection.commit()
         self.assertEqual(self.repo.watching_entries(), [])
         cards = self.repo.continue_titles()
-        self.assertEqual([card['title_key'] for card in cards], ['film', 'episode', 'completed'])
+        self.assertEqual([card['title_key'] for card in cards], ['film', 'episode'])
         self.assertEqual(cards[0]['progress']['item_kind'], 'movie')
         self.assertEqual(cards[1]['progress']['item_kind'], 'episode')
-        self.assertEqual(cards[2]['next_action'].kind, 'finished')
+        self.assertEqual(self.repo.watching_overview()[-1]['next_action'].kind, 'finished')
         self.assertEqual(len(self.repo.continue_titles(1)), 1)
         self.assertEqual(self.repo.continue_titles(0), [])
 

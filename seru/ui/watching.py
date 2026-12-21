@@ -13,7 +13,7 @@ from .library_gi import Adw, GLib, Gtk, Pango
 from .card_grid import align_card_grid
 from .library_cards import unavailable_title_card
 from .library_data import open_repository
-from .playback_progress import display_playback_progress, progress_caption, in_progress
+from .playback_progress import progress_caption, in_progress
 from .page_header import PageHeader
 from .continue_card import ContinueCard, continue_tile_slot
 
@@ -204,17 +204,29 @@ class WatchingPage(Gtk.Box):
         self.retry_button.connect("clicked", lambda *_: self.reload())
         status_row.append(self.retry_button)
         self.append(status_row)
-        self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                                min_children_per_line=1, max_children_per_line=4,
-                                row_spacing=18, column_spacing=18, valign=Gtk.Align.START,
-                                margin_start=18, margin_end=18, margin_top=6, margin_bottom=18)
-        align_card_grid(self.grid)
-        self.grid.add_css_class("favorites-flat")
+
+        def make_grid():
+            grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                               min_children_per_line=1, max_children_per_line=4,
+                               row_spacing=18, column_spacing=18, valign=Gtk.Align.START,
+                               margin_start=18, margin_end=18, margin_top=6, margin_bottom=18)
+            align_card_grid(grid)
+            grid.add_css_class("favorites-flat")
+            return grid
+
+        results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.grid = make_grid()
+        self.finished_heading = Gtk.Label(label="Finished", xalign=0, margin_start=18)
+        self.finished_heading.add_css_class("title-2")
+        self.finished_grid = make_grid()
+        results.append(self.grid)
+        results.append(self.finished_heading)
+        results.append(self.finished_grid)
         self.empty = Adw.StatusPage(title="Nothing in Watching", icon_name="view-list-symbolic",
                                    description="Titles you play from Seru appear here automatically. You can also save titles for Up Next.")
         self.content = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.content.add_named(self.empty, "empty")
-        self.content.add_named(Gtk.ScrolledWindow(child=self.grid, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
+        self.content.add_named(Gtk.ScrolledWindow(child=results, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
         self.append(self.content)
 
     def open_picker(self, watching_id: str | None = None):
@@ -310,6 +322,8 @@ class WatchingPage(Gtk.Box):
 
     def _fill(self):
         _clear(self.grid)
+        _clear(self.finished_grid)
+        self.finished_heading.set_visible(False)
         self._visible_tiles = {}
         library_index = self.library_filter.get_selected()
         library = LIBRARY_TYPES[library_index - 1] if library_index else None
@@ -348,6 +362,7 @@ class WatchingPage(Gtk.Box):
             card = entry["card"]
             progress = entry.get("progress")
             action = entry.get("next_action")
+            grid = self.finished_grid if action and action.kind == "finished" else self.grid
             progress_matches = bool(progress and (action is None or action.progress_matches_current))
             progress_needs_caption = bool(progress and (progress_matches or not progress.get("available", True)))
             action_status = action.status if action is not None else None
@@ -373,7 +388,7 @@ class WatchingPage(Gtk.Box):
                     popover.set_child(remove)
                     menu.set_popover(popover)
                     container.add_overlay(menu)
-                self.grid.append(container)
+                grid.append(container)
             else:
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                               halign=Gtk.Align.FILL, valign=Gtk.Align.FILL)
@@ -402,25 +417,16 @@ class WatchingPage(Gtk.Box):
                 remove.set_sensitive(entry["watching_id"] not in self._busy_ids)
                 remove.connect("clicked", lambda _button, item=entry: self.remove(item))
                 box.append(remove)
-                self.grid.append(box)
+                grid.append(box)
+        self.grid.set_visible(self.grid.get_first_child() is not None)
+        has_finished = self.finished_grid.get_first_child() is not None
+        self.finished_grid.set_visible(has_finished)
+        self.finished_heading.set_visible(has_finished)
 
     def _update_tile(self, entry, tile):
         card = entry['card']
-        identity = (entry['snapshot']['library_type'], entry['snapshot']['title_key'])
-        progress, action = display_playback_progress(entry.get('progress'), entry.get('next_action'),
-                                                     self._session_state, identity)
-        card['progress'] = progress
-        card['next_action'] = action
-        tile.update_action(card)
-        details = [LIBRARY_LABELS[entry['snapshot']['library_type']]]
-        if not entry.get('automatic'):
-            details.append('Saved for Up Next')
-        if action and action.status:
-            details.append(action.status)
-        if progress and (action is None or action.progress_matches_current) and not progress.get('completed'):
-            details.append(progress_caption(progress, action.current_label if action else None))
-        tile.caption.set_label('\n'.join(details))
-        tile._resize_to_fit()
+        card['next_action'] = entry.get('next_action')
+        tile.update_action(card, snapshot=self._session_state)
 
     def _on_sort_changed(self, *_args) -> None:
         self.sort_direction = "asc" if self.sort.get_selected() == 1 else "desc"

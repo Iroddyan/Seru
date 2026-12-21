@@ -145,6 +145,39 @@ class D3InterfaceTests(unittest.TestCase):
         self.assertNotIn('Library Runtime', labels)
         self.assertTrue(page.summary.get_text().startswith('All titles: '))
 
+    def test_continue_and_watching_separate_open_and_play_and_filter_finished(self):
+        title, _, _ = self.index('Started')
+        self.index('Finale', position=120000, completed=True)
+        opened, played = [], []
+        def open_title(title_id, *_):
+            opened.append(title_id)
+        home = HomePage(self.f.database, on_open_title=open_title, on_resume_title=played.append)
+        watching = WatchingPage(self.f.database, open_title, on_resume=played.append)
+        self.pages.extend((home, watching))
+        home.reload()
+        watching.reload()
+        self.wait(lambda: not home._pending and len(watching.records) == 2)
+        self.assertEqual(len(home._continue_widgets), 1)
+        self.assertTrue(watching.finished_heading.get_visible())
+        finished = [w for w in children(watching.finished_grid) if isinstance(w, ContinueCard)]
+        self.assertEqual([w.card['title_key'] for w in finished], ['finale'])
+        self.assertEqual(finished[0].resume.get_label(), 'Replay')
+        for tile in (home._continue_widgets[0], watching._visible_tiles[('tv', 'started')]):
+            opened.clear()
+            played.clear()
+            tile.open_button.emit('clicked')
+            self.assertEqual(opened, [title])
+            self.assertFalse(played)
+            tile.resume.emit('clicked')
+            self.assertEqual(played, [tile.card])
+            self.assertEqual(tile.caption.get_text(), 'S1 E1 |')
+            self.assertFalse(tile.timestamp.get_visible())
+        watching.set_search('Started')
+        self.assertFalse(watching.finished_heading.get_visible())
+        watching.set_search('Finale')
+        self.assertFalse(watching.grid.get_visible())
+        self.assertTrue(watching.finished_heading.get_visible())
+
     def test_home_ignores_old_generation_and_old_filter_results(self):
         callbacks = []
         class Job:
@@ -282,7 +315,10 @@ class D3InterfaceTests(unittest.TestCase):
         settings.set_property('gtk-xft-dpi', 96 * 1024 * 3 // 2)
         art = self.f.root / 'bright.svg'
         art.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160"><rect width="3840" height="2160" fill="white"/></svg>')
-        card = {'title': 'The Long Journey Home 日本語', 'backdrop_path': str(art),
+        from seru.presentation.watch_state import Action, NextAction
+        action = NextAction('continue', '', '', None, Action('continue', 'Continue', {}), (),
+                            current_label='Episode 5 of Season 2', progress_matches_current=True)
+        card = {'title': 'The Long Journey Home 日本語', 'backdrop_path': str(art), 'next_action': action,
                 'progress': {'item_kind': 'episode', 'season_number': 2, 'episode_number': 5,
                              'position_ms': 860000, 'duration_ms': 1420000, 'available': True}}
         for family in bundled_fonts():

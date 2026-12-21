@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 20, 2026**. Current version: **v9.0 (Commit-090)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.1 (Commit-091)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+**Continue and Watching update (Commit-091)**
+
+Home Continue uses one scrolling row. Both views show compact story units, live timestamps during playback or pause, and a thicker progress bar for incomplete items. Artwork opens details. The action opens details and starts the primary playback action. Watching groups completed movies and series under Finished and keeps the existing search, sort and filters. Home Up Next retains its previous card layout.
+
+Headless checks cover automatic membership, saved entries, completed items, live positions and action labels. Desktop layout and live Celluloid playback still need verification.
 
 **Recent interface updates (Commits 087–090):** Card highlights match their content, and the detail menu has rounded edges. Scanning and metadata updates no longer navigate away from the current page. Home's Continue and Up Next use landscape tiles styled like Personal Favorites, while keeping playback actions and progress. Personal Favorites' Taste summary and Share of library panels are capped at their compact width, with a narrower layout when necessary. Watching extends Home's automatic Continue results without the seven-title limit. Existing manual entries remain a separate optional Up Next queue and are not created or removed by playback. Display testing and visual review are deferred at the owner's request.
 

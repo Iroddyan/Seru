@@ -99,6 +99,11 @@ button.poster-card { border-radius: 12px; padding: 0; }
 .episode-thumbnail-placeholder { background-color: alpha(@headerbar_bg_color, 0.75); color: alpha(@window_fg_color, 0.55); }
 .episode-chip { background-color: alpha(@headerbar_bg_color, 0.9); border-radius: 999px; padding: 1px 4px; font-size: 11px; }
 .episode-state { font-size: 11px; color: alpha(@window_fg_color, 0.72); }
+.continue-time { font-feature-settings: "tnum"; }
+button.continue-action { color: white; font-weight: 800; min-height: 26px; padding: 0 4px; }
+button.continue-action:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
+.episode-progress.continue-progress trough { min-height: 6px; background-color: alpha(white, 0.35); }
+.episode-progress.continue-progress progress { min-height: 6px; }
 .episode-progress trough { min-height: 3px; border-radius: 99px; }
 .episode-progress progress { min-height: 3px; border-radius: 99px; background-color: @accent_bg_color; }
 """
