@@ -6,7 +6,7 @@ from pathlib import Path
 import gi
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk
+from gi.repository import Adw, Gdk, Gio, Gtk
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES
 from ..database.repository import LibraryRepository
@@ -14,6 +14,8 @@ from ..presentation.wording import DESTINATIONS
 from .downloads_library import empty_description as downloads_empty_description
 
 APP_ICON_PATH = Path(__file__).resolve().parents[2] / "seru-icon.svg"
+LIBRARY_ICONS = {kind: APP_ICON_PATH.parent / "assets/icons" / f"seru-{kind}-symbolic.svg"
+                 for kind in LIBRARY_TYPES}
 _navigation_css_provider: Gtk.CssProvider | None = None
 
 # Keep the view-to-handler mapping here alongside the sidebar that emits it.
@@ -91,7 +93,7 @@ class NavigationMixin:
         self._syncing_library_navigation = False
         self.library_rows = {}
         for kind in LIBRARY_TYPES:
-            row = self._navigation_row(DESTINATIONS[kind])
+            row = self._navigation_row(DESTINATIONS[kind], LIBRARY_ICONS[kind])
             row.library_kind = kind
             self.library_navigation.append(row)
             self.library_rows[kind] = row
@@ -152,17 +154,20 @@ class NavigationMixin:
 
 
     @staticmethod
-    def _navigation_row(title: str, icon: str | None = None) -> Gtk.ListBoxRow:
+    def _navigation_row(title: str, icon: str | Path) -> Gtk.ListBoxRow:
         row = Gtk.ListBoxRow(activatable=True)
         content = Gtk.Box(spacing=12, height_request=40, margin_start=12, margin_end=12)
         display = Gdk.Display.get_default()
         theme = Gtk.IconTheme.get_for_display(display) if display is not None else None
         if icon == "utilities-system-monitor-symbolic" and theme is not None and not theme.has_icon(icon):
-            image = Gtk.Image.new_from_file(str(APP_ICON_PATH.parent / "assets/icons/seru-statistics-symbolic.svg"))
+            icon = APP_ICON_PATH.parent / "assets/icons/seru-statistics-symbolic.svg"
         elif icon == "view-list-ordered-symbolic" and theme is not None and not theme.has_icon(icon):
-            image = Gtk.Image(icon_name="starred-symbolic")
+            icon = "starred-symbolic"
+        if isinstance(icon, Path):
+            paintable = Gtk.IconPaintable.new_for_file(Gio.File.new_for_path(str(icon)), 16, row.get_scale_factor())
+            image = Gtk.Image.new_from_paintable(paintable)
         else:
-            image = Gtk.Image(icon_name=icon) if icon else Gtk.Image()
+            image = Gtk.Image(icon_name=icon)
         image.set_size_request(16, -1)
         content.append(image)
         label = Gtk.Label(label=title, xalign=0, hexpand=True)

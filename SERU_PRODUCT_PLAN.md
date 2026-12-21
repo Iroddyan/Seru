@@ -1,8 +1,12 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.7 (Commit-097)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.8 (Commit-098)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Library sidebar icons (Commit-098)
+
+The four library rows use bundled 16-pixel symbolic SVGs. Headless checks cover the library mapping, SVG paths and GTK icon files. An independent SVG decode verified distinct, nonempty silhouettes. Desktop review at different scale factors and with light and dark themes remains open.
 
 ## Automatic Archive snapshots and refresh controls (Commit-097)
 
