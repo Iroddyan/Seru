@@ -166,6 +166,16 @@ def _card_text(title: str, details_line: str, rating: object, rank: object,
     return text_bin
 
 
+def add_gap_badge(overlay, report):
+    if report and report.missing:
+        badge = Gtk.Label(label=f"{report.missing:,} missing", halign=Gtk.Align.END,
+                          valign=Gtk.Align.START, margin_top=6, margin_end=6)
+        badge.add_css_class("osd")
+        badge.add_css_class("caption-heading")
+        badge.set_tooltip_text(report.tooltip)
+        overlay.add_overlay(badge)
+
+
 def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
                 on_open_personal_favorites: Callable[[], None] | None = None, *,
                 ranking_position: int | None = None, fill: bool = False,
@@ -191,6 +201,10 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
             bar.update_property([Gtk.AccessibleProperty.LABEL], [captions[-1]])
         overlay.add_overlay(bar)
         poster = overlay
+    report = anime.get("coverage")
+    if report and report.missing:
+        poster = Gtk.Overlay(child=poster)
+        add_gap_badge(poster, report)
     artwork_inset(poster, "poster")
     content.append(poster)
     content.append(_card_text(title, details_line, anime.get("rating"),
@@ -206,6 +220,8 @@ def poster_card(anime: Mapping[str, object], on_open: Callable[[int], None],
         caption_bin.set_child(label)
         content.append(caption_bin)
     tooltip = f"{title}\n{data.details if include_size else data.facts}"
+    if report and report.missing:
+        tooltip += "\n" + report.tooltip
     return _poster_button(anime, on_open, content, tooltip, fill)
 
 

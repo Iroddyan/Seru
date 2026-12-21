@@ -126,7 +126,8 @@ def _destination_location(root: Path, watched_root: Path | None, unwatched_root:
 
 def _association_conflict(repository: LibraryRepository, identity: tuple[str, str]) -> str | None:
     connection = repository.user_connection
-    for table in ("favorites", "playback_positions", "metadata_overrides", "year_corrections", "metadata_matches",
+    for table in ("favorites", "playback_positions", "metadata_overrides", "year_corrections",
+                  "episode_coverage_policies", "metadata_matches",
                   "metadata_pending", "metadata_backdrops", "launch_history"):
         if connection.execute(f"SELECT 1 FROM {table} WHERE library_type=? AND title_key=? LIMIT 1",
                               identity).fetchone():
@@ -594,7 +595,8 @@ def _refresh_candidate(repository: LibraryRepository, candidate: MigrationCandid
 
 def _has_user_associations(repository: LibraryRepository, identity: tuple[str, str], proof: dict) -> bool:
     connection = repository.user_connection
-    for table in ("favorites", "playback_positions", "metadata_overrides", "year_corrections", "metadata_matches",
+    for table in ("favorites", "playback_positions", "metadata_overrides", "year_corrections",
+                  "episode_coverage_policies", "metadata_matches",
                   "metadata_pending", "metadata_backdrops", "launch_history",
                   "watching_aliases", "title_progress_aliases"):
         if connection.execute(f"SELECT 1 FROM {table} WHERE library_type=? AND title_key=? LIMIT 1",

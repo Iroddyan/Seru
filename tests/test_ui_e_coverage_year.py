@@ -76,9 +76,10 @@ class CoverageYearActionsTests(unittest.TestCase):
         self.assertFalse(self.page.episodes_heading.get_visible())
         self.assertFalse(self.page.episode_group_label.get_visible())
 
-    def test_coverage_action_only_for_curated_title_and_displays_uncertainty(self):
+    def test_coverage_action_for_all_series_and_displays_uncertainty(self):
         self.page.show_anime(self.ids["example"])
-        self.assertFalse(self.page.file_coverage_button.get_visible())
+        self.assertTrue(self.page.file_coverage_button.get_visible())
+        self.assertIn("Unverified", self.page.coverage_summary.get_label())
         self.page.show_anime(self.ids["naruto"])
         self.assertTrue(self.page.file_coverage_button.get_visible())
         dialogs = []
@@ -102,6 +103,39 @@ class CoverageYearActionsTests(unittest.TestCase):
         self.assertTrue(any(label.startswith("2–25") for label in labels))
         dialogs[0].close()
         self.pump()
+
+    def test_coverage_custom_validation_save_and_reset(self):
+        from seru.ui.library_filter import LibraryFilterControl
+
+        self.page.show_anime(self.ids["example"])
+        dialogs = []
+
+        def create(*args):
+            dialogs.append(FileCoverageDialog(*args))
+            return dialogs[-1]
+
+        with patch("seru.ui.library_detail.FileCoverageDialog", side_effect=create):
+            self.page.coverage_summary.emit("clicked")
+            dialog = dialogs[-1]
+            dialog.mode.set_selected(3)
+            dialog.entry.set_text("5-1")
+            dialog.save.emit("clicked")
+            self.assertTrue(dialog.error.get_visible())
+            dialog.entry.set_text("1,3")
+            dialog.save.emit("clicked")
+            self.pump()
+            self.assertIn("1 missing", self.page.coverage_summary.get_label())
+            self.page.file_coverage_button.emit("clicked")
+            dialogs[-1].mode.set_selected(0)
+            dialogs[-1].save.emit("clicked")
+            self.pump()
+            self.assertIn("Unverified", self.page.coverage_summary.get_label())
+        control = LibraryFilterControl(lambda: None)
+        control.coverage.set_selected(1)
+        self.assertEqual(control.filters()["coverage"], "Incomplete")
+        self.assertEqual(control.active_facets(), 1)
+        control.clear_all()
+        self.assertEqual(control.active_facets(), 0)
 
     def test_year_action_saves_and_stale_dialog_cannot_change_another_title(self):
         self.page.show_anime(self.ids["naruto"])

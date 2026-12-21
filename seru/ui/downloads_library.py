@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..library.summary import movie_line, show_line
 from ..config.settings import Settings, UNWATCHED_SUBFOLDERS
-from .library_cards import attach_watching_menu, artwork_inset, personal_rank_link, poster_picture
+from .library_cards import add_gap_badge, attach_watching_menu, artwork_inset, personal_rank_link, poster_picture
 from ..presentation.cards import TitleCardData
 from ..presentation.wording import ALSO_IN_WATCHED
 from .library_data import open_repository
@@ -70,6 +70,8 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     poster = Gtk.Overlay(halign=Gtk.Align.START, valign=Gtk.Align.START, hexpand=False)
     poster.set_child(spacer)
     poster.add_overlay(art)
+    report = anime.get("coverage")
+    add_gap_badge(poster, report)
     artwork_inset(poster, "poster", 8)
     content.append(poster)
 
@@ -108,7 +110,7 @@ def wide_card(anime: Mapping[str, object], files: list[Mapping[str, object]],
     button = Gtk.Button(child=content, hexpand=True)
     button.add_css_class("wide-card")
     button.set_tooltip_text("\n".join(filter(None, (
-        title, data.facts, line, size, "Also in your watched library" if in_library else ""))))
+        title, data.facts, line, size, report.tooltip if report else "", "Also in your watched library" if in_library else ""))))
     title_id = int(anime["anime_id"])
     button.connect("clicked", lambda _button: on_open(title_id))
     attach_watching_menu(button, title_id, (data.library_type, data.title_key))

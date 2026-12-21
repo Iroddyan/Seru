@@ -1,12 +1,18 @@
 # セル / Seru
 
-Current version: **v10.5** (Commit-105).
+Current version: **v10.6** (Commit-106).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-106** adds **Episode coverage** to series pages. Choose **Filter → Missing episodes** in either library view or hover over a missing count to see the gaps. Open **Statistics → Overview → Library coverage** for totals. Coverage combines the latest Watched and Unwatched index, counts overlapping files once and leaves playback history and files unchanged.
+
+Anime defaults to canon and mixed episodes. **One Piece** and **Bleach** include numbered filler. OVAs, specials and films are excluded. Seru uses curated ranges for Naruto, Naruto Shippuden, Black Clover and Death Note, plus the regular runs of Bleach and One Piece. Titles without a reliable canon map show **Unverified**. Open **Episode coverage → Custom required episodes** to enter absolute numbers such as `1–25, 27–96` or seasonal lists such as `S1=1–12 | S2=1–4`. For an ongoing title, mark the list as released episodes only. **Use library default** clears the override. These preferences survive rescans and index rebuilds.
+
+**Up to date** refers to the last verified release in the catalogue, cached details or manual list. Seru makes no network requests to compute coverage. Ambiguous numbering shows **Needs review**. Only verified runs contribute to the collection percentage. Continue Watching applies the same anime preferences when warning about gaps.
 
 **Commit-105** separates new titles from new episodes on Home. **New Episodes** groups the last 14 days of local arrivals by series and defaults to Unwatched. The first import of a series stays out of this shelf. Choose **Filters** to change library, state or list (Watching or Personal Favorites). Select a card to find the earliest new episode in its group, or use Play to start it. The default shelf hides when empty.
 

@@ -134,6 +134,24 @@ def _largest_card(card, rank, on_open, on_favorites):
     return button
 
 
+def _coverage(counts):
+    panel = column(10, "stats-panel")
+    panel.append(section("Library coverage"))
+    required, present = counts["required"], counts["present"]
+    if required:
+        panel.append(label(f"{percent(present, required)} · {present:,} of {required:,} verified episodes",
+                           "heading"))
+        panel.append(meter(present / required, 0, "Verified episode coverage"))
+    else:
+        panel.append(label("No verified episode totals yet.", "stats-note"))
+    panel.append(label("   ·   ".join(f"{counts[name]:,} {name.lower()}" for name in
+                                     ("Complete", "Up to date", "Incomplete", "Unverified", "Needs review")),
+                       "heading"))
+    panel.append(label(f"{counts['missing']:,} missing episodes · {counts['excluded']:,} intentionally excluded"
+                       " · Only verified runs count toward the percentage.", "stats-note"))
+    return panel
+
+
 def _quality(data):
     panels = grid()
     for key, heading in (("resolutions", "Resolution"), ("codecs", "Video codec")):
@@ -313,6 +331,8 @@ class StatisticsPage(Gtk.ScrolledWindow):
             panels.append(self._growth(data["months"]))
             panels.append(self._indexed_storage(data))
             self.overview.append(panels)
+            if data.get("coverage"):
+                self.overview.append(_coverage(data["coverage"]))
             if largest:
                 row = PosterRow("Largest titles", self)
                 row.set_note("Watched and Unwatched")

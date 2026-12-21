@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 
+from .coverage import coverage_policy
 from ..presentation.watch_state import next_action
 from ..presentation.taste import _payload
 
@@ -14,7 +15,7 @@ class ProgressRepositoryMixin:
             f"""SELECT t.library_type,t.title_key,t.title_id,l.root_path,m.location_id,
                       m.relative_path,m.media_file_id,COALESCE(m.episode_id,m.movie_id) AS episode_id,
                       e.season_number,e.episode_number,
-                      e.episode_end_number,mv.movie_key,mv.title AS movie_title,
+                      e.episode_end_number,e.needs_review,mv.movie_key,mv.title AS movie_title,
                       m.device_id,m.inode,m.file_size,m.modified_ns,m.discovered_at,
                       t.needs_review AS title_needs_review,
                       CASE WHEN m.movie_id IS NULL THEN 'episode' ELSE 'movie' END AS item_kind
@@ -190,7 +191,10 @@ class ProgressRepositoryMixin:
                          verify_files: bool = True) -> tuple[list[dict], dict | None]:
         """Return watch-state inputs; verify each path when called from a worker thread."""
         files = self._progress_index_files((library_type, title_key))
+        policy = coverage_policy(self, library_type, title_key)
         for file in files:
+            if policy.mode != "default":
+                file["coverage_policy"] = policy
             file['is_movie'] = file['item_kind'] == 'movie'
             if verify_files:
                 file['available'] = self._indexed_file_available(file)

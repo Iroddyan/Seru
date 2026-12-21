@@ -1,8 +1,8 @@
-"""Curated episode sets for canon runs explicitly maintained by the owner.
+"""Curated absolute episode sets, including mixed canon/filler episodes.
 
 Episode numbers are absolute, matching the Naruto and Naruto: Shippuden files in
 the owner's library. This catalog never changes the index or removes filler files;
-it only reports canon coverage on title cards.
+it supplies coverage expectations and playback gap checks.
 """
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ def _numbers(*ranges: tuple[int, int] | int) -> frozenset[int]:
 @dataclass(frozen=True)
 class CanonRun:
     episodes: frozenset[int]
+    mixed: frozenset[int] = frozenset()
+    final: bool = True
 
     @property
     def total(self) -> int:
@@ -56,7 +58,25 @@ _SHIPPUDEN_FILLERS = _numbers(
 )
 _SHIPPUDEN = frozenset(set(range(1, 501)) - _SHIPPUDEN_FILLERS)
 
+# Episode classifications from https://www.animefillerlist.com/shows/{slug}.
+# Mixed episodes stay in the required set. The default for Bleach and One Piece
+# uses the regular TV run instead. These two canon lists are opt-in.
+_BLEACH_FILLER = _numbers(33, 50, (64, 108), (128, 137), (147, 149), (168, 189),
+                          (204, 205), (213, 214), (228, 266), 287, (298, 299),
+                          (303, 305), (311, 341), 355)
+_ONE_PIECE_FILLER = _numbers((54, 60), (98, 99), 102, (131, 143), (196, 206),
+                             (220, 225), (279, 283), (291, 292), 303, (317, 319),
+                             (326, 336), (382, 384), (406, 407), (426, 429),
+                             (457, 458), 492, 542, (575, 578), 590, (626, 627),
+                             (747, 750), (780, 782), (895, 896), 907, (1029, 1030))
+_BLACK_CLOVER_FILLER = _numbers(29, 66, 68, 82, (123, 125), 131, (134, 135), (142, 149))
+
 _RUNS = {
+    ("anime", "deathnote"): CanonRun(_numbers((1, 37)), _numbers(1, (25, 26), 37)),
+    ("anime", "blackclover"): CanonRun(_numbers((1, 176)) - _BLACK_CLOVER_FILLER,
+                                        _numbers(2, (8, 9), 12, 30, 69, 102), final=False),
+    ("anime", "bleach"): CanonRun(_numbers((1, 366)) - _BLEACH_FILLER),
+    ("anime", "onepiece"): CanonRun(_numbers((1, 1168)) - _ONE_PIECE_FILLER, final=False),
     ("anime", "naruto"): CanonRun(_NARUTO),
     ("anime", "narutoshippuden"): CanonRun(_SHIPPUDEN),
 }

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from ..database.coverage import save_policy
 from ..database.credits import CreditJob
 from ..database.repository import is_unwatched_location
 from ..library.summary import resolution_label
@@ -52,8 +53,6 @@ from .library_widgets import HeroBackdrop
 from .title_heading import TitleHeading, logo_source
 from .year_correction import YearCorrectionDialog
 from .file_coverage import FileCoverageDialog
-from ..database.coverage import library_file_coverage
-from ..metadata.canon_runs import canon_run
 
 logger = logging.getLogger(__name__)
 
@@ -848,7 +847,7 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self.correct_year_button = Gtk.Button(label="Correct release year…")
         self.correct_year_button.connect("clicked", self._correct_year)
         collection_actions.append(self.correct_year_button)
-        self.file_coverage_button = Gtk.Button(label="Library file coverage…")
+        self.file_coverage_button = Gtk.Button(label="Episode coverage…")
         self.file_coverage_button.connect("clicked", self._show_file_coverage)
         collection_actions.append(self.file_coverage_button)
         self.collection_menu.set_child(collection_actions)
@@ -937,12 +936,18 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
 
     def _show_file_coverage(self, _button: Gtk.Button) -> None:
         self.collection_menu.popdown()
-        if self.anime_id is None:
+        identity, title_id = self.watching_identity, self.anime_id
+        if self._coverage is None or not identity or title_id is None:
             return
-        with open_repository(self.database_path) as repository:
-            coverage = library_file_coverage(repository, self.anime_id)
-        if coverage is not None:
-            FileCoverageDialog(self.window_title.get_title(), coverage).present(self)
+
+        def save(policy):
+            if self.watching_identity != identity or self.anime_id != title_id:
+                raise ValueError("The displayed title has changed. Open the editor again.")
+            with open_repository(self.database_path) as repository:
+                save_policy(repository, title_id, identity, policy)
+            self.show_anime(title_id, self.folder_filter)
+
+        FileCoverageDialog(self.window_title.get_title(), self._coverage, identity[0], save).present(self)
 
     def _mark_as_watched(self, _button: Gtk.Button) -> None:
         if self.anime_id is not None and self.on_mark_watched is not None:
@@ -971,6 +976,11 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                        margin_top=12, margin_start=32, margin_end=32, margin_bottom=16)
         self.detail_body = body
+        self._coverage = None
+        self.coverage_summary = Gtk.Button(halign=Gtk.Align.START, visible=False)
+        self.coverage_summary.add_css_class("flat")
+        self.coverage_summary.connect("clicked", self._show_file_coverage)
+        body.append(self.coverage_summary)
         self.episodes_heading = Gtk.DropDown(model=Gtk.StringList.new([]))
         self.episodes_heading.add_css_class("episode-season-selector")
         self.episodes_heading.set_halign(Gtk.Align.START)
@@ -1022,7 +1032,12 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._show_header(data)
         self.watching_identity = (str(data.anime["library_type"]), str(data.anime["title_key"]))
         self.collection_menu_button.set_visible(True)
-        self.file_coverage_button.set_visible(canon_run(*self.watching_identity) is not None)
+        self._coverage = data.anime.get("coverage")
+        if self._coverage:
+            self.file_coverage_button.set_visible(True)
+            self.coverage_summary.set_label(f"Episode coverage  ·  {self._coverage.summary}  ›")
+            self.coverage_summary.set_tooltip_text(self._coverage.tooltip or self._coverage.note)
+            self.coverage_summary.set_visible(True)
         self.add_to_collection_button.set_visible(
             data.anime["library_type"] in {"movies", "cartoons"}
             and str(data.anime["kind"]) == "movie"
@@ -1044,6 +1059,9 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
         self._request_episode_titles(data, anime_id)
 
     def _reset_view(self) -> None:
+        self._coverage = None
+        self.coverage_summary.set_visible(False)
+        self.file_coverage_button.set_visible(False)
         self._credit_job = None
         self._staff = ()
         self._staff_status = "unsupported"

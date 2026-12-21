@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 11
+USER_SCHEMA_VERSION = 12
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -360,3 +360,14 @@ CREATE TABLE IF NOT EXISTS discovery_episodes (
 CREATE INDEX IF NOT EXISTS discovery_by_date ON discovery_episodes(first_seen);
 """
 USER_SCHEMA_SQL += DISCOVERY_SCHEMA_SQL
+
+USER_SCHEMA_SQL += """
+CREATE TABLE IF NOT EXISTS episode_coverage_policies (
+    library_type TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('canon','all','custom')),
+    ranges TEXT NOT NULL DEFAULT '',
+    ongoing INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(library_type, title_key)
+);
+"""

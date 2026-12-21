@@ -1,8 +1,18 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.5 (Commit-105)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.6 (Commit-106)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Episode gap detection (Commit-106)
+
+Implemented in v10.6. The current index supplies ownership across both sides. Coverage deduplicates overlapping episode ranges and keeps seasonal, cour and named story units separate unless an explicit numbering map connects them. An ambiguous mapping suppresses alerts. For TV and cartoon series the last aired episode limits ongoing season counts. Without a verified total, only internal numbering holes in the same unit can be reported. Unclassified anime stay unverified. No file changes or automatic playback skips occur.
+
+Series details, both library filters, card tooltips and Statistics use the same coverage report. Manual required lists support absolute or season-relative numbering. A schema 12 table in `user.db` stores title policies by library and title key. Continued playback uses the active policy. The release calendar and per-episode viewing history remain separate work.
+
+The existing Naruto runs are preserved. [Bleach](https://www.tv-tokyo.co.jp/broad_tvtokyo/program/detail/201203/10155_201203271800.html) includes regular episodes through 366. [One Piece](https://one-piece.com/anime/82905/index.html) includes regular episodes through 1,180 and can advance from cached AniList next-airing data. Anime Filler List supplies classifications for [Death Note](https://www.animefillerlist.com/shows/death-note), [Black Clover through 176](https://www.animefillerlist.com/shows/black-clover) and optional canon-only overrides for [Bleach](https://www.animefillerlist.com/shows/bleach) and [One Piece through 1,168](https://www.animefillerlist.com/shows/one-piece). Ongoing catalogue entries represent verified boundaries. Subsequent releases need new classifications or manual ranges.
+
+Verification used temporary fixtures and copies of both databases. Existing user tables matched the pre-upgrade backup and SQLite integrity and foreign-key checks passed. The headless suite passed 523 tests with 171 skipped. Display-backed interaction and live playback remain unverified.
 
 ## Home discovery (Commit-105)
 

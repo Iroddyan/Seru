@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import uuid
 
+from .coverage import attach_coverage, coverage_statistics
 from .credits import CreditsRepositoryMixin
 from .discovery import DiscoveryRepositoryMixin
 from .watching import WatchingRepositoryMixin
@@ -883,7 +884,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
         ).fetchall()
         result = []
         for row in rows:
-            item = self._decorate_title(dict(row))
+            item = self._decorate_title(dict(row), batch=True)
             if search.strip() and search.strip().casefold() not in item["title"].casefold() \
                     and search.strip().casefold() not in str(row["title"]).casefold():
                 continue
@@ -898,6 +899,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                                    if value in _RESOLUTION_ORDER else len(_RESOLUTION_ORDER)),
             )
             result.append(item)
+        attach_coverage(self, result)
         if sort_by == "recently_watched":
             progress_library = "anime" if location_id == "default" else location_id
             timestamps = {str(row["title_key"]): str(row["last_watched"])
@@ -1104,22 +1106,6 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             return "Asobi Asobase"
         return candidate
 
-    def _add_canon_coverage(self, item: dict[str, object]) -> None:
-        """Attach the catalogued canon coverage without changing indexed totals."""
-        run = canon_run(str(item["library_type"]), str(item["title_key"]))
-        if run is None:
-            return
-        episode_rows = self.connection.execute(
-            """SELECT DISTINCT e.episode_number,e.episode_end_number
-               FROM episodes e JOIN media_files m ON m.episode_id=e.episode_id
-               WHERE e.title_id=?""", (item["title_id"],)
-        )
-        coverage = run.present(
-            (row["episode_number"], row["episode_end_number"]) for row in episode_rows
-        )
-        item["canon_episode_count"] = run.total
-        item["canon_episodes_present"] = coverage
-
     def anime_detail(self, anime_id: int, location_id: str,
                      folder_filter: str | None = None) -> dict[str, object] | None:
         location_sql, location_args = self._locations(location_id)
@@ -1138,7 +1124,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
         if row is None:
             return None
         result = dict(row)
-        self._add_canon_coverage(result)
+        attach_coverage(self, [result])
         result["favorite"] = int(self.is_favorite(row["library_type"], row["title_key"]))
         result["watching"] = self.is_watching(row["library_type"], row["title_key"])
         rank = self._personal_rank_for(row["title"], row["title_key"])
@@ -1292,10 +1278,11 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             value = float(score)
         return value if math.isfinite(value) and 0 < value <= 10 else None
 
-    def _decorate_title(self, item: dict[str, object]) -> dict[str, object]:
+    def _decorate_title(self, item: dict[str, object], *, batch=False) -> dict[str, object]:
         """Resolve cached metadata once for every title-card producer."""
         identity = (str(item["library_type"]), str(item["title_key"]))
-        self._add_canon_coverage(item)
+        if not batch and canon_run(*identity):
+            attach_coverage(self, [item])
         source = self.metadata_override(*identity) or self.metadata_match(*identity)
         match = None
         if source is not None:
@@ -1327,6 +1314,8 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 payload = decoded if isinstance(decoded, dict) else None
             except (TypeError, ValueError):
                 payload = None
+        if batch and item.get("kind") == "series":
+            item["_coverage_payload"] = payload
         item["_filter_genres"] = _metadata_genres(payload)
         item["_filter_studios"] = [str(value.get("name", "")).strip()
                                    for value in _metadata_studios(payload)]
@@ -1773,6 +1762,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
     def statistics_dashboard(self) -> dict[str, object]:
         """All-library statistics, independent of the last sidebar selection."""
         insights = self.home_insights()
+        insights["coverage"] = coverage_statistics(self)
         insights["storage"]["indexed_at"] = self.connection.execute(
             "SELECT datetime(MAX(updated_at), 'localtime') FROM library_locations"
         ).fetchone()[0]

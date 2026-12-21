@@ -10,7 +10,8 @@ except ImportError:  # pragma: no cover - flat test imports
 _ANILIST_DETAILS_QUERY = """query($id: Int) {
   Media(id: $id, type: ANIME) {
     id title { romaji english native }
-    description(asHtml: false) genres averageScore seasonYear format status
+    description(asHtml: false) genres averageScore seasonYear format status episodes
+    nextAiringEpisode { episode }
     studios(isMain: true) { nodes { name isAnimationStudio } }
   }
 }"""
@@ -65,6 +66,7 @@ def kitsu_to_details(response: dict) -> dict:
         "seasonYear": int(start[:4]) if start[:4].isdigit() else None,
         "format": _KITSU_FORMATS.get(str(attributes.get("subtype") or "").lower()),
         "status": status or None,
+        "episodes": attributes.get("episodeCount"),
         "studios": {"nodes": nodes},
     }
 

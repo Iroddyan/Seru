@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from .story_units import episode_unit_labels
+from ..metadata.episode_coverage import LIMIT, Policy, expectations, is_extra, number_ranges
 
 
 RESUME_MIN_SECONDS = 30
@@ -131,12 +132,18 @@ def _following_episode(files, current, units):
     return next((f for f in following if units[id(f)] != unit or f.get("episode_number") is None), None)
 
 
-def _gap_warning(current, following, units):
+def _gap_warning(current, following, units, identity):
     """Never infer a missing episode across a change of season, cour or named arc."""
     first, second = units[id(current)], units[id(following)]
-    if not first or not second:
+    if (not first or not second or is_extra(current) or is_extra(following)
+            or current.get("needs_review") or following.get("needs_review")):
         return None
+    policy = current.get("coverage_policy", Policy())
+    library, key = identity
+    mode = policy.effective(library, key)
     if first != second:
+        if mode != "all":
+            return None
         # A skipped numbered unit is knowable even without a season episode count.
         left = re.fullmatch(r"(Season|Cour) (\d+)", first)
         right = re.fullmatch(r"(Season|Cour) (\d+)", second)
@@ -147,9 +154,22 @@ def _gap_warning(current, following, units):
     start = following.get("episode_number")
     if not end or not start or start <= end + 1:
         return None
-    if start == end + 2:
-        return f"Episode {end + 1} is unavailable."
-    return f"Episodes {end + 1}–{start - 1} are unavailable."
+    if not 0 < end < start <= LIMIT:
+        return None
+    missing = set(range(end + 1, start))
+    if mode != "all":
+        expected, _, _ = expectations(library, key, policy, {})
+        season = current.get("season_number")
+        if None in expected and season in (None, 1):
+            season = None
+        elif season is None and set(expected) == {1}:
+            season = 1
+        missing.intersection_update(expected.get(season, ()))
+    if not missing:
+        return None
+    if len(missing) == 1:
+        return f"Episode {min(missing)} is unavailable."
+    return f"Episodes {number_ranges(missing)} are unavailable."
 
 
 def _watch_state(files: Sequence[Mapping[str, object]], progress: Mapping[str, object] | None,
@@ -287,7 +307,7 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
     current_label = _episode_label(current, units.get(id(current)))
     following = _following_episode(files, current, units)
     following_label = _episode_label(following, units[id(following)]) if following is not None else None
-    warning = _gap_warning(current, following, units) if following is not None else None
+    warning = _gap_warning(current, following, units, identity) if following is not None else None
     if complete:
         status = f"Finished {current_label}"
         if current.get("item_kind") == "movie" or current.get("is_movie"):
