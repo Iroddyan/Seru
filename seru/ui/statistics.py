@@ -31,13 +31,14 @@ def _link(title, callback):
     return button
 
 
-def _metric(title, value, detail, icon, tone):
+def _metric(title, value, detail, icon, tone, headings):
     box = column(5, "stats-metric")
     row = Gtk.Box(spacing=8)
+    headings.add_widget(row)
     image = Gtk.Image.new_from_icon_name(icon)
     image.add_css_class(f"stats-color-{tone}")
     row.append(image)
-    row.append(label(title, "heading"))
+    row.append(label(title, "heading", wrap=False))
     box.append(row)
     box.append(label(value, "stats-value"))
     note = label(detail, "stats-note")
@@ -46,30 +47,41 @@ def _metric(title, value, detail, icon, tone):
     return box
 
 
+def _title_count_note(indexed, watched, unwatched):
+    overlap = watched + unwatched - indexed
+    if overlap <= 0:
+        return "Each title counts once in the overall total."
+    subject = "1 title has" if overlap == 1 else f"{overlap:,} titles have"
+    return (f"{subject} files in both Watched and Unwatched. "
+            "The overall total counts each title once.")
+
+
 def _summary(data):
     total, watched, unwatched = (data[key] for key in ("all", "library", "downloads"))
     strip = grid(4, 0)
     strip.add_css_class("stats-strip")
+    # The info button makes the first row taller. Align all four values below it.
+    headings = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
     titles = _metric("Indexed titles", f"{total['titles']:,}",
                      f"{total['episodes']:,} episodes · {total['movies']:,} movies",
-                     "view-grid-symbolic", 0)
-    explanation = label("Each title counts once overall. Titles with files on both sides count "
-                        "in both Watched and Unwatched. Runtime sums known file durations "
+                     "view-grid-symbolic", 0, headings)
+    note = _title_count_note(total["titles"], watched["titles"], unwatched["titles"])
+    explanation = label(note + "\n\nLibrary runtime sums known file durations "
                         "and does not measure time watched.")
     explanation.set_max_width_chars(38)
-    info = Gtk.MenuButton(icon_name="dialog-information-symbolic", tooltip_text="How totals work",
+    info = Gtk.MenuButton(icon_name="dialog-information-symbolic", tooltip_text=note,
                           popover=Gtk.Popover(child=explanation))
     info.add_css_class("flat")
     titles.get_first_child().append(info)
     strip.append(titles)
     for title, values, icon, tone in (("Watched", watched, "object-select-symbolic", 1),
                                       ("Unwatched", unwatched, "media-playback-start-symbolic", 2)):
-        strip.append(_metric(title, f"{values['titles']:,}", format_size(values["size"]), icon, tone))
+        strip.append(_metric(title, f"{values['titles']:,}", format_size(values["size"]), icon, tone, headings))
     hours, minutes = divmod(total["seconds"] // 60, 60)
     duration = f"{hours:,} h" if hours >= 24 else f"{hours} h {minutes} m"
     strip.append(_metric("Library runtime", duration if total["timed_files"] else "Unknown",
                          f"{total['timed_files']:,} of {total['files']:,} files measured",
-                         "preferences-system-time-symbolic", 3))
+                         "preferences-system-time-symbolic", 3, headings))
     return strip
 
 

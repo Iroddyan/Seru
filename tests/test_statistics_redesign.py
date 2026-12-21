@@ -2,16 +2,38 @@
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
 import test_progress
 from seru.library.storage_history import archive_nodes, reclaimable_bytes, storage_samples
-from seru.ui.statistics import watching_counts
+from seru.ui.statistics import _metric, _title_count_note, watching_counts
 from seru.ui.statistics_storage import StorageSection, _tree_store, _create_children, Gtk
 from seru.ui.statistics_widgets import month_window, percent, Trend
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_metric_heading_stays_on_one_line_and_shares_row_height(self):
+        headings = Mock()
+        with patch("seru.ui.statistics.Gtk") as gtk, patch("seru.ui.statistics.column"), \
+                patch("seru.ui.statistics.label") as label:
+            _metric("Indexed titles", "256", "139 movies", "view-grid-symbolic", 0, headings)
+        headings.add_widget.assert_called_once_with(gtk.Box.return_value)
+        self.assertIn(call("Indexed titles", "heading", wrap=False), label.call_args_list)
+
+    def test_title_count_note_reports_shared_titles(self):
+        self.assertIn("12 titles have files in both Watched and Unwatched", _title_count_note(256, 173, 95))
+        self.assertIn("1 title has files", _title_count_note(3, 2, 2))
+        self.assertIn("counts once", _title_count_note(3, 1, 2))
+
+    def test_ninety_day_storage_trend_keeps_small_changes_at_large_sizes(self):
+        trend = Mock()
+        base = 1700 * 1024**3
+        points = [(str(i), base + i * 1024**2) for i in range(90)]
+        Trend.set_data(trend, points, times=[i * 86400 for i in range(90)])
+        self.assertEqual(trend.scale, (base, points[-1][1]))
+        self.assertEqual((trend.offsets[0], trend.offsets[-1]), (0, 1))
+        self.assertEqual(len(set(trend.offsets)), 90)
+
     def test_months_include_gaps_and_year_boundary(self):
         rows = [("2025-11", 9), ("2025-12", 2), ("2026-02", 5)]
         points = month_window(rows, 3, date(2026, 2, 8))

@@ -1,8 +1,12 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.4 (Commit-094)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.5 (Commit-095)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Statistics overview labels (Commit-095)
+
+Overview keeps the four metric headings intact as the grid reflows. A shared header height aligns the numeric values with the info button present. The tooltip and popover explain the overlap between Watched and Unwatched folders using the current title counts. Headless checks cover the heading configuration, overlap calculation and storage scale for flat and 90-day histories. Desktop review of the new layout remains open.
 
 ## Library scan preferences (Commit-094)
 
