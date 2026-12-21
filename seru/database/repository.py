@@ -1356,7 +1356,12 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                                    for match in matches)
                 for card in matches:
                     card["personal_rank_matches"] = identities
-        for card in favorites:
+        self._add_card_backdrops(favorites)
+        favorites.sort(key=lambda card: int(card["personal_rank"]))
+        return favorites
+
+    def _add_card_backdrops(self, cards: list[dict[str, object]]) -> None:
+        for card in cards:
             backdrop = self.metadata_backdrop(str(card["library_type"]),
                                               str(card["title_key"]))
             card["backdrop_path"] = (
@@ -1364,8 +1369,6 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                 if backdrop is not None and backdrop["status"] == "ok"
                 else None
             )
-        favorites.sort(key=lambda card: int(card["personal_rank"]))
-        return favorites
 
     def _recent_titles_any_side(self, where: str, args: tuple[object, ...],
                                 limit: int) -> list[dict[str, object]]:
@@ -1652,13 +1655,13 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                        for label in _RESOLUTION_ORDER if resolution_counts.get(label)]
 
         library_sizes: dict[str, int] = {}
-        downloads_size = 0
+        downloads_by_library: dict[str, int] = {}
         for row in self.connection.execute(
                 f"""SELECT t.library_type AS library_type,{_UNWATCHED_SQL} AS unwatched,
                      COALESCE(SUM(m.file_size),0) AS size
                      {self._FILE_TITLE_JOIN} GROUP BY t.library_type,unwatched"""):
             if row["unwatched"]:
-                downloads_size += int(row["size"])
+                downloads_by_library[str(row["library_type"])] = int(row["size"])
             else:
                 library_sizes[str(row["library_type"])] = int(row["size"])
 
@@ -1676,7 +1679,8 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
         return {
             "all": self._side_summary("1=1"), "library": library, "downloads": downloads, "months": months,
             "codecs": codecs, "resolutions": resolutions,
-            "storage": {"libraries": library_sizes, "downloads": downloads_size,
+            "storage": {"libraries": library_sizes, "downloads": sum(downloads_by_library.values()),
+                        "downloads_by_library": downloads_by_library,
                         "disk_total": disk_total, "disk_free": disk_free,
                         "disk_path": disk_path},
         }
@@ -1747,7 +1751,9 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
 
     def home_largest_titles(self, limit: int = 12) -> list[dict[str, object]]:
         """Titles taking the most space, biggest first."""
-        return self._title_cards(order="total_size DESC,t.title_id", limit=limit, side=None)
+        cards = self._title_cards(order="total_size DESC,t.title_id", limit=limit, side=None)
+        self._add_card_backdrops(cards)
+        return cards
 
     def close_index_for_rebuild(self) -> None:
         """Close just the disposable index; user-owned records stay untouched."""

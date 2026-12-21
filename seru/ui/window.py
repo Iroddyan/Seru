@@ -204,7 +204,9 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.global_search_page = GlobalSearchPage(
             self.database_path, self.show_title, self.show_personal_favorites)
         self.statistics_page = StatisticsPage(self.database_path, self.show_title,
-                                              self.show_personal_favorites, settings=self.settings)
+                                              self.show_personal_favorites, settings=self.settings,
+                                              on_open_watching=self._show_watching_tab,
+                                              playback_snapshot=lambda: self.playback_backend.snapshot)
         self.studios_page = ProductionStudiosPage(self.database_path, self.show_tag_page)
         self.home_page = HomePage(
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
@@ -466,6 +468,11 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         if index == 0:
             return "default" if kind == "anime" else kind
         return f"{kind}:root:{index}"
+
+    def _show_watching_tab(self, name: str) -> None:
+        self._end_global_search(clear_query=True)
+        self.watching_page.show_tab(name)
+        self.show_watching()
 
     def _show_continue_titles(self) -> None:
         self._end_global_search(clear_query=True)

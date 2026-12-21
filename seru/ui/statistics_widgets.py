@@ -1,209 +1,305 @@
-"""Native chart widgets with text equivalents for Statistics."""
+"""Shared Statistics surfaces and native, keyboard-accessible charts."""
+from __future__ import annotations
+
 import calendar
-from .library_gi import Gdk, Gtk, Pango
+import math
 
-MONTH_LIMIT = 12
-MIN_MONTHS = 6
-CHART_HEIGHT = 132
+import cairo
+import gi
 
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import PangoCairo
 
-def _share_label(share: float) -> str:
-    """'37%', or '<1%' for a share that exists but would round down to nothing."""
-    return "<1%" if 0 < share < 0.005 else f"{share:.0%}"
+from .library_gi import Adw, Gdk, Gtk, Pango
+from .card_grid import align_card_grid
+from .theme import STATS_DARK, STATS_LIGHT
 
-
-def _duration_label(seconds: int) -> str:
-    """'56d 16h' for long spans, '5h 12m' for short ones."""
-    days, hours = divmod(seconds // 3600, 24)
-    if days:
-        return f"{days}d {hours}h"
-    return f"{hours}h {(seconds % 3600) // 60}m"
-
-
-def _month_name(key: str, with_year: bool = False) -> str:
-    year, month = key.split("-")
-    name = calendar.month_abbr[int(month)]
-    return f"{name} {year}" if with_year else name
-
-
-def _fill_months(months: list[tuple[str, int]], limit: int = MONTH_LIMIT,
-                 minimum: int = MIN_MONTHS) -> list[tuple[str, int]]:
-    """Months as one unbroken run ending at the latest one, with 0 for quiet months.
-
-    The run covers the data but is padded back to `minimum` months, so a young library
-    still gets a readable chart, and capped at the most recent `limit`.
-    """
-    if not months:
-        return []
-    counts = dict(months)
-    year, month = (int(part) for part in months[0][0].split("-"))
-    last = tuple(int(part) for part in months[-1][0].split("-"))
-    run: list[tuple[str, int]] = []
-    while (year, month) <= last:
-        key = f"{year:04d}-{month:02d}"
-        run.append((key, counts.get(key, 0)))
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-    run = run[-limit:]
-    year, month = (int(part) for part in run[0][0].split("-"))
-    while len(run) < minimum:
-        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
-        run.insert(0, (f"{year:04d}-{month:02d}", 0))
-    return run
+_CSS = """
+.stats-panel, .stats-strip {
+  background: @seru_stats_surface;
+  border: 1px solid alpha(@window_fg_color, 0.08);
+  border-radius: 17px;
+}
+.stats-panel { padding: 18px 20px; }
+.stats-strip { padding: 9px; background-image: linear-gradient(to right,alpha(@seru_media_link,.09),transparent); }
+.stats-metric { padding: 12px 15px; }
+.stats-value { font-size: 2.15em; font-weight: 800; font-feature-settings: "tnum"; }
+.stats-heading { font-size: 1.24em; font-weight: 750; }
+.stats-note { color: alpha(@window_fg_color, .74); font-size: .94em; }
+.stats-switch { background: alpha(@window_fg_color,.07); padding: 4px; border-radius: 12px; }
+.stats-switch button { background: none; padding: 5px 12px; border-radius: 9px; min-height: 20px; }
+.stats-switch button:hover { background: alpha(@window_fg_color,.07); }
+.stats-switch button:checked { background: alpha(@seru_media_link,.23); }
+.stats-link { color: @seru_media_link; }
+.stats-plot { font-size: .86em; }
+.stats-plot:focus-visible { outline: 2px solid @seru_media_link; border-radius: 8px; }
+.stats-legend { padding: 6px 8px; border-radius: 8px; }
+.stats-legend:checked { background: alpha(@seru_media_link,.12); }
+.stats-dot { min-width: 11px; min-height: 11px; border-radius: 3px; }
+.stats-panel progressbar trough { min-height: 8px; background: alpha(@window_fg_color,.09); }
+.stats-panel progressbar progress { min-height: 8px; }
+.stats-rank { background: alpha(black,.72); color: white; border-radius: 8px;
+              margin: 12px; padding: 4px 9px; font-weight: 700; }
+.stats-folder { padding: 8px; }
+.stats-panel listview { background: transparent; }
+.stats-panel listview row { border-bottom: 1px solid alpha(@window_fg_color,.08); }
+"""
+_provider = None
 
 
-class _SegmentBar(Gtk.Widget):
-    """A one-line stacked bar; segments share the width in proportion to their weights."""
+def install_statistics_css():
+    global _provider
+    if _provider:
+        return
+    manager = Adw.StyleManager.get_default()
+    _provider = Gtk.CssProvider()
 
-    __gtype_name__ = "SeruHomeSegmentBar"
-    _GAP = 2
-    _HEIGHT = 10
+    def update(*_):
+        dark = manager.get_dark()
+        css = _CSS
+        for i, color in enumerate(STATS_DARK if dark else STATS_LIGHT):
+            css += f""".stats-color-{i} {{ color: {color}; }}
+                .stats-dot.stats-color-{i}, progressbar.stats-color-{i} progress {{
+                    background: {color};
+                }}"""
+        _provider.load_from_data(css.encode())
 
-    def __init__(self, parts: list[tuple[float, str]]) -> None:
-        super().__init__(hexpand=True, overflow=Gtk.Overflow.HIDDEN)
-        self.add_css_class("home-segment-bar")
-        self._segments: list[tuple[float, Gtk.Widget]] = []
-        for weight, css_class in parts:
-            if weight <= 0:
-                continue
-            segment = Gtk.Box()
-            segment.add_css_class(css_class)
-            segment.set_parent(self)
-            self._segments.append((weight, segment))
-
-    def do_measure(self, orientation: Gtk.Orientation, _for_size: int) -> tuple[int, int, int, int]:
-        if orientation == Gtk.Orientation.VERTICAL:
-            return self._HEIGHT, self._HEIGHT, -1, -1
-        return 0, 0, -1, -1
-
-    def do_size_allocate(self, width: int, height: int, _baseline: int) -> None:
-        total = sum(weight for weight, _segment in self._segments)
-        if total <= 0:
-            return
-        usable = max(0, width - self._GAP * (len(self._segments) - 1))
-        x = 0.0
-        for weight, segment in self._segments:
-            share = usable * weight / total
-            rect = Gdk.Rectangle()
-            rect.x, rect.y, rect.width, rect.height = round(x), 0, max(2, round(share)), height
-            segment.size_allocate(rect, -1)
-            x += share + self._GAP
-
-    def do_dispose(self) -> None:
-        while child := self.get_first_child():
-            child.unparent()
-        Gtk.Widget.do_dispose(self)
+    update()
+    manager.connect("notify::dark", update)
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), _provider,
+                                               Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-def _flow(min_per_line: int, max_per_line: int) -> Gtk.FlowBox:
-    """An even grid with exactly 12px gaps (the home-flow CSS removes GTK's child padding)."""
-    flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                       min_children_per_line=min_per_line, max_children_per_line=max_per_line,
-                       column_spacing=12, row_spacing=12, hexpand=True, valign=Gtk.Align.START)
-    flow.add_css_class("home-flow")
-    return flow
+def label(text, style=None, *, expand=False, wrap=True):
+    item = Gtk.Label(label=text, xalign=0, hexpand=expand, wrap=wrap,
+                     wrap_mode=Pango.WrapMode.WORD_CHAR)
+    if style:
+        item.add_css_class(style)
+    return item
 
 
-def _stat_tile(label: str, value: str, sub: str = "") -> Gtk.Widget:
-    tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-    tile.add_css_class("card")
-    tile.add_css_class("home-tile")
-    caption = Gtk.Label(label=label, xalign=0)
-    caption.add_css_class("dim-label")
-    caption.add_css_class("home-tile-label")
-    number = Gtk.Label(label=value, xalign=0, ellipsize=Pango.EllipsizeMode.END)
-    number.add_css_class("home-tile-value")
-    tile.append(caption)
-    tile.append(number)
-    if sub:
-        detail = Gtk.Label(label=sub, xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        detail.add_css_class("dim-label")
-        detail.add_css_class("home-tile-sub")
-        tile.append(detail)
-        tile.set_tooltip_text(f"{label}: {value}\n{sub}")
-    return tile
-
-
-def _panel(title: str, subtitle: str, *children: Gtk.Widget) -> Gtk.Widget:
-    panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True)
-    panel.add_css_class("card")
-    panel.add_css_class("home-panel")
-    heading = Gtk.Label(label=title, xalign=0)
-    heading.add_css_class("home-panel-title")
-    panel.append(heading)
-    if subtitle:
-        note = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        note.add_css_class("dim-label")
-        note.add_css_class("caption")
-        panel.append(note)
-    for child in children:
-        panel.append(child)
-    return panel
-
-
-def _distribution(parts: list[tuple[str, float, str, str | None]]) -> Gtk.Widget:
-    """A stacked bar plus a legend.
-
-    Parts are (label, weight, shown value, tone). A tone of None takes the next palette
-    colour; "muted" and "free" are the two greys for leftovers (other files / empty space).
-    """
-    parts = [part for part in parts if part[1] > 0]
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    colours: list[str] = []
-    coloured = 0
-    for _label, _weight, _shown, tone in parts:
-        if tone:
-            colours.append(f"home-seg-{tone}")
-        else:
-            colours.append(f"home-seg-{coloured % 6}")
-            coloured += 1
-    box.append(_SegmentBar([(weight, css) for (_l, weight, _s, _t), css in zip(parts, colours)]))
-    # START-aligned so the items sit together instead of sharing the leftover width, and at
-    # most two per line so a panel's natural width stays small enough for three per row.
-    legend = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
-                         min_children_per_line=1, max_children_per_line=2,
-                         column_spacing=18, row_spacing=4, halign=Gtk.Align.START)
-    legend.add_css_class("home-flow")
-    for (label, _weight, shown, _tone), css in zip(parts, colours):
-        item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        dot = Gtk.Box(valign=Gtk.Align.CENTER)
-        dot.add_css_class("home-legend-dot")
-        dot.add_css_class(css)
-        item.append(dot)
-        item.append(Gtk.Label(label=label))
-        value = Gtk.Label(label=shown)
-        value.add_css_class("dim-label")
-        value.add_css_class("caption")
-        item.append(value)
-        legend.append(item)
-    box.append(legend)
+def column(spacing=12, style=None):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, hexpand=True)
+    if style:
+        box.add_css_class(style)
     return box
 
 
-def _month_chart(months: list[tuple[str, int]]) -> Gtk.Widget:
-    """Titles added per month as vertical bars; the busiest month is drawn stronger."""
-    peak = max((count for _key, count in months), default=0)
-    # vexpand lets the chart take whatever height the panel has beyond its minimum; each
-    # column is bottom-aligned, so the month labels always sit on the panel's lower edge.
-    columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, homogeneous=True,
-                      hexpand=True, vexpand=True, valign=Gtk.Align.FILL)
-    columns.set_size_request(-1, CHART_HEIGHT + 44)
-    for key, count in months:
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.END)
-        value = Gtk.Label(label=str(count))
-        value.add_css_class("dim-label")
-        value.add_css_class("caption")
-        bar = Gtk.Box(halign=Gtk.Align.CENTER)
-        bar.add_css_class("home-chart-bar")
-        if count and count == peak:
-            bar.add_css_class("peak")
-        bar.set_size_request(22, max(3, round(CHART_HEIGHT * count / peak)) if peak and count else 3)
-        name = Gtk.Label(label=_month_name(key))
-        name.add_css_class("dim-label")
-        name.add_css_class("caption")
-        column.set_tooltip_text(f"{_month_name(key, True)}: {count} titles")
-        column.update_property([Gtk.AccessibleProperty.LABEL], [f"{_month_name(key, True)}: {count} titles"])
-        column.append(value)
-        column.append(bar)
-        column.append(name)
-        columns.append(column)
-    return columns
+def section(title, action=None):
+    box = Gtk.Box(spacing=8)
+    box.append(label(title, "stats-heading", expand=True))
+    if action:
+        box.append(action)
+    return box
+
+
+def grid(columns=2, gap=18):
+    flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                       min_children_per_line=1, max_children_per_line=columns,
+                       column_spacing=gap, row_spacing=gap, hexpand=True, valign=Gtk.Align.START)
+    align_card_grid(flow)
+    return flow
+
+
+def switch(options, current, changed):
+    group = Gtk.Box(valign=Gtk.Align.CENTER)
+    group.add_css_class("stats-switch")
+    first = None
+    for option in options:
+        button = Gtk.ToggleButton(label=option)
+        if first is None:
+            first = button
+        else:
+            button.set_group(first)
+        button.set_active(option == current)
+        button.connect("toggled", lambda b, value=option: changed(value) if b.get_active() else None)
+        group.append(button)
+    return group
+
+
+def meter(fraction, tone, description):
+    bar = Gtk.ProgressBar(fraction=min(1, max(0, fraction)), hexpand=True, valign=Gtk.Align.CENTER)
+    bar.add_css_class(f"stats-color-{tone}")
+    bar.update_property([Gtk.AccessibleProperty.LABEL], [description])
+    return bar
+
+
+def month_window(months, limit, today):
+    """A calendar window ending this month, including quiet months and years."""
+    totals = dict(months)
+    end = today.year * 12 + today.month - 1
+    result = []
+    for i in range(end - limit + 1, end + 1):
+        year, month = divmod(i, 12)
+        key = f"{year:04d}-{month + 1:02d}"
+        result.append((f"{calendar.month_abbr[month + 1]} {year}", totals.get(key, 0)))
+    return result
+
+
+def percent(value, total):
+    if not total:
+        return "—"
+    if 0 < value / total < .001:
+        return "<0.1%"
+    return f"{value / total:.1%}"
+
+
+def _color(context, index, alpha=1):
+    color = Gdk.RGBA()
+    color.parse((STATS_DARK if Adw.StyleManager.get_default().get_dark() else STATS_LIGHT)[index])
+    context.set_source_rgba(color.red, color.green, color.blue, alpha)
+    return color
+
+
+def draw_ring(area, cr, width, height, values, selected):
+    total = sum(values)
+    radius = min(width, height) * .41
+    if not total or radius < 1:
+        return
+    start = -math.pi / 2
+    for i, value in enumerate(values):
+        if not value:
+            continue
+        angle = math.tau * value / total
+        gap = min(.027, angle * .1) if value != total else 0
+        _color(cr, i, 1 if selected in (None, i) else .53)
+        cr.set_line_width(radius * (.33 if i == selected else .26))
+        cr.arc(width / 2, height / 2, radius, start + gap, start + angle - gap)
+        cr.stroke()
+        start += angle
+
+
+class Trend(Gtk.DrawingArea):
+    """Read individual samples with the pointer or arrow keys, with text equivalents."""
+
+    def __init__(self, readout):
+        super().__init__(content_width=260, content_height=170, hexpand=True, vexpand=True,
+                         focusable=True)
+        self.add_css_class("stats-plot")
+        self.readout = readout
+        self.points = []
+        self.positions = []
+        self.index = 0
+        self.set_draw_func(self._draw)
+        self.set_tooltip_text("Select a point or use the left and right arrow keys")
+        click = Gtk.GestureClick()
+        click.connect("pressed", self._pick)
+        self.add_controller(click)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._key)
+        self.add_controller(keys)
+
+    def set_data(self, points, formatter=str, *, times=None):
+        self.points = points
+        self.formatter = formatter
+        self.positions = []
+        self.set_visible(len(points) > 1)
+        if len(points) < 2:
+            self.readout.set_label("Not enough history yet")
+            return
+        values = [count for _, count in points]
+        if times is None:
+            self.scale = (0, max(4, math.ceil(max(values) / 4) * 4))
+            times = list(range(len(values)))
+        else:
+            self.scale = (min(values), max(values))
+        self.offsets = [(t - times[0]) / (times[-1] - times[0] or 1) for t in times]
+        self.update_property([Gtk.AccessibleProperty.DESCRIPTION],
+                             ["Use the left and right arrow keys to explore the chart."])
+        self.select(len(points) - 1)
+
+    def select(self, index):
+        self.index = max(0, min(len(self.points) - 1, index))
+        name, value = self.points[self.index]
+        self.readout.set_label(f"{name}  ·  {self.formatter(value)}")
+        self.update_property([Gtk.AccessibleProperty.LABEL], [self.readout.get_text()])
+        self.queue_draw()
+
+    def _pick(self, gesture, count, x, y):
+        if self.positions:
+            self.grab_focus()
+            self.select(min(range(len(self.positions)), key=lambda i: abs(self.positions[i] - x)))
+
+    def _key(self, controller, key, code, state):
+        if key not in (Gdk.KEY_Left, Gdk.KEY_Right) or not self.points:
+            return False
+        self.select(self.index + (1 if key == Gdk.KEY_Right else -1))
+        return True
+
+    def _draw(self, area, cr, width, height):
+        if len(self.points) < 2:
+            return
+        fg = self.get_style_context().get_color()
+        layout = self.create_pango_layout("")
+        def caption(text, x, y, align=.5):
+            layout.set_text(text, -1)
+            w, h = layout.get_pixel_size()
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, .78)
+            cr.move_to(round(x - w * align), round(y - h / 2))
+            PangoCairo.show_layout(cr, layout)
+
+        lo, hi = self.scale
+        ticks = [lo] if lo == hi else [lo + (hi - lo) * i / 4 for i in range(5)]
+        tick_labels = [self.formatter(round(v)).split(" title")[0] for v in ticks]
+        longest = 0
+        for text in tick_labels:
+            layout.set_text(text, -1)
+            w, line = layout.get_pixel_size()
+            longest = max(longest, w)
+        left, right, base = longest + 14, width - 24, height - line * 2
+        if right <= left or base <= line:
+            return
+        def y(v):
+            return line + (base - line) * ((hi - v) / (hi - lo) if hi != lo else .5)
+
+        cr.set_line_width(1)
+        previous = None
+        for value, text in zip(ticks, tick_labels):
+            cy = y(value)
+            if text != previous:
+                caption(text, left - 12, cy, 1)
+            previous = text
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, .14)
+            cr.set_dash([4, 5])
+            cr.move_to(left, cy)
+            cr.line_to(right, cy)
+            cr.stroke()
+        cr.set_dash([])
+        self.positions = [left + t * (right - left) for t in self.offsets]
+        coords = [(x, y(v)) for x, (_, v) in zip(self.positions, self.points)]
+        cr.move_to(*coords[0])
+        for (x0, y0), (x1, y1) in zip(coords, coords[1:]):
+            delta = .44 * (x1 - x0)
+            cr.curve_to(x0 + delta, y0, x1 - delta, y1, x1, y1)
+        color = _color(cr, 0)
+        cr.set_line_width(2.8)
+        cr.stroke_preserve()
+        cr.line_to(right, base)
+        cr.line_to(left, base)
+        cr.close_path()
+        gradient = cairo.LinearGradient(0, line, 0, base)
+        for offset, alpha in ((0, .49), (1, .02)):
+            gradient.add_color_stop_rgba(offset, color.red, color.green, color.blue, alpha)
+        cr.set_source(gradient)
+        cr.fill()
+        last = -math.inf
+        for i, (x, cy) in enumerate(coords):
+            if i == self.index:
+                _color(cr, 0, .24)
+                cr.arc(x, cy, 10, 0, math.tau)
+                cr.fill()
+                cr.set_dash([4, 4])
+                cr.move_to(x, cy)
+                cr.line_to(x, base)
+                cr.stroke()
+                cr.set_dash([])
+            if i == self.index or len(coords) <= 14:
+                _color(cr, 0)
+                cr.arc(x, cy, 5 if i == self.index else 3, 0, math.tau)
+                cr.fill()
+            short = self.points[i][0].rsplit(" ", 1)[0]
+            layout.set_text(short, -1)
+            w, _ = layout.get_pixel_size()
+            if x - w / 2 > last + 6 and (i == len(coords)-1 or right - x > w + 6):
+                caption(short, min(x, width - w/2), height - line)
+                last = x + w / 2

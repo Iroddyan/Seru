@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from .library_gi import Adw, Gdk, Gtk
 
+# Stable library colours, with stronger contrast on light backgrounds.
+STATS_DARK = ("#a5acff", "#5cdeca", "#ffb477", "#f58eb7", "#70c6ff", "#9a9cab")
+STATS_LIGHT = ("#5562c4", "#128274", "#b25a10", "#bd3b75", "#1876aa", "#717480")
+
 _provider = None
 _style_manager = None
 
@@ -35,7 +39,9 @@ def install_theme() -> None:
         gold = '#e5b73b' if _style_manager.get_dark() else '#805600'
         media_bg = '#101116' if _style_manager.get_dark() else '@window_bg_color'
         media_link = '#abb6ff' if _style_manager.get_dark() else '#424f96'
+        stats_surface = '#191a22' if _style_manager.get_dark() else '@card_bg_color'
         _provider.load_from_string(f'''
+            @define-color seru_stats_surface {stats_surface};
             @define-color seru_media_bg {media_bg};
             @define-color seru_media_link {media_link};
             @define-color seru_playback #abb6ff;

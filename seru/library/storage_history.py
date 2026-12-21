@@ -93,3 +93,44 @@ def last_scanned_label(taken_at: str | None) -> str:
         return value.astimezone().strftime("Last scanned %b %-d, %Y · %H:%M")
     except (TypeError, ValueError):
         return "Last scanned (time unavailable)"
+
+
+def _outer_folders(payload: dict[str, Any], name: str) -> list[dict[str, Any]]:
+    """Select each visible subtree once, even when a child precedes its parent."""
+    matches = {}
+    for node in payload.get("nodes", []):
+        if not node.get("path"):
+            continue
+        path = Path(node["path"])
+        if path.name.casefold() == name:
+            matches[path] = node
+    return [node for path, node in matches.items() if not any(p in matches for p in path.parents)]
+
+
+def archive_nodes(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Archive is already part of Theatre. Its size must never be added again."""
+    return _outer_folders(payload, "archive")
+
+
+def reclaimable_bytes(payload: dict[str, Any]) -> int:
+    return sum(int(node.get("bytes", 0)) for node in _outer_folders(payload, "trash(bin)"))
+
+
+def storage_samples(snapshots: list[dict[str, Any]], root: str, days: int, *,
+                    archive: bool = False, now: datetime | None = None) -> list[tuple[datetime, int]]:
+    """Keep actual sample spacing. An absent Archive reading is not a zero-byte folder."""
+    matching = [row for row in snapshots if row.get("root") == root]
+    samples = []
+    for row in snapshots_in_window(matching, days, now):
+        stamp = _timestamp(row)
+        payload = row["payload"]
+        if archive:
+            nodes = archive_nodes(payload)
+            if not nodes:
+                continue
+            size = sum(int(node.get("bytes", 0)) for node in nodes)
+        else:
+            size = payload.get("apparent_bytes")
+        if stamp is not None and size is not None:
+            samples.append((stamp, int(size)))
+    return samples

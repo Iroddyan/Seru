@@ -63,6 +63,10 @@ class DashboardDataTests(unittest.TestCase):
         self.assertEqual(data['all']['titles'], 2)
         self.assertEqual(data['library']['titles'], 1)
         self.assertEqual(data['downloads']['titles'], 2)
+        storage = data['storage']
+        self.assertEqual(set(storage['downloads_by_library']), {'tv', 'movies'})
+        self.assertEqual(sum(storage['downloads_by_library'].values()), data['downloads']['size'])
+        self.assertEqual(sum(storage['libraries'].values()) + storage['downloads'], data['all']['size'])
         self.assertEqual(data['all']['seconds'], 180)
         self.assertEqual(data['all']['timed_files'], 3)
         self.assertEqual(data['months'], [('2026-11', 2)])

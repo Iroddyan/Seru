@@ -1,12 +1,16 @@
 # セル / Seru
 
-Current version: **v9.2** (Commit-092).
+Current version: **v9.3** (Commit-093).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-093** separates Statistics into Overview, Video quality and Storage. Overview shows title counts, measured runtime, monthly growth, indexed sizes, the largest titles and shortcuts to Watching. Select a library beside the ring to see its Watched and Unwatched sizes. Select it again to return to the total. Video quality switches between counts and percentages, including unknown files.
+
+Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The period controls changes for top-level folders. Rescan refreshes the snapshot in the background, and Cancel keeps the last complete result.
 
 **Commit-092** brings a featured playback carousel to Home and adds tabs and grid/list views to Watching. The app still uses the shared search field and the existing title and Celluloid playback paths. The new layouts were checked on an isolated GTK display with fixture artwork. Live desktop playback remains unverified.
 
@@ -87,7 +91,7 @@ D2 verification: **198 tests passed**, including display-backed GTK checks using
 - Select artwork or **More info** for details. The separate playback control opens the title, verifies its identity and the latest file state, and runs the primary action. Cards show saved or live positions when known. A completed episode offers **Next** when another file follows. The poster is the fallback when backdrop art is unavailable.
 - **Watching** opens on In Progress when available. Up Next keeps manually saved entries, including those with playback history. Finished shows completed movies and series with no following episode. All includes each title once. Search and filters update tab counts. Grid and list views share playback actions, removal and relinking. More filters contains availability and the original incomplete-position filter. Progress sorting joins Continue Order, Title and Recently Watched.
 - Dashboard queries run off GTK in a dedicated pool, with independent sections, stale-result guards and Refresh on errors. Slow artwork or Favorites work does not block Continue.
-- Statistics now reads **all libraries and both folder sides**, fixing the old selected-library/Watched-only empty result. It contains the six scoped tiles, Titles added, Storage, Quality and Largest Titles. **Library Runtime** sums known file durations, with probe coverage; Watching figures count manual membership and saved last-item records, including unavailable titles. Neither is claimed as viewing time. Titles added uses the first indexed month. Storage charts cover indexed files; free space names its drive. Charts use fixed named libadwaita colors and text legends.
+- Statistics reads **all libraries and both folder sides**. Runtime sums measured file durations. The Watching shortcuts use the same unfiltered groups as Watching. A saved title may also be in progress or finished. Indexed storage and whole-folder usage have separate views.
 - Recently Watched keeps titles without playback history last. Unavailable saved titles remain filterable under Up Next and All.
 
 D3 passed **217 tests** with GTK display access and temporary data. Fixture screenshot coverage and local timing results are recorded separately from the earlier Cartoons prerequisite in the [product plan](SERU_PRODUCT_PLAN.md#design-track). D3 makes no schema changes, next-episode inference, per-episode watched history or broader M6 migration.

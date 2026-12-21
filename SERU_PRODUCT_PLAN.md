@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.2 (Commit-092)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.3 (Commit-093)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Statistics and Storage redesign (Commit-093)
+
+Overview separates indexed sizes by library and folder side, shows 3, 6 or 12 calendar months of additions and uses cached backdrops for the largest titles. Watching totals load separately and use the same grouping as their destination tabs. Video quality compares resolution, codec and measured duration. Storage keeps the snapshot tree separate from the index, with a drive meter, folder changes and dated Theatre and Archive history. Nested Archive and Trash(Bin) folders count once within their respective totals. Missing Archive readings are omitted. Existing snapshot storage and scan policies are unchanged.
+
+Headless checks cover mixed folder sides, next-episode grouping, calendar gaps, chart spacing, archive scope and tree expansion. Desktop layout and interaction still need manual review.
 
 ## Home and Watching redesign (Commit-092)
 

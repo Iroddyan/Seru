@@ -307,11 +307,15 @@ class WatchingPage(Gtk.Box):
 
     def show_continue(self):
         """Home's See all always opens the complete, unfiltered playback view."""
+        self.show_tab("In Progress")
+
+    def show_tab(self, name):
+        """Start a clean view when following a dashboard shortcut."""
         self._resetting = True
         try:
-            self._selected_tab = "In Progress"
+            self._selected_tab = name
             self.search_text = ""
-            self.tabs["In Progress"].set_active(True)
+            self.tabs[name].set_active(True)
             self.library_filter.set_selected(0)
             self.availability_filter.set_selected(0)
             self.progress_filter.set_active(False)
