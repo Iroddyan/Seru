@@ -23,11 +23,12 @@ from ..presentation.waiting import home_favorites_with_waiting
 from .library_cards import (personal_favorite_card, personal_rank_link, poster_card,
                             poster_only_card)
 from .page_header import PageHeader
+from .library_style import install_detail_css
 from .dashboard_tasks import dashboard_task
-from .continue_card import ContinueCard, continue_tile_slot
+from .continue_card import ContinueCard
 from .home_sections import HomeSectionsDialog
 
-# Home fills the window like the library pages (same 18px inset) and only clamps on
+# Home fills the available width with a page inset and only clamps on
 # very wide displays. The threshold sits just under the maximum because Adw.Clamp eases
 # the child's width in from the threshold, so a low threshold would narrow it early.
 CONTENT_MAX_WIDTH = 2400
@@ -167,7 +168,8 @@ class PosterRow(Gtk.Box):
         self.title_label = Gtk.Label(label=title, xalign=0, valign=_BASELINE)
         self.title_label.add_css_class("home-section-title")
         self.header.append(self.title_label)
-        self.note_label = Gtk.Label(xalign=0, hexpand=True, valign=_BASELINE)
+        self.note_label = Gtk.Label(xalign=0, hexpand=True, valign=_BASELINE,
+                                    ellipsize=Pango.EllipsizeMode.END)
         self.note_label.add_css_class("dim-label")
         self.note_label.add_css_class("caption")
         self.header.append(self.note_label)
@@ -190,7 +192,7 @@ class PosterRow(Gtk.Box):
             hscrollbar_policy=Gtk.PolicyType.EXTERNAL, vscrollbar_policy=Gtk.PolicyType.NEVER,
             propagate_natural_height=True, hexpand=True,
         )
-        self.strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, margin_bottom=4)
+        self.strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16, margin_bottom=4)
         self.scroller.set_child(self.strip)
         self.append(self.scroller)
 
@@ -292,6 +294,7 @@ class HomePage(Gtk.ScrolledWindow):
                  on_resume_title: Callable[[dict], None] | None = None,
                  on_open_personal_favorites: Callable[[], None] | None = None,
                  on_toggle_watching: Callable[..., None] | None = None,
+                 on_open_watching: Callable[[], None] | None = None,
                  on_open_unwatched: Callable[[], None] | None = None,
                  on_open_review: Callable[[], None] | None = None,
                  session_state: object | None = None, window_active: bool = True,
@@ -306,6 +309,9 @@ class HomePage(Gtk.ScrolledWindow):
         self._on_open_title = on_open_title
         self._on_resume_title = on_resume_title
         self._on_toggle_watching = on_toggle_watching
+        self._on_open_watching = on_open_watching
+        install_detail_css()
+        self.add_css_class("media-page")
         self._on_open_unwatched = on_open_unwatched
         self._on_open_review = on_open_review
         self._session_state = session_state
@@ -338,8 +344,8 @@ class HomePage(Gtk.ScrolledWindow):
         self._pick_result: Gtk.Box | None = None
         self._recent_row: PosterRow | None = None
         self.content = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=18,
-            margin_top=18, margin_bottom=24, margin_start=18, margin_end=18,
+            orientation=Gtk.Orientation.VERTICAL, spacing=24,
+            margin_top=18, margin_bottom=26, margin_start=28, margin_end=28,
         )
         clamp = Adw.Clamp(maximum_size=CONTENT_MAX_WIDTH,
                           tightening_threshold=CONTENT_TIGHTEN_AT)
@@ -422,11 +428,11 @@ class HomePage(Gtk.ScrolledWindow):
 
     def _recent_section(self, available: list[str], cards: list[dict[str, object]]) -> PosterRow:
         row = PosterRow("Recently Added", self)
+        row.remove(row.extras)
+        row.header.insert_child_after(row.extras, row.note_label)
         row.extras.set_visible(True)
-        row.extras.append(Gtk.Label(label="Library"))
         row.extras.append(self._library_dropdown(available, self._recent_filter,
                                                  self._on_recent_filter_changed))
-        row.extras.append(Gtk.Label(label="State"))
         row.extras.append(self._side_dropdown(RECENT_SIDES, self._recent_side,
                                               self._on_recent_side_changed))
         row.set_cards(cards, self._opener(cards), self._on_open_personal_favorites)
@@ -677,18 +683,82 @@ class HomePage(Gtk.ScrolledWindow):
         self._jobs[key] = dashboard_task(self.database_path, query, done)
 
     def _continue_section(self, cards):
-        section = PosterRow("Continue", self)
-        section.title_label.set_tooltip_text("Progress is recorded for playback started from Seru.")
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=22)
+        feature = Gtk.Overlay()
+        section.append(feature)
         callback = self._on_resume_title or self._open_continue_title
+        row = PosterRow("Continue", self)
+        row.title_label.set_tooltip_text("Progress is recorded for playback started from Seru.")
+        if self._on_open_watching:
+            see_all = Gtk.Button(label="See all", tooltip_text="Open Watching")
+            see_all.add_css_class("flat")
+            see_all.add_css_class("media-link")
+            see_all.connect("clicked", lambda *_: self._on_open_watching())
+            row.header.append(see_all)
+        if len(cards) > 1:
+            section.append(row)
+
+        # Keep the pager in place for keyboard navigation. Only the featured
+        # title and the tile it trades places with need a new layout.
+        self._featured_index = 0
+        self._feature = feature
+        self._continue_row = row
         self._continue_widgets = []
-        for card in cards[:7]:
-            widget = ContinueCard(card, callback, on_open=self._open_continue_title)
+        for index, card in enumerate(cards):
+            widget = ContinueCard(card, callback, on_open=self._open_continue_title,
+                                  layout="feature" if index == 0 else "shelf")
             self._continue_widgets.append(widget)
-            slot = continue_tile_slot(widget)
-            slot.set_size_request(300, -1)
-            section.strip.append(slot)
-        section._refresh_arrows_after_layout()
+            if index == 0:
+                feature.set_child(widget)
+            else:
+                row.strip.append(widget)
+        if len(cards) == 1:
+            return section
+        pager = Gtk.Box(spacing=6, halign=Gtk.Align.END, valign=Gtk.Align.END,
+                        margin_end=18, margin_bottom=10)
+        pager.add_css_class("feature-pager")
+        self._feature_dots = []
+        select = _weakly(self._select_feature)
+        for index, card in enumerate(cards):
+            dot = Gtk.Button(tooltip_text=str(card["title"]), valign=Gtk.Align.CENTER)
+            dot.add_css_class("feature-dot")
+            dot.update_property([Gtk.AccessibleProperty.LABEL], [f"Feature {card['title']}"])
+            dot.connect("clicked", select, index, False)
+            self._feature_dots.append(dot)
+            pager.append(dot)
+        self._feature_dots[0].add_css_class("current")
+        for step, icon, label in ((-1, "go-previous", "Previous title"), (1, "go-next", "Next title")):
+            button = Gtk.Button(icon_name=icon + "-symbolic", tooltip_text=label)
+            button.add_css_class("circular")
+            button.connect("clicked", select, step, True)
+            pager.append(button)
+        feature.add_overlay(pager)
+        row._refresh_arrows_after_layout()
         return section
+
+    def _select_feature(self, _button, value, relative):
+        cards = self._continue_cards
+        old = self._featured_index
+        index = (old + value) % len(cards) if relative else value
+        if old == index:
+            return
+        self._featured_index = index
+        self._feature_dots[old].remove_css_class("current")
+        self._feature_dots[index].add_css_class("current")
+        row = self._continue_row
+        callback = self._on_resume_title or self._open_continue_title
+        row.strip.remove(self._continue_widgets[index])
+        tile = ContinueCard(cards[old], callback, on_open=self._open_continue_title)
+        previous = next((self._continue_widgets[i] for i in range(old - 1, -1, -1)
+                         if i != index), None)
+        row.strip.insert_child_after(tile, previous)
+        hero = ContinueCard(cards[index], callback, on_open=self._open_continue_title, layout="feature")
+        self._feature.set_child(hero)
+        self._continue_widgets[old] = tile
+        self._continue_widgets[index] = hero
+        for widget in (hero, tile):
+            widget.update_action(widget.card, snapshot=self._session_state)
+        row._refresh_arrows_after_layout()
 
     def _open_continue_title(self, card):
         self._open(int(card['anime_id']), card.get('collection'))
@@ -703,6 +773,8 @@ class HomePage(Gtk.ScrolledWindow):
             while child := slot.get_first_child():
                 slot.remove(child)
             self._continue_widgets = []
+            self._continue_row = self._feature = None
+            self._feature_dots = []
             slot.set_visible(bool(cards))
             if cards:
                 slot.append(self._continue_section(cards))
@@ -779,9 +851,9 @@ class HomePage(Gtk.ScrolledWindow):
             row = PosterRow(UP_NEXT, self)
             callback = self._on_resume_title or (lambda card: self._open(int(card['anime_id']), card.get('collection')))
             for card in cards:
-                widget = ContinueCard(card, callback, on_open=self._open_continue_title, compact=False)
+                widget = ContinueCard(card, callback, on_open=self._open_continue_title)
                 self._up_next_widgets.append(widget)
-                row.strip.append(continue_tile_slot(widget))
+                row.strip.append(widget)
             slot.append(row)
         self.set_playback_snapshot(self._session_state, window_active=self._window_active)
 
@@ -790,18 +862,23 @@ class HomePage(Gtk.ScrolledWindow):
         self._clear()
         self._errors.clear()
         name = (self.display_name or "").strip()
-        welcome = f"Welcome back, {name}" if name else "Welcome back"
-        self.header = PageHeader("Home", welcome, inset=False)
+        self.header = PageHeader("Home", inset=False)
+        self.header.title.add_css_class("media-page-title")
+        self.pick_shortcut = Gtk.Button(child=Adw.ButtonContent(
+            label="Pick for me", icon_name="media-playlist-shuffle-symbolic"))
+        self.pick_shortcut.connect("clicked", self._pick_from_header)
+        self.header.actions.append(self.pick_shortcut)
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Home")
         refresh.connect("clicked", lambda *_: self.reload())
-        customize = Gtk.Button(icon_name="view-list-symbolic", tooltip_text="Customize Home")
+        customize = Gtk.Button(icon_name="preferences-system-symbolic", tooltip_text="Customize Home")
         customize.connect("clicked", self._customize_home)
         self.header.actions.append(customize)
         self.header.actions.append(refresh)
         self.content.append(self.header)
-        self.summary = Gtk.Label(label="Loading library…", xalign=0, wrap=True)
-        self.summary.add_css_class("dim-label")
-        self.content.append(self.summary)
+        self.summary = self.header.subtitle
+        self.summary.set_label("Loading library…")
+        self.summary.add_css_class("caption")
+        self.header.title.set_tooltip_text(f"Welcome back, {name}" if name else "Welcome back")
         status = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
                              min_children_per_line=1, max_children_per_line=2,
                              column_spacing=8, row_spacing=8)
@@ -829,6 +906,7 @@ class HomePage(Gtk.ScrolledWindow):
         self._continue_widgets, self._up_next_widgets = [], []
         order, hidden = self.settings.home_sections()
         self._hidden_sections = hidden
+        self.pick_shortcut.set_visible("pick" not in hidden)
         for name in order:
             container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             container.set_visible(False)
@@ -872,6 +950,13 @@ class HomePage(Gtk.ScrolledWindow):
         self._load('taste', lambda repo: repo.home_ranked_recommendations(),
                    taste_ready, self._slots['taste'])
 
+    def _pick_from_header(self, _button):
+        self._roll_pick()
+        section = self._section_containers["pick"]
+        ok, bounds = section.compute_bounds(self.content)
+        if ok:
+            self.get_vadjustment().set_value(bounds.get_y())
+
     def _customize_home(self, *_args: object) -> None:
         order, hidden = self.settings.home_sections()
         dialog = HomeSectionsDialog(order, hidden, self._save_home_sections)
@@ -881,6 +966,7 @@ class HomePage(Gtk.ScrolledWindow):
         self.settings.set_home_sections(order, hidden)
         order, hidden = self.settings.home_sections()
         self._hidden_sections = hidden
+        self.pick_shortcut.set_visible("pick" not in hidden)
         previous = self._sections_anchor
         for key in order:
             section = self._section_containers[key]

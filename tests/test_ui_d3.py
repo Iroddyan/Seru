@@ -158,10 +158,9 @@ class D3InterfaceTests(unittest.TestCase):
         watching.reload()
         self.wait(lambda: not home._pending and len(watching.records) == 2)
         self.assertEqual(len(home._continue_widgets), 1)
-        self.assertTrue(watching.finished_heading.get_visible())
-        finished = [w for w in children(watching.finished_grid) if isinstance(w, ContinueCard)]
-        self.assertEqual([w.card['title_key'] for w in finished], ['finale'])
-        self.assertEqual(finished[0].resume.get_label(), 'Replay')
+        self.assertEqual(watching.counts["Finished"].get_text(), "1")
+        self.assertTrue(watching.tabs["In Progress"].get_active())
+        self.assertEqual(home._continue_widgets[0].layout, "feature")
         for tile in (home._continue_widgets[0], watching._visible_tiles[('tv', 'started')]):
             opened.clear()
             played.clear()
@@ -170,13 +169,79 @@ class D3InterfaceTests(unittest.TestCase):
             self.assertFalse(played)
             tile.resume.emit('clicked')
             self.assertEqual(played, [tile.card])
-            self.assertEqual(tile.caption.get_text(), 'S1 E1 |')
-            self.assertFalse(tile.timestamp.get_visible())
-        watching.set_search('Started')
-        self.assertFalse(watching.finished_heading.get_visible())
-        watching.set_search('Finale')
-        self.assertFalse(watching.grid.get_visible())
-        self.assertTrue(watching.finished_heading.get_visible())
+            if tile.layout == "feature":
+                self.assertEqual(tile.timestamp.get_text(), "0:30 / 2:00")
+            self.assertEqual(tile.caption.get_text(), "Season 1 · Episode 1" if tile.layout == "feature"
+                             else "S1 E1 · 0:30 / 2:00")
+        watching.tabs["Finished"].set_active(True)
+        finished = [w for w in children(watching.grid) if isinstance(w, ContinueCard)]
+        self.assertEqual([w.card['title_key'] for w in finished], ['finale'])
+        self.assertEqual(finished[0].action_content.get_label(), 'Replay')
+        watching.set_search("Started")
+        self.assertEqual(watching.counts["Finished"].get_text(), "0")
+        watching.set_search("Finale")
+        self.assertEqual(watching.counts["In Progress"].get_text(), "0")
+        watching.list_button.set_active(True)
+        self.assertEqual(watching.grid.get_max_children_per_line(), 1)
+        row = next(iter(watching._visible_tiles.values()))
+        self.assertEqual(row.layout, "listing")
+        row.resume.emit("clicked")
+        self.assertEqual(played[-1]["title_key"], "finale")
+
+    def test_hero_navigation_keeps_every_title_once_and_uses_selected_actions(self):
+        for i in range(4):
+            self.index(f"Episode {i}")
+        opened, played, see_all = [], [], []
+        page = HomePage(self.f.database, on_open_title=lambda i, *_: opened.append(i),
+                        on_resume_title=played.append, on_open_watching=lambda: see_all.append(True))
+        self.pages.append(page)
+        page.reload()
+        self.wait(lambda: not page._pending)
+        section = page._slots["continue"]
+        def press(label):
+            next(w for w in children(section) if isinstance(w, Gtk.Button)
+                 and w.get_tooltip_text() == label).emit("clicked")
+        for index in (1, 2, 3, 0):
+            press("Next title")
+            self.assertEqual(page._featured_index, index)
+            cards = [w for w in children(section) if isinstance(w, ContinueCard)]
+            self.assertEqual(len({w.card["title_key"] for w in cards}), 4)
+            self.assertEqual(len(cards), 4)
+            hero = next(w for w in cards if w.layout == "feature")
+            self.assertIs(hero, page._continue_widgets[index])
+            hero.open_button.emit("clicked")
+            hero.resume.emit("clicked")
+            self.assertEqual(opened[-1], played[-1]["anime_id"])
+        press("Previous title")
+        self.assertEqual(page._featured_index, 3)
+        press("Open Watching")
+        self.assertEqual(see_all, [True])
+
+    def test_see_all_resets_filters_and_preserves_manually_saved_membership(self):
+        title, _, _ = self.index('Still saved')
+        self.f.repo.set_watching(title, True)
+        self.index('Another')
+        self.index('Complete', position=120000, completed=True)
+        page = WatchingPage(self.f.database, lambda *_: None)
+        self.pages.append(page)
+        page.reload()
+        self.wait(lambda: len(page.records) == 3)
+        self.assertEqual([page.counts[name].get_text() for name in
+                          ('In Progress', 'Up Next', 'Finished', 'All')], ['2', '1', '1', '3'])
+        page.tabs['Up Next'].set_active(True)
+        page.list_button.set_active(True)
+        self.assertEqual(set(page._visible_tiles), {('tv', 'still saved')})
+        page.set_search('unrelated')
+        page.availability_filter.set_selected(2)
+        page.library_filter.set_selected(1)
+        page.sort.set_selected(1)
+        page.progress_filter.set_active(True)
+        page.show_continue()
+        self.assertEqual(set(page._visible_tiles), {('tv', 'still saved'), ('tv', 'another')})
+        self.assertTrue(page.tabs['In Progress'].get_active())
+        self.assertTrue(page.list_button.get_active())
+        self.assertEqual(page.sort.get_selected(), 0)
+        self.assertTrue(self.f.repo.is_watching('tv', 'still saved'))
 
     def test_home_ignores_old_generation_and_old_filter_results(self):
         callbacks = []
@@ -244,6 +309,7 @@ class D3InterfaceTests(unittest.TestCase):
         self.f.repo.user_connection.commit()
         page = WatchingPage(self.f.database, lambda *_: None); self.pages.append(page)
         page.reload(); self.wait(lambda: page.status.get_text() != 'Loading Watching…')
+        page.tabs["All"].set_active(True)
         page.sort.set_selected(2)
         labels = [w.get_text() for w in children(page.grid) if isinstance(w, Gtk.Label)]
         self.assertLess(labels.index('Newest Missing'), labels.index('Older'))

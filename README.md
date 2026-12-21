@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v9.1** (Commit-091).
+Current version: **v9.2** (Commit-092).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,9 +8,9 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-Recent updates: Commit-087 aligns card highlights and rounds the detail menu; Commit-088 keeps scanning and metadata updates in the background; Commit-089 restyles Home's Continue tiles and fixes the Favorites summary-panel width; Commit-090 makes Watching an extended automatic Continue view while preserving the saved Up Next queue. Display review of these changes remains pending.
+**Commit-092** brings a featured playback carousel to Home and adds tabs and grid/list views to Watching. The app still uses the shared search field and the existing title and Celluloid playback paths. The new layouts were checked on an isolated GTK display with fixture artwork. Live desktop playback remains unverified.
 
-Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 20, 2026**.
+Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022. Status updated **December 21, 2026**.
 
 Implemented areas include first-run setup, configurable library roots, Watched Library and Downloads & Unwatched views, search, per-library sorting with direction, Genre/year/studio/resolution filters, Home, title details, episode thumbnails, genres, studios, ratings-based rankings, statistics, cached TMDB movie collections with durable manual groups, starred favorites, an editable Personal Favorites ranking, and a Watching page populated from playback. The detail hero places watch status beside playback actions and shows a cleaned, three-line synopsis for single-movie titles when cached metadata provides one.
 
@@ -30,7 +30,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 
 | Area | Direction | Status |
 | --- | --- | --- |
-| Watching | Automatic Continue and Finished sections, plus saved Up Next entries | Implemented; visual review pending |
+| Watching | In Progress, Up Next, Finished and All tabs, grid and list views | Implemented and tested with GTK fixtures |
 | Playback progress | Capture an observed item and position, show it in Watching, and resume an available incomplete item | Implemented; see playback progress below |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
@@ -82,12 +82,13 @@ D2 verification: **198 tests passed**, including display-backed GTK checks using
 
 ### D3 — Home, Watching and Statistics
 
-- Home now orders **Continue**, **Recently Added**, **Pick for me**, **Personal Favorites** (top eight with See All), and **Top Rated**. Its summary explicitly covers All titles. Library/State filters use Any, Watched and Unwatched; Pick Another is the only shuffle button.
-- Continue shows up to seven titles in one scrolling row. Select artwork to open details or select the action to open details and play. Playing and paused cards show the live timestamp. A closed session keeps its saved position for Continue. After an episode ends, the card shows the completed episode and offers Next when another file follows. Finished movies and series with no next episode appear under **Finished** in Watching. Empty sections stay hidden.
-- Both Home rows use bounded artwork with a poster fallback. Playback rereads the latest saved item through the detail page and verifies file identity before launch.
+- Home defaults to **Continue**, **Up Next**, **Recently Added**, **Pick for me**, **Personal Favorites**, **Because You Ranked…** and **Top Rated**. Customize Home still controls section order and visibility. The header shortcut picks a new title using your existing filters and takes you to the recommendation.
+- Continue features the latest eligible title. Select a dot or a navigation button to feature another title. Up to six other titles appear in the scrolling row. **See all** opens the unfiltered In Progress tab. Empty sections stay hidden.
+- Select artwork or **More info** for details. The separate playback control opens the title, verifies its identity and the latest file state, and runs the primary action. Cards show saved or live positions when known. A completed episode offers **Next** when another file follows. The poster is the fallback when backdrop art is unavailable.
+- **Watching** opens on In Progress when available. Up Next keeps manually saved entries, including those with playback history. Finished shows completed movies and series with no following episode. All includes each title once. Search and filters update tab counts. Grid and list views share playback actions, removal and relinking. More filters contains availability and the original incomplete-position filter. Progress sorting joins Continue Order, Title and Recently Watched.
 - Dashboard queries run off GTK in a dedicated pool, with independent sections, stale-result guards and Refresh on errors. Slow artwork or Favorites work does not block Continue.
 - Statistics now reads **all libraries and both folder sides**, fixing the old selected-library/Watched-only empty result. It contains the six scoped tiles, Titles added, Storage, Quality and Largest Titles. **Library Runtime** sums known file durations, with probe coverage; Watching figures count manual membership and saved last-item records, including unavailable titles. Neither is claimed as viewing time. Titles added uses the first indexed month. Storage charts cover indexed files; free space names its drive. Charts use fixed named libadwaita colors and text legends.
-- Watching adds compact captions, **In Progress** and **Recently Watched**, retaining Library, Availability and search. Titles without progress sort last; unavailable titles remain filterable.
+- Recently Watched keeps titles without playback history last. Unavailable saved titles remain filterable under Up Next and All.
 
 D3 passed **217 tests** with GTK display access and temporary data. Fixture screenshot coverage and local timing results are recorded separately from the earlier Cartoons prerequisite in the [product plan](SERU_PRODUCT_PLAN.md#design-track). D3 makes no schema changes, next-episode inference, per-episode watched history or broader M6 migration.
 

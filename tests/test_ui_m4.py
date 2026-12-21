@@ -350,7 +350,8 @@ class M4InterfaceTests(unittest.TestCase):
         self.wait_for(lambda: self.window.get_height() <= 520)
         self.assertLessEqual(self.window.get_width(), 1120)
         self.assertTrue(self.page.add_button.get_sensitive())
-        self.assertIn("Year Unknown", self.labels(self.page.grid))
+        self.assertIn("A Very Long 日本語 Title That Needs Several Lines", self.labels(self.page.grid))
+        self.assertTrue(any("Year Unknown" in label for label in self.labels(self.page.grid)))
 
     def test_progress_is_recorded_from_player_and_resume_uses_saved_position(self):
         title_id, _path = self.add_fixture()
@@ -384,7 +385,7 @@ class M4InterfaceTests(unittest.TestCase):
         self.assertEqual(self.fixture.repo.title_progress("tv", "example")["position_ms"], 90000)
         self.window.show_watching()
         self.loaded()
-        self.assertIn("Episode 1 of Season 1 · 1:30 of 2:00", self.labels(self.page.grid))
+        self.assertIn("S1 E1 · 1:30 / 2:00", self.labels(self.page.grid))
         self.assertTrue(self.fixture.repo.is_watching("tv", "example"))
         self.assertTrue(detail.resume_button.has_css_class("hero-watch-button"))
 

@@ -210,6 +210,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self.database_path, on_open_title=self.show_title, on_resume_title=self._resume_home_title,
             on_open_personal_favorites=self.show_personal_favorites,
             on_toggle_watching=self.toggle_title_watching,
+            on_open_watching=self._show_continue_titles,
             on_open_unwatched=self._show_home_unwatched,
             on_open_review=self._show_home_review,
             session_state=self.playback_backend.snapshot, window_active=self.is_active(),
@@ -465,6 +466,11 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         if index == 0:
             return "default" if kind == "anime" else kind
         return f"{kind}:root:{index}"
+
+    def _show_continue_titles(self) -> None:
+        self._end_global_search(clear_query=True)
+        self.watching_page.show_continue()
+        self.show_watching()
 
     def _resume_home_title(self, card) -> None:
         # Resolve identity again: a scan/rebuild can replace index IDs after Home loaded.

@@ -1,10 +1,18 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.1 (Commit-091)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.2 (Commit-092)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
 
-**Continue and Watching update (Commit-091)**
+## Home and Watching redesign (Commit-092)
+
+Home features one of the seven Continue results and shows the others once in a horizontal row. The user controls rotation with dots and previous/next buttons. More info and artwork open details. Playback buttons use the existing primary action and file checks. Pick for me uses the current filters and section preferences. The global search, sidebar destinations, status links, and independent background loaders remain available.
+
+Watching uses a responsive landscape grid and a compact list. In Progress includes titles ready for a next episode. Up Next is the independent manual queue. Finished is based on the shared final-item action. All preserves a combined, deduplicated view. The original incomplete-position filter and availability controls are under More filters. Missing entries keep their last known facts, removal and relinking. No database schema, media, or player changes.
+
+**Verification** — The headless suite passed 382 tests and skipped 163 of 545. Separately, 54 targeted GTK tests passed on a temporary Wayland test display, using a local SVG decoder for the bright-art fixture because the sandboxed image service could not connect to D-Bus. Native renders were inspected with fixture textures in dark and light modes, including 150% text. A focus-out warning occurred during the picker test. Live desktop interaction, normal desktop artwork loading and Celluloid playback still need a manual check.
+
+**Continue and Watching update (Commit-091, historical)**
 
 Home Continue uses one scrolling row. Both views show compact story units, live timestamps during playback or pause, and a thicker progress bar for incomplete items. Artwork opens details. The action opens details and starts the primary playback action. Watching groups completed movies and series under Finished and keeps the existing search, sort and filters. Home Up Next retains its previous card layout.
 

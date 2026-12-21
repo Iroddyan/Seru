@@ -99,11 +99,65 @@ button.poster-card { border-radius: 12px; padding: 0; }
 .episode-thumbnail-placeholder { background-color: alpha(@headerbar_bg_color, 0.75); color: alpha(@window_fg_color, 0.55); }
 .episode-chip { background-color: alpha(@headerbar_bg_color, 0.9); border-radius: 999px; padding: 1px 4px; font-size: 11px; }
 .episode-state { font-size: 11px; color: alpha(@window_fg_color, 0.72); }
-.continue-time { font-feature-settings: "tnum"; }
-button.continue-action { color: white; font-weight: 800; min-height: 26px; padding: 0 4px; }
-button.continue-action:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
-.episode-progress.continue-progress trough { min-height: 6px; background-color: alpha(white, 0.35); }
-.episode-progress.continue-progress progress { min-height: 6px; }
+.media-page { background-color: @seru_media_bg; }
+.media-page-title { font-size: 2em; font-weight: 800; }
+.media-link { color: @seru_media_link; font-weight: 700; }
+.media-page button.poster-card { background: transparent; box-shadow: none; }
+.media-page button.poster-card:hover { background-color: alpha(@window_fg_color, 0.08); }
+.playback-card { background-color: @seru_playback_well; border-radius: 14px; }
+.playback-card.feature { border-radius: 18px; }
+.playback-card.listing { background-color: @card_bg_color; }
+button.playback-open { padding: 0; border-radius: 14px; background: transparent; box-shadow: none; }
+button.playback-open:hover { filter: brightness(1.12); }
+button.playback-open:focus-visible { outline: 3px solid @seru_playback; outline-offset: -3px; }
+.playback-shade {
+    padding: 54px 16px 14px;
+    background-image: linear-gradient(to bottom, transparent, rgba(9,11,16,0.85) 70%, rgba(9,11,16,0.97));
+    color: white;
+}
+.grid .playback-shade { padding: 68px 16px 14px; }
+.playback-title { font-size: 1.16em; font-weight: 750; }
+.grid .playback-title { font-size: 1.48em; }
+.playback-caption, .continue-time { font-feature-settings: "tnum"; font-size: 0.94em; }
+.playback-caption { color: alpha(white, 0.94); }
+.playback-title, .playback-caption, .continue-time { text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
+.listing .playback-shade { background: none; color: @window_fg_color; padding: 12px 16px; }
+.listing .playback-title, .listing .playback-caption { text-shadow: none; color: @window_fg_color; }
+.feature .playback-shade {
+    background-image: linear-gradient(to right, @seru_playback_well 16.7%, rgba(16,17,26,0.86) 29%,
+                                     rgba(13,14,22,0.32) 57%, rgba(13,14,22,0.04) 100%),
+                      linear-gradient(to bottom, transparent 40%, rgba(6,7,12,0.55));
+    padding: 30px 32px 54px;
+}
+.feature .playback-title { font-size: 3.4em; font-weight: 800; }
+.feature .playback-caption { font-size: 1.15em; font-weight: 600; }
+.feature-kicker { color: @seru_playback; font-size: 0.88em; font-weight: 800; letter-spacing: 1.3px; margin-bottom: 5px; }
+button.playback-action { color: @seru_playback_fg; background: @seru_playback; font-weight: 750; border-radius: 99px; }
+button.playback-action:hover { background: mix(@seru_playback, white, 0.25); }
+button.playback-action:active { background: shade(@seru_playback, 0.9); }
+.shelf button.playback-action { min-width: 36px; min-height: 36px; padding: 0; }
+.feature button.playback-action, button.feature-info {
+    min-width: 92px; min-height: 38px; padding: 3px 18px; border-radius: 11px; font-size: 1.05em;
+}
+button.feature-info { background: alpha(white,0.16); color: white; }
+button.feature-info:hover { background: alpha(white,0.24); }
+.feature-pager button { background: rgba(9,10,16,0.68); color: white; }
+.feature-pager button:hover { background: rgba(9,10,16,0.93); }
+.feature-pager button.feature-dot { padding: 0; min-width: 10px; min-height: 8px; border-radius: 10px;
+                                   background: alpha(white,0.62); box-shadow: 0 1px 4px alpha(black,0.42); }
+.feature-pager button.feature-dot.current, .feature-pager button.feature-dot:hover { background: white; }
+.feature-pager button.feature-dot.current { min-width: 22px; }
+.continue-progress trough { min-height: 5px; border-radius: 99px; background: alpha(white, 0.32); }
+.continue-progress progress { min-height: 5px; border-radius: 99px; background: @seru_progress; }
+.listing .continue-progress trough { background: alpha(@window_fg_color,0.16); }
+button.watch-tab { background: none; padding: 8px 9px; border-radius: 0; font-weight: 650; }
+button.watch-tab:hover { background: alpha(@window_fg_color,0.05); }
+button.watch-tab:checked { box-shadow: inset 0 -3px @seru_media_link; }
+.watch-count { background: alpha(@window_fg_color, 0.08); padding: 2px 7px; border-radius: 7px; font-size: 0.88em; }
+button.watch-tab:checked .watch-count, .active-filter > button {
+    color: @seru_media_link; background-color: alpha(@seru_media_link,0.17);
+}
+.missing-title { padding: 12px; border-radius: 14px; }
 .episode-progress trough { min-height: 3px; border-radius: 99px; }
 .episode-progress progress { min-height: 3px; border-radius: 99px; background-color: @accent_bg_color; }
 """

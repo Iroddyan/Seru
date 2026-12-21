@@ -33,7 +33,15 @@ def install_theme() -> None:
     def update(*_args):
         # Darker gold on light backgrounds preserves readable rating text.
         gold = '#e5b73b' if _style_manager.get_dark() else '#805600'
+        media_bg = '#101116' if _style_manager.get_dark() else '@window_bg_color'
+        media_link = '#abb6ff' if _style_manager.get_dark() else '#424f96'
         _provider.load_from_string(f'''
+            @define-color seru_media_bg {media_bg};
+            @define-color seru_media_link {media_link};
+            @define-color seru_playback #abb6ff;
+            @define-color seru_playback_fg #10121c;
+            @define-color seru_playback_well #14151c;
+            @define-color seru_progress #99a7ff;
             @define-color seru_gold {gold};
             @define-color seru_gold_fill #e5b73b;
             @define-color seru_gold_fg #241900;

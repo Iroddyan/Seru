@@ -90,7 +90,7 @@ class BatchBInterfaceTests(unittest.TestCase):
         self.assertIs(page._pick, initial_pick)
         self.assertAlmostEqual(adjustment.get_value(), initial_scroll, places=2)
         self.assertTrue(initial_widget.resume.get_visible())
-        self.assertEqual(initial_widget.resume.get_label(), 'Resume')
+        self.assertEqual(initial_widget.action_content.get_label(), 'Resume')
         self.assertTrue(page._pick_play_button.get_visible())
         self.assertEqual(page._pick_play_button.get_label(), 'Resume')
 
