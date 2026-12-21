@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from seru.database.repository import LibraryRepository
 from seru.database.schema import USER_SCHEMA_VERSION
@@ -105,6 +106,9 @@ class WatchingTests(unittest.TestCase):
         self.repo.set_title_progress(title, media, completed=True)
         self.assertEqual(self.repo.continue_titles()[0]['next_action'].kind, 'finished_next')
         self.assertEqual(self.repo.up_next_titles(), [])
+        with patch.object(self.repo, "continue_titles", side_effect=AssertionError("repeated query")):
+            self.assertEqual(self.repo.up_next_titles(continued={("tv", "series")}), [])
+            self.assertEqual(self.repo.up_next_titles(continued=set())[0]["title_key"], "series")
         up_next = self.repo.up_next_titles(continue_limit=0)
         self.assertEqual(up_next[0]['next_action'].kind, 'finished_next')
         self.assertEqual(up_next[0]['next_action'].primary.file['episode_number'], 2)

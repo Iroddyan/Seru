@@ -847,6 +847,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         Other pages load their data when the user opens them. In particular, a
         title or a nested collection must not be replaced by its parent view.
         """
+        self.home_page.invalidate()
         visible = self.stack.get_visible_child_name()
         if visible == "watched-library":
             page = self.watched_library_page

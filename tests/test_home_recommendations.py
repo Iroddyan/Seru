@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from seru.database.recommendations import home_pick
 from seru.database.repository import LibraryRepository
@@ -23,11 +23,17 @@ class HomeRecommendationsTests(unittest.TestCase):
 
     def add(self, name, library="movies", side="watched", genres=None):
         location = library if side == "watched" else f"unwatched:{library}:fixture"
-        self.repo.begin_scan(location, Path(self.temp.name) / location, library)
+        root = Path(self.temp.name) / location
+        root.mkdir(exist_ok=True)
+        path = root / f"{name}.mkv"
+        path.write_bytes(b"fixture")
+        stat = path.stat()
+        self.repo.begin_scan(location, root, library)
         self.repo.save_file(location, f"{name}.mkv", title=name, title_key=name.lower(),
                             season_number=None, episode_number=None, episode_end_number=None,
                             is_movie=True, needs_review=False, review_reason=None,
-                            file_size=100, modified_ns=1, device_id=None, inode=None,
+                            file_size=stat.st_size, modified_ns=stat.st_mtime_ns,
+                            device_id=stat.st_dev, inode=stat.st_ino,
                             metadata=None, probe_status="pending", probe_error=None,
                             library_type=library)
         self.repo.commit()
@@ -67,7 +73,7 @@ class HomeRecommendationsTests(unittest.TestCase):
         self.add("Match", side="unwatched", genres=["Drama"])
         self.add("No Match", side="unwatched", genres=["Comedy"])
         recent = []
-        with patch("seru.database.recommendations.random.choice", side_effect=lambda values: values[0]):
+        with patch("seru.database.recommendations.random.shuffle"):
             first, _, reset = home_pick(self.repo, "movies", "downloads", recent=recent, use_favorites=True)
             self.assertEqual(first["title_key"], "match")
             self.assertFalse(reset)
@@ -103,15 +109,43 @@ class HomeRecommendationsTests(unittest.TestCase):
         self.assertEqual(card["title_key"], "match")
         self.assertIn("War", reason)
 
-    def test_unavailable_current_pick_prefers_a_playable_alternative(self):
-        repo = Mock()
-        missing = {'library_type': 'tv', 'title_key': 'missing'}
-        available = {'library_type': 'tv', 'title_key': 'available'}
-        repo._title_cards.return_value = [missing, available]
-        repo.watch_state_data.side_effect = lambda _library, key: ([{'available': key == 'available'}], None)
-        card, _, _ = home_pick(repo, 'tv', 'preferred', recent=[('tv', 'missing')],
-                               prefer_available=True)
-        self.assertEqual(card, available)
+    def test_missing_and_replaced_files_never_win_even_if_favorites_match(self):
+        self.add("Missing", genres=["Action"])
+        self.ranks["missing"] = 1
+        self.add("Replaced", genres=["Action"])
+        self.add("Available")
+        root = Path(self.temp.name) / "movies"
+        (root / "Missing.mkv").unlink()
+        (root / "Replaced.mkv").write_bytes(b"a different file")
+        for favorites in (False, True):
+            card, _, reset = home_pick(self.repo, use_favorites=favorites,
+                                       recent=[("movies", "available")])
+            self.assertEqual(card["title_key"], "available")
+            self.assertTrue(reset)
+        (root / "Available.mkv").unlink()
+        self.assertEqual(home_pick(self.repo), (None, None, False))
+
+    def test_available_other_side_cannot_mask_a_missing_download(self):
+        self.add("Split")
+        self.add("Split", side="unwatched")
+        (Path(self.temp.name) / "unwatched:movies:fixture/Split.mkv").unlink()
+        self.assertEqual(home_pick(self.repo, side="downloads"), (None, None, False))
+        self.assertEqual(home_pick(self.repo, side="watched")[0]["title_key"], "split")
+
+    def test_ranked_shortlist_hides_disconnected_files(self):
+        self.add("Gone", side="unwatched")
+        self.add("Here", side="unwatched")
+        matches = [{"card": card} for card in self.repo._title_cards(side="downloads")]
+        (Path(self.temp.name) / "unwatched:movies:fixture/Gone.mkv").unlink()
+        with patch.object(self.repo, "home_ranked_recommendations", return_value=matches):
+            self.assertEqual([m["card"]["title_key"] for m in self.repo.home_playable_matches()], ["here"])
+
+    def test_normal_pick_stops_after_first_playable_file(self):
+        for title in ("One", "Two", "Three"):
+            self.add(title)
+        with patch.object(self.repo, "_watching_token", wraps=self.repo._watching_token) as check:
+            self.assertIsNotNone(home_pick(self.repo)[0])
+            self.assertEqual(check.call_count, 1)
 
 
 if __name__ == "__main__":

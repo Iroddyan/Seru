@@ -17,14 +17,15 @@ FEATURE_ART = TextureCache(lambda path: GdkPixbuf.Pixbuf.new_from_file_at_scale(
                            'SeruContinueFeature', max_entries=3)
 
 
-def _item_label(action, *, full=False):
+def _item_label(action, *, full=False, following=False):
     """Preserve the title page's episode ranges, cours and named arcs."""
     if not action:
         return ""
-    file = action.current_file or {}
+    file = (action.next_file if following else action.current_file) or {}
     if file.get("is_movie") or file.get("item_kind") == "movie":
         return "Movie"
-    episode, _, unit = (action.current_label or "").partition(" of ")
+    description = action.next_label if following else action.current_label
+    episode, _, unit = (description or "").partition(" of ")
     if full:
         return " · ".join(filter(None, (unit, episode)))
     if unit.startswith("Season "):
@@ -38,7 +39,11 @@ def playback_labels(action, progress, *, featured=False):
     """Describe the resolved file, never a stale position for a different item."""
     kind = action.kind if action else None
     item = _item_label(action, full=featured)
-    if kind in {"finished", "finished_next"}:
+    if kind == "finished_next" and action.next_label:
+        item = "Up next · " + _item_label(action, full=featured, following=True)
+        if action.primary and action.primary.warning:
+            item += " · " + action.primary.warning
+    elif kind in {"finished", "finished_next"}:
         item = f"Finished {item}".strip()
     elif kind in {"playing", "paused"}:
         item = " · ".join(filter(None, (item, kind.title())))
@@ -101,13 +106,13 @@ class ContinueCard(Gtk.Box):
         self.open_button.add_css_class("playback-open")
         self.open_button.update_property([Gtk.AccessibleProperty.LABEL], [str(card['title'])])
         if on_open:
-            self.open_button.connect("clicked", lambda *_: on_open(card))
+            self.open_button.connect("clicked", lambda *_: on_open(self.card))
 
         self.resume = Gtk.Button()
         self.action_content = Gtk.Image() if layout == "shelf" else Adw.ButtonContent()
         self.resume.set_child(self.action_content)
         self.resume.add_css_class("playback-action")
-        self.resume.connect("clicked", lambda *_: on_resume(card))
+        self.resume.connect("clicked", lambda *_: on_resume(self.card))
         self.bar = Gtk.ProgressBar()
         self.bar.add_css_class("continue-progress")
         self.caption = _label("playback-caption", 2)
@@ -139,7 +144,7 @@ class ContinueCard(Gtk.Box):
             info = Gtk.Button(child=Adw.ButtonContent(label="More info", icon_name="dialog-information-symbolic"))
             info.add_css_class("feature-info")
             if on_open:
-                info.connect("clicked", lambda *_: on_open(card))
+                info.connect("clicked", lambda *_: on_open(self.card))
             controls.append(info)
             eyebrow = Gtk.Box(spacing=9)
             eyebrow.add_css_class("feature-kicker")

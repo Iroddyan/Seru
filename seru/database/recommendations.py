@@ -8,10 +8,21 @@ import random
 from ..metadata.genre_aliases import genre_key
 
 
+def playable_on_side(repository, card, side: str) -> bool:
+    """Worker-only check. Stop at the first unchanged file on the requested side."""
+    identity = (card["library_type"], card["title_key"])
+    for file in repository._progress_index_files(identity):
+        unwatched = file["location_id"].startswith("unwatched:")
+        if side in ("watched", "downloads") and unwatched != (side == "downloads"):
+            continue
+        if repository._indexed_file_available(file):
+            return True
+    return False
+
+
 def home_pick(repository, library_type: str | None = None, side: str = "preferred", *,
               recent: Iterable[tuple[str, str]] = (),
-              use_favorites: bool = False,
-              prefer_available: bool = False) -> tuple[dict | None, str | None, bool]:
+              use_favorites: bool = False) -> tuple[dict | None, str | None, bool]:
     """Choose an eligible title, an explanation, and whether to reset session history.
 
     ``recent`` contains stable library/title identities, oldest first. Exhaust the
@@ -23,62 +34,52 @@ def home_pick(repository, library_type: str | None = None, side: str = "preferre
     candidates = repository._title_cards(where, args, side=side)
     if not candidates:
         return None, None, False
-    all_candidates = candidates
-    if prefer_available:
-        available = [card for card in candidates if any(
-            file.get('available') for file in repository.watch_state_data(
-                str(card['library_type']), str(card['title_key']))[0])]
-        if available:
-            candidates = available
-
     history = list(recent)
     seen = set(history)
-
-    def identity(card):
-        return str(card["library_type"]), str(card["title_key"])
-
-    unseen = [card for card in candidates if identity(card) not in seen]
-    reset_history = not unseen
-    if reset_history:
-        unseen = candidates
-        if len(candidates) > 1 and history:
-            alternatives = [card for card in candidates if identity(card) != history[-1]]
-            if alternatives:
-                unseen = alternatives
-
-    if not use_favorites:
-        return random.choice(unseen), None, reset_history
-
-    # Seed from every library and both sides, independently of candidate filters.
-    # A title that is both ranked and starred contributes both local signals.
-    seeds = (all_candidates if library_type is None and side == "preferred"
-             else repository._title_cards(side="preferred"))
+    last = history[-1] if history else None
     weights: Counter[str] = Counter()
-    for card in seeds:
-        weight = int(card.get("personal_rank") is not None) + int(bool(card.get("favorite")))
-        if weight:
-            weights.update({genre_key(genre): weight for genre in card.get("_filter_genres", [])})
+    if use_favorites:
+        # Seed across libraries and sides independently of the candidate filters.
+        seeds = (candidates if library_type is None and side == "preferred"
+                 else repository._title_cards(side="preferred"))
+        for card in seeds:
+            weight = int(card.get("personal_rank") is not None) + int(bool(card.get("favorite")))
+            if weight:
+                weights.update({genre_key(g): weight for g in card.get("_filter_genres", [])})
 
-    scored = []
-    for card in unseen:
-        matching = [(weights[genre_key(genre)], str(genre))
-                    for genre in card.get("_filter_genres", []) if weights[genre_key(genre)]]
-        if matching:
-            score = sum(weight for weight, _genre in matching)
-            best_genre = sorted(matching, key=lambda item: (-item[0], item[1].casefold()))[0][1]
-            scored.append((score, card, best_genre))
-    if scored:
-        best_score = max(item[0] for item in scored)
-        _score, card, genre = random.choice([item for item in scored if item[0] == best_score])
-        return card, f"Matches {genre} from your ranked or starred Favorites", reset_history
+    def priority(card):
+        identity = (card["library_type"], card["title_key"])
+        matches = [(weights[genre_key(g)], str(g)) for g in card.get("_filter_genres", [])
+                   if weights and weights[genre_key(g)]]
+        score = sum(weight for weight, _ in matches)
+        genre = min(matches, key=lambda m: (-m[0], m[1].casefold()))[1] if matches else None
+        return (identity in seen, identity == last, -score), card, genre
 
-    reason = ("Random pick: no cached genres found in your Favorites"
-              if not weights else "Random pick: no remaining titles match your Favorites")
-    return random.choice(unseen), reason, reset_history
+    # Shuffle ties, then try unseen titles, older picks, and finally the last pick.
+    # Checking lazily avoids a filesystem walk across the entire eligible library.
+    ranked = [priority(card) for card in candidates]
+    random.shuffle(ranked)
+    ranked.sort(key=lambda item: item[0])
+    for (reset, _, _score), card, genre in ranked:
+        if not playable_on_side(repository, card, side):
+            continue
+        reason = None
+        if genre:
+            reason = f"Matches {genre} from your ranked or starred Favorites"
+        elif use_favorites:
+            reason = ("Random pick: no cached genres found in your Favorites"
+                      if not weights else "Random pick: no remaining titles match your Favorites")
+        return card, reason, reset
+    return None, None, False
 
 
 class RankedTasteRepositoryMixin:
     """Local recommendations derived from one stable Personal Favorites ranking."""
+
+    def home_playable_matches(self) -> list[dict]:
+        """Check only the small ranked shortlist in the Home worker."""
+        return [match for match in self.home_ranked_recommendations()
+                if playable_on_side(self, match["card"], "downloads")]
 
     def home_ranked_recommendations(self, limit: int = 12) -> list[dict]:
         """Return unwatched matches, labelled with the ranked title they resemble.

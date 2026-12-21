@@ -1,8 +1,18 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.0 (Commit-100)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v10.1 (Commit-101)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Home loading, navigation and playback safeguards (Commit-101)
+
+Home keeps its existing rows on return from details, updates playback cards in place when the titles and artwork match, and remembers a manually selected feature by library and title key. Full refreshes restore page and shelf scroll positions after layout. Background scans flag Home for a reload on its next visit. Continue and Pick for me reserve space while loading.
+
+Home skips hidden workers. Up Next uses the displayed Continue identities, so a saved title ready for its next episode can appear in Up Next when Continue is hidden. Pick for me checks candidates in preference order and skips missing or changed files on the selected side. Because You Ranked checks the ranked shortlist. These checks run in background workers.
+
+Home and Watching show the next episode on completed cards. Next and Jump to next episode ask for confirmation before skipping a gap in episode numbers or a numbered season or cour. The check respects episode ranges and named story units. Cancel is the default. No database schema or media changes are required.
+
+Headless tests covered the queue exclusions, hidden and stale jobs, scroll and feature restoration, file replacements, episode gaps and confirmation responses using fixtures and simulated controls. Desktop layout, scrolling and live playback still need manual review.
 
 ## Archive title counts (Commit-100)
 
@@ -158,7 +168,7 @@ Immutable values represent title identities, series, seasons, episodes, movies, 
 
 ## E5 — Home section controls (Commit-073 / v7.3)
 
-Home's Customize Home control lets users show or hide Continue, Up Next, Recently Added, Pick for me, Personal Favorites, Because You Ranked and Top Rated, reorder them, and restore the defaults. Preferences are saved in the existing local settings file. Section availability still follows its own data; hidden sections remain hidden through background and playback updates. Continue is still computed when hidden so Up Next retains its existing exclusion behavior. Newly introduced sections are appended to older saved layouts.
+Home's Customize Home control lets users show or hide Continue, Up Next, Recently Added, Pick for me, Personal Favorites, Because You Ranked and Top Rated, reorder them, and restore the defaults. Preferences are saved in the existing local settings file. Section availability still follows its own data; hidden sections remain hidden through background and playback updates. As of Commit-101, Up Next excludes only titles displayed in Continue and hidden sections skip their queries. Newly introduced sections are appended to older saved layouts.
 
 **Verification:** 426 tests passed with a desktop display and isolated settings and data. The new checks cover actual dialog controls and section order, persistence and malformed preferences, save failure, asynchronous results and errors, playback updates, empty sections, and Continue/Up Next deduplication. The focused GTK checks also passed with GTK criticals treated as failures. The full run logged a GTK focus warning and a handled missing-TMDB-credential error. Human review on the normal desktop remains open.
 

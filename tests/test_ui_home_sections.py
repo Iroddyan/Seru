@@ -1,5 +1,4 @@
 """Home preferences persist independently of asynchronous section visibility."""
-import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -81,7 +80,11 @@ class HomeSectionsUiTests(unittest.TestCase):
         self.assertEqual(self.ordered(page), order)
         self.assertTrue(all(not section.get_visible() for section in page._section_containers.values()))
         self.assertEqual(Settings(self.settings.path).home_sections(), (order, set(order)))
+        self.assertFalse(page._continue_widgets or page._up_next_widgets)
+        self.assertIsNone(page._pick_result)
+        self.assertIsNone(page._recent_row)
         page._save_home_sections(list(HOME_SECTION_ORDER), set())
+        self.wait(lambda: not page._pending)
         self.assertEqual(self.ordered(page), list(HOME_SECTION_ORDER))
         self.assertTrue(page._section_containers["recent"].get_visible())
         self.assertTrue(page._section_containers["pick"].get_visible())
@@ -90,45 +93,52 @@ class HomeSectionsUiTests(unittest.TestCase):
         self.assertFalse(page._section_containers["continue"].get_visible())
         self.assertFalse(page._section_containers["up_next"].get_visible())
 
-    def test_hidden_sections_stay_hidden_when_workers_and_playback_complete(self):
-        title, media, _ = self.f.index("In Progress", name="progress.mkv")
-        self.f.repo.set_title_progress(title, media, position_ms=30000, duration_ms=120000)
+    def test_hidden_sections_skip_workers_even_after_playback(self):
         self.settings.set_home_sections(list(HOME_SECTION_ORDER), {"continue", "taste"})
-        gate = threading.Event()
-
-        def slow(_repo):
-            gate.wait(5)
-            return []
-
-        card = self.f.repo.home_title_card(title)
-        with patch.object(LibraryRepository, "home_ranked_recommendations", new=slow), \
-                patch.object(LibraryRepository, "up_next_titles", return_value=[card]):
-            page = self.page()
-            try:
-                self.wait(lambda: page._slots["continue"].get_visible())
-                self.assertFalse(page._section_containers["continue"].get_visible())
-                self.assertIn("taste", page._pending)
-                page.refresh_continue()
-                page.set_playback_snapshot(PlaybackSnapshot("playing", title_ref=("tv", "in progress")))
-                gate.set()
-                self.wait(lambda: not page._pending)
-                self.assertFalse(page._section_containers["continue"].get_visible())
-                self.assertFalse(page._section_containers["taste"].get_visible())
-                self.assertEqual(page._up_next_cards, [card])
-                self.assertFalse(page._slots["up_next"].get_visible())
-            finally:
-                gate.set()
-
-    def test_hidden_failure_never_displays_an_error_section(self):
-        self.settings.set_home_sections(list(HOME_SECTION_ORDER), {"taste"})
-        with patch.object(LibraryRepository, "home_ranked_recommendations", side_effect=OSError("broken")):
+        with patch.object(LibraryRepository, "home_playable_matches") as matches, \
+                patch.object(LibraryRepository, "continue_titles") as continued, \
+                patch.object(LibraryRepository, "up_next_titles", return_value=[]) as queue:
             page = self.page()
             self.wait(lambda: not page._pending)
-            self.assertTrue(page._slots["taste"].get_visible())
-            self.assertFalse(page._section_containers["taste"].get_visible())
-            self.assertIn("taste", page._errors)
+            page.refresh_continue()
+            page.set_playback_snapshot(PlaybackSnapshot("playing", title_ref=("tv", "in progress")))
+            self.wait(lambda: not page._pending)
+            matches.assert_not_called()
+            continued.assert_not_called()
+            self.assertEqual(queue.call_args.kwargs["continued"], set())
+            self.assertFalse(page._slots["continue"].get_visible())
+            self.assertFalse(page._slots["taste"].get_visible())
+
+    def test_unhiding_starts_worker_only_then_and_reports_errors(self):
+        self.settings.set_home_sections(list(HOME_SECTION_ORDER), {"taste"})
+        with patch.object(LibraryRepository, "home_playable_matches", side_effect=OSError("broken")) as query:
+            page = self.page()
+            self.wait(lambda: not page._pending)
+            query.assert_not_called()
+            self.assertNotIn("taste", page._errors)
             page._save_home_sections(list(HOME_SECTION_ORDER), set())
+            self.wait(lambda: not page._pending)
+            query.assert_called_once()
+            self.assertIn("taste", page._errors)
             self.assertTrue(page._section_containers["taste"].get_visible())
+
+    def test_return_reuses_shelves_and_refresh_preserves_feature(self):
+        for n in range(3):
+            title, media, _ = self.f.index(f"Title {n}", name=f"{n}.mkv")
+            self.f.repo.set_title_progress(title, media, position_ms=30000, duration_ms=120000)
+        page = self.page()
+        self.wait(lambda: not page._pending)
+        page._select_feature(None, 2, False)
+        selected = page._featured_identity
+        hero, recent = page._feature.get_child(), page._recent_row
+        page.revisit(page.location_id)
+        self.wait(lambda: not page._pending)
+        self.assertIs(page._recent_row, recent)
+        self.assertIs(page._feature.get_child(), hero)
+        page.reload()
+        self.wait(lambda: not page._pending)
+        self.assertEqual(page._featured_identity, selected)
+        self.assertEqual(page._feature.get_child().card["title_key"], selected[1])
 
     def test_dialog_controls_apply_visible_and_order_preferences(self):
         page = self.page()

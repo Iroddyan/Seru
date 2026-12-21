@@ -164,19 +164,40 @@ class WatchStateTests(unittest.TestCase):
         self.assertEqual(effective_file_state(file, near_end), "watched")
         self.assertEqual(self.action([file], near_end).kind, "finished")
 
-    def test_next_up_skips_missing_episode_and_season_numbers(self):
+    def test_next_up_warns_about_missing_episode_and_season_numbers(self):
         current = media(25, season=4)
         next_existing = media(1, season=6, relative="Example/Season 6/Example S06E01.mkv")
         result = self.action([current, next_existing],
                              progress(current, position=120000, duration=120000, completed=True))
         self.assertEqual(result.next_file, next_existing)
         self.assertIn("Next up: Episode 1 of Season 6", result.status)
+        self.assertEqual(result.primary.warning, "Numbering jumps from Season 4 to Season 6.")
 
         first = media(4, season=1, relative="Example/Season 1/Example S01E04.mkv")
         later = media(6, season=1, relative="Example/Season 1/Example S01E06.mkv")
         result = self.action([first, later],
                              progress(first, position=120000, duration=120000, completed=True))
         self.assertEqual(result.next_file, later)
+        self.assertEqual(result.primary.warning, "Episode 5 is unavailable.")
+        self.assertIn(result.primary.warning, result.status)
+        self.assertIsNone(result.secondary[0].warning)
+
+    def test_duplicate_encodes_ranges_and_unavailable_files(self):
+        first = dict(media(1), episode_end_number=3)
+        duplicate = dict(media(1), inode=23)
+        fourth = dict(media(4), available=False)
+        sixth = media(6, relative="Example/Season 3/Alternative/E6.mkv")
+        files = [first, duplicate, media(2), fourth, sixth, media(7)]
+        result = self.action(files, progress(first, completed=True))
+        self.assertIs(result.next_file, sixth)
+        self.assertEqual(result.primary.warning, "Episodes 4–5 are unavailable.")
+        mid = self.action(files, progress(first))
+        self.assertIsNone(mid.primary.warning)
+        self.assertEqual(mid.secondary[-1].warning, result.primary.warning)
+        fourth["available"] = True
+        result = self.action(files, progress(first, completed=True))
+        self.assertIs(result.next_file, fourth)
+        self.assertIsNone(result.primary.warning)
 
     def test_arc_order_is_preserved_when_episode_numbers_restart(self):
         first = media(3, season=0, relative="Example/Arc 1/Episode 3.mkv")
@@ -185,6 +206,7 @@ class WatchStateTests(unittest.TestCase):
                              progress(first, position=120000, duration=120000, completed=True))
         self.assertEqual(result.next_file, following)
         self.assertIn("Next up: Episode 1 of Arc 2", result.status)
+        self.assertIsNone(result.primary.warning)
 
     def test_episode_numbers_win_over_misleading_filenames_within_a_unit(self):
         first = media(4, season=1, relative="Example/Season 1/z-renamed.mkv")

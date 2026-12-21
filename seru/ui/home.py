@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..presentation.cards import TitleCardData
 from ..presentation.watch_state import next_action
-from ..database.recommendations import home_pick
+from ..database.recommendations import home_pick, playable_on_side
 
 import weakref
 from pathlib import Path
@@ -148,6 +148,22 @@ def _weakly(method: Callable[..., object]) -> Callable[..., object]:
         return bound(*args) if bound is not None else False
 
     return handler
+
+
+def _identity(card):
+    return card["library_type"], card["title_key"]
+
+
+def _feature_index(cards, preferred):
+    return next((i for i, card in enumerate(cards) if _identity(card) == preferred), 0)
+
+
+def _same_tiles(widgets, cards):
+    """Playback state and index IDs may change without invalidating the artwork."""
+    fields = ("library_type", "title_key", "title", "artwork_path", "backdrop_path")
+    return len(widgets) == len(cards) and all(
+        all(widget.card.get(key) == card.get(key) for key in fields)
+        for widget, card in zip(widgets, cards))
 
 
 class PosterRow(Gtk.Box):
@@ -316,6 +332,9 @@ class HomePage(Gtk.ScrolledWindow):
         self._on_open_review = on_open_review
         self._session_state = session_state
         self._window_active = bool(window_active)
+        self._needs_reload = True
+        self._featured_identity = None
+        self._restore_positions = {}
         self._generation = 0
         self._requests = {}
         self._jobs = {}
@@ -476,6 +495,10 @@ class HomePage(Gtk.ScrolledWindow):
         controls.append(button)
         section.append(controls)
         self._pick_result = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        waiting = Gtk.Label(label="Finding a title…", height_request=PICK_POSTER_H, xalign=0)
+        waiting.add_css_class("dim-label")
+        self._placeholders["pick"] = waiting
+        self._pick_result.append(waiting)
         section.append(self._pick_result)
         self._roll_pick(keep_current=True)
         return section
@@ -495,26 +518,22 @@ class HomePage(Gtk.ScrolledWindow):
 
     def _roll_pick(self, *, keep_current: bool = False) -> None:
         previous = int(self._pick["anime_id"]) if self._pick else None
-        previous_identity = (str(self._pick["library_type"]), str(self._pick["title_key"])) if self._pick else None
+        previous_identity = _identity(self._pick) if self._pick else None
         library, side = self._pick_filter, self._pick_side
         history, use_favorites = tuple(self._pick_history), self._pick_use_favorites
         previous_reason = self._pick_reason
         snapshot, active = self._session_state, self._window_active
         def query(repository):
             card = repository.home_title_card(previous, side) if keep_current and previous is not None else None
-            if card and (str(card["library_type"]), str(card["title_key"])) != previous_identity:
+            if card and (_identity(card) != previous_identity or (library and card["library_type"] != library)):
                 card = None
-            unavailable = False
-            if card and not any(file.get('available') for file in
-                                repository.watch_state_data(*previous_identity)[0]):
+            if card and not playable_on_side(repository, card, side):
                 card = None
-                unavailable = True
             kept = card is not None
             reason, reset = previous_reason, False
             if card is None:
                 card, reason, reset = home_pick(repository, library, side, recent=history,
-                                                use_favorites=use_favorites,
-                                                prefer_available=unavailable)
+                                                use_favorites=use_favorites)
             facts = None
             action, watching = None, False
             if card:
@@ -529,12 +548,12 @@ class HomePage(Gtk.ScrolledWindow):
             if reset:
                 self._pick_history.clear()
             if self._pick and not kept:
-                self._pick_history.append((str(self._pick['library_type']), str(self._pick['title_key'])))
+                self._pick_history.append(_identity(self._pick))
             self._render_pick()
             self.set_playback_snapshot(self._session_state, window_active=self._window_active)
             if self._pick is None:
                 self._pick_result.set_visible(True)
-                self._pick_result.append(Gtk.Label(label="No titles match these filters", xalign=0))
+                self._pick_result.append(Gtk.Label(label="No playable titles match these filters", xalign=0))
         if self._pick_result is not None:
             self._load("pick", query, ready, self._pick_result)
 
@@ -656,6 +675,8 @@ class HomePage(Gtk.ScrolledWindow):
         self._pending.clear()
 
     def _load(self, key, query, ready, error_box):
+        if key in self._hidden_sections:
+            return
         generation = self._generation
         request = self._requests.get(key, 0) + 1
         self._requests[key] = request
@@ -670,6 +691,9 @@ class HomePage(Gtk.ScrolledWindow):
             if generation != self._generation or request != self._requests.get(key):
                 return
             self._pending.discard(key)
+            placeholder = self._placeholders.pop(key, None)
+            if placeholder is not None:
+                error_box.remove(placeholder)
             if error:
                 if key == "overview":
                     self.summary.set_label("Could not load the library summary. Use Refresh to retry.")
@@ -678,8 +702,12 @@ class HomePage(Gtk.ScrolledWindow):
                     label = Gtk.Label(label="Could not load this section. Use Refresh to retry.", xalign=0, wrap=True)
                     error_box.append(label)
                     self._errors[key] = label
+                if key == "continue":
+                    self.refresh_up_next()
             else:
                 ready(result)
+            if not self._pending and self._restore_positions:
+                self._restore_after_layout()
         self._jobs[key] = dashboard_task(self.database_path, query, done)
 
     def _continue_section(self, cards):
@@ -700,15 +728,17 @@ class HomePage(Gtk.ScrolledWindow):
 
         # Keep the pager in place for keyboard navigation. Only the featured
         # title and the tile it trades places with need a new layout.
-        self._featured_index = 0
+        self._featured_index = _feature_index(cards, self._featured_identity)
+        if self._featured_identity is not None:
+            self._featured_identity = _identity(cards[self._featured_index])
         self._feature = feature
         self._continue_row = row
         self._continue_widgets = []
         for index, card in enumerate(cards):
             widget = ContinueCard(card, callback, on_open=self._open_continue_title,
-                                  layout="feature" if index == 0 else "shelf")
+                                  layout="feature" if index == self._featured_index else "shelf")
             self._continue_widgets.append(widget)
-            if index == 0:
+            if index == self._featured_index:
                 feature.set_child(widget)
             else:
                 row.strip.append(widget)
@@ -726,7 +756,7 @@ class HomePage(Gtk.ScrolledWindow):
             dot.connect("clicked", select, index, False)
             self._feature_dots.append(dot)
             pager.append(dot)
-        self._feature_dots[0].add_css_class("current")
+        self._feature_dots[self._featured_index].add_css_class("current")
         for step, icon, label in ((-1, "go-previous", "Previous title"), (1, "go-next", "Next title")):
             button = Gtk.Button(icon_name=icon + "-symbolic", tooltip_text=label)
             button.add_css_class("circular")
@@ -743,6 +773,7 @@ class HomePage(Gtk.ScrolledWindow):
         if old == index:
             return
         self._featured_index = index
+        self._featured_identity = _identity(cards[index])
         self._feature_dots[old].remove_css_class("current")
         self._feature_dots[index].add_css_class("current")
         row = self._continue_row
@@ -768,21 +799,33 @@ class HomePage(Gtk.ScrolledWindow):
         slot = getattr(self, "_slots", {}).get("continue")
         if slot is None:
             return
+        if "continue" in self._hidden_sections:
+            self.refresh_up_next()
+            return
+
         def ready(cards):
             self._continue_cards = cards
-            while child := slot.get_first_child():
-                slot.remove(child)
-            self._continue_widgets = []
-            self._continue_row = self._feature = None
-            self._feature_dots = []
+            if cards and _same_tiles(self._continue_widgets, cards):
+                for widget, card in zip(self._continue_widgets, cards):
+                    widget.card = card
+            else:
+                self._remember_row("continue")
+                while child := slot.get_first_child():
+                    slot.remove(child)
+                self._continue_widgets = []
+                self._continue_row = self._feature = None
+                self._feature_dots = []
+                if cards:
+                    slot.append(self._continue_section(cards))
+                else:
+                    self._featured_identity = None
             slot.set_visible(bool(cards))
-            if cards:
-                slot.append(self._continue_section(cards))
             self._render_up_next()
+            self.refresh_up_next()
+
         snapshot, active = self._session_state, self._window_active
         self._load("continue", lambda repo: repo.continue_titles(
             7, session_state=snapshot, window_active=active), ready, slot)
-        self.refresh_up_next()
 
     def _remember_taste_playback(self, snapshot) -> bool:
         """Remember a live title so slow recommendation jobs cannot reinsert it."""
@@ -802,8 +845,9 @@ class HomePage(Gtk.ScrolledWindow):
 
     def _render_taste(self) -> None:
         slot = getattr(self, '_slots', {}).get('taste')
-        if slot is None:
+        if slot is None or "taste" in self._hidden_sections:
             return
+        self._remember_row("taste")
         while child := slot.get_first_child():
             slot.remove(child)
         matches = [match for match in self._taste_matches
@@ -811,6 +855,7 @@ class HomePage(Gtk.ScrolledWindow):
                    not in self._taste_played]
         slot.set_visible(bool(matches))
         if not matches:
+            self._restore_positions.pop("taste", None)
             return
         cards = [match['card'] for match in matches]
         row = PosterRow("Because You Ranked…", self)
@@ -822,27 +867,38 @@ class HomePage(Gtk.ScrolledWindow):
         row._update_arrows()
         row._refresh_arrows_after_layout()
         slot.append(row)
+        if not self._pending and self._restore_positions:
+            self._restore_after_layout()
 
     def refresh_up_next(self) -> None:
         slot = getattr(self, '_slots', {}).get('up_next')
         if slot is None:
             return
+        if "up_next" in self._hidden_sections or "continue" in self._pending:
+            return
+        continued = {_identity(card) for card in self._continue_cards}
         snapshot, active = self._session_state, self._window_active
         def ready(cards):
             self._up_next_cards = cards
             self._render_up_next()
         self._load('up_next', lambda repo: repo.up_next_titles(
-            session_state=snapshot, window_active=active), ready, slot)
+            session_state=snapshot, window_active=active, continued=continued), ready, slot)
 
     def _render_up_next(self) -> None:
         slot = getattr(self, '_slots', {}).get('up_next')
-        if slot is None:
+        if slot is None or "up_next" in self._hidden_sections:
             # Continue still needs live timestamps when Up Next is hidden.
             self.set_playback_snapshot(self._session_state, window_active=self._window_active)
             return
-        continued = {(card['library_type'], card['title_key']) for card in self._continue_cards}
-        cards = [card for card in self._up_next_cards
-                 if (card['library_type'], card['title_key']) not in continued]
+        continued = {_identity(card) for card in self._continue_cards}
+        cards = [card for card in self._up_next_cards if _identity(card) not in continued]
+        if _same_tiles(self._up_next_widgets, cards):
+            slot.set_visible(bool(cards) or "up_next" in self._errors)
+            for widget, card in zip(self._up_next_widgets, cards):
+                widget.card = card
+            self.set_playback_snapshot(self._session_state, window_active=self._window_active)
+            return
+        self._remember_row("up_next")
         while child := slot.get_first_child():
             slot.remove(child)
         self._up_next_widgets = []
@@ -857,8 +913,90 @@ class HomePage(Gtk.ScrolledWindow):
             slot.append(row)
         self.set_playback_snapshot(self._session_state, window_active=self._window_active)
 
+    def _load_status(self):
+        status = self._sections_anchor
+        location = self.location_id
+        def status_ready(counts):
+            while child := status.get_first_child():
+                status.remove(child)
+            unwatched, review = counts
+            if unwatched and self._on_open_unwatched:
+                library = LIBRARY_LABELS.get(location, LIBRARY_LABELS['anime'])
+                button = Gtk.Button(label=home_unwatched_status(unwatched, library))
+                button.connect('clicked', lambda *_: self._on_open_unwatched())
+                status.append(button)
+            if review and self._on_open_review:
+                button = Gtk.Button(label=home_review_status(review))
+                button.connect('clicked', lambda *_: self._on_open_review())
+                status.append(button)
+            status.set_visible(status.get_first_child() is not None)
+        self._load('status', lambda repo: repo.home_status_counts(location), status_ready, self.content)
+
+    def invalidate(self):
+        """Apply scan changes the next time Home opens without interrupting the current view."""
+        self._needs_reload = True
+
+    def revisit(self, location):
+        """Returning from a title only changes playback, picks and the library shortcut."""
+        changed = location != self.location_id
+        self.location_id = location
+        if self._needs_reload or self._errors:
+            self.reload()
+            return
+        if changed:
+            self._load_status()
+        self.refresh_continue()
+        if self._pick_result is not None and "pick" not in self._pending:
+            self._roll_pick(keep_current=True)
+
+    def _row(self, key):
+        if key == "continue":
+            return self._continue_row
+        child = self._slots[key].get_first_child()
+        return child if isinstance(child, PosterRow) else None
+
+    def _remember_row(self, key):
+        row = self._row(key)
+        if row is not None:
+            position = row.scroller.get_hadjustment().get_value()
+            if position > 0:
+                self._restore_positions[key] = position
+
+    def _restore_after_layout(self):
+        # GTK updates scroll bounds after allocation. Respect any new user scroll.
+        generation = self._generation
+        positions = self._restore_positions
+        allocated = False
+        def tick(*_args):
+            nonlocal allocated
+            if generation != self._generation or positions is not self._restore_positions:
+                return GLib.SOURCE_REMOVE
+            if not allocated:
+                allocated = True
+                return GLib.SOURCE_CONTINUE
+            for key, position in positions.items():
+                if key == "page":
+                    adjustment = self.get_vadjustment()
+                elif (row := self._row(key)) is not None:
+                    adjustment = row.scroller.get_hadjustment()
+                else:
+                    continue
+                if adjustment.get_value() == 0:
+                    adjustment.set_value(position)
+            self._restore_positions = {}
+            return GLib.SOURCE_REMOVE
+        self.add_tick_callback(tick)
+
     def reload(self) -> None:
+        for key in getattr(self, "_slots", {}):
+            self._remember_row(key)
+        position = self.get_vadjustment().get_value()
+        if position > 0:
+            self._restore_positions["page"] = position
+            # Start from a known baseline instead of an intermediate layout's clamped value.
+            self.get_vadjustment().set_value(0)
         self.stop()
+        self._needs_reload = False
         self._clear()
         self._errors.clear()
         name = (self.display_name or "").strip()
@@ -883,19 +1021,10 @@ class HomePage(Gtk.ScrolledWindow):
         status.set_visible(False)
         self.content.append(status)
         self._sections_anchor = status
-        location = self.location_id
-        def status_ready(counts):
-            unwatched, review = counts
-            if unwatched and self._on_open_unwatched:
-                library = LIBRARY_LABELS.get(location, LIBRARY_LABELS['anime'])
-                button = Gtk.Button(label=home_unwatched_status(unwatched, library))
-                button.connect('clicked', lambda *_: self._on_open_unwatched())
-                status.append(button)
-            if review and self._on_open_review:
-                button = Gtk.Button(label=home_review_status(review))
-                button.connect('clicked', lambda *_: self._on_open_review())
-                status.append(button)
-            status.set_visible(status.get_first_child() is not None)
+        self._placeholders = {}
+        self._recent_row = self._pick_result = self._pick_play_button = None
+        self._continue_row = self._feature = None
+        self._feature_dots = []
         self._slots = {}
         self._section_containers = {}
         self._taste_matches = []
@@ -919,15 +1048,23 @@ class HomePage(Gtk.ScrolledWindow):
             if not overview['titles']:
                 self.summary.set_label("All titles: 0. Choose a library folder in Settings to get started.")
         self._load("overview", lambda repo: repo.home_overview(), overview_ready, self.content)
-        self._load('status', lambda repo: repo.home_status_counts(location), status_ready, self.content)
+        self._load_status()
+        if "continue" not in hidden:
+            waiting = Gtk.Label(label="Loading Continue…", height_request=302)
+            waiting.add_css_class("dim-label")
+            self._placeholders["continue"] = waiting
+            self._slots["continue"].append(waiting)
+            self._slots["continue"].set_visible(True)
         self.refresh_continue()
-        recent = self._recent_section(list(LIBRARY_TYPES), [])
-        self._slots['recent'].append(recent)
-        self._slots['recent'].set_visible(True)
-        recent.set_note("Loading…")
-        self._on_recent_filter_changed(self._recent_filter)
-        self._slots['pick'].append(self._pick_section(list(LIBRARY_TYPES)))
-        self._slots['pick'].set_visible(True)
+        if "recent" not in hidden:
+            recent = self._recent_section(list(LIBRARY_TYPES), [])
+            self._slots['recent'].append(recent)
+            self._slots['recent'].set_visible(True)
+            recent.set_note("Loading…")
+            self._on_recent_filter_changed(self._recent_filter)
+        if "pick" not in hidden:
+            self._slots['pick'].append(self._pick_section(list(LIBRARY_TYPES)))
+            self._slots['pick'].set_visible(True)
         def favorites_ready(result):
             cards, waiting = result
             if cards:
@@ -944,7 +1081,7 @@ class HomePage(Gtk.ScrolledWindow):
         def taste_ready(matches):
             self._taste_matches = matches
             self._render_taste()
-        self._load('taste', lambda repo: repo.home_ranked_recommendations(),
+        self._load('taste', lambda repo: repo.home_playable_matches(),
                    taste_ready, self._slots['taste'])
 
     def _pick_from_header(self, _button):
@@ -962,8 +1099,9 @@ class HomePage(Gtk.ScrolledWindow):
     def _save_home_sections(self, order: list[str], hidden: set[str]) -> None:
         self.settings.set_home_sections(order, hidden)
         order, hidden = self.settings.home_sections()
-        self._hidden_sections = hidden
-        self.pick_shortcut.set_visible("pick" not in hidden)
+        if hidden != self._hidden_sections:
+            self.reload()
+            return
         previous = self._sections_anchor
         for key in order:
             section = self._section_containers[key]

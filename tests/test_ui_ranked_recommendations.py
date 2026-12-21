@@ -50,7 +50,7 @@ class RankedRecommendationUiTests(unittest.TestCase):
         card['collection'] = 'downloads'
         match = {'card': card, 'matched_favorite': 'Seed Title', 'matched_rank': 1, 'score': 2}
         openings = []
-        with patch.object(LibraryRepository, 'home_ranked_recommendations', return_value=[match], create=True):
+        with patch.object(LibraryRepository, 'home_playable_matches', return_value=[match], create=True):
             page = HomePage(self.fixture.database, on_open_title=lambda *args: openings.append(args))
             self.pages.append(page)
             page.reload()
@@ -63,7 +63,7 @@ class RankedRecommendationUiTests(unittest.TestCase):
                           if isinstance(w, Gtk.Button) and w.has_css_class('poster-card'))
             button.emit('clicked')
             self.assertEqual(openings, [(title, 'downloads')])
-        with patch.object(LibraryRepository, 'home_ranked_recommendations', return_value=[], create=True):
+        with patch.object(LibraryRepository, 'home_playable_matches', return_value=[], create=True):
             page.reload()
             self.wait(lambda: not page._pending)
             self.assertFalse(page._slots['taste'].get_visible())
@@ -75,7 +75,7 @@ class RankedRecommendationUiTests(unittest.TestCase):
         def slow(_repository):
             gate.wait(5)
             return []
-        with patch.object(LibraryRepository, 'home_ranked_recommendations', new=slow, create=True):
+        with patch.object(LibraryRepository, 'home_playable_matches', new=slow, create=True):
             page = HomePage(self.fixture.database)
             self.pages.append(page)
             try:
@@ -92,7 +92,7 @@ class RankedRecommendationUiTests(unittest.TestCase):
         cards = [self.fixture.repo.home_title_card(title) for title in (first, second)]
         matches = [{'card': card, 'matched_favorite': 'Favorite', 'matched_rank': 1, 'score': 1}
                    for card in cards]
-        with patch.object(LibraryRepository, 'home_ranked_recommendations', return_value=matches, create=True):
+        with patch.object(LibraryRepository, 'home_playable_matches', return_value=matches, create=True):
             page = HomePage(self.fixture.database)
             self.pages.append(page)
             page.reload()
@@ -117,7 +117,7 @@ class RankedRecommendationUiTests(unittest.TestCase):
         def slow(_repository):
             gate.wait(5)
             return [match]
-        with patch.object(LibraryRepository, 'home_ranked_recommendations', new=slow, create=True):
+        with patch.object(LibraryRepository, 'home_playable_matches', new=slow, create=True):
             page = HomePage(self.fixture.database)
             self.pages.append(page)
             try:

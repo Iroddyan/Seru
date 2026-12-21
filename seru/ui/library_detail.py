@@ -1346,6 +1346,23 @@ class AnimeDetailPage(Gtk.Box, DetailHeroMixin):
     def _perform_playback_action(self, action) -> None:
         if action.file is None:
             return
+        if action.warning:
+            identity = self.watching_identity
+            dialog = Adw.AlertDialog.new("Skip missing episodes?", f"{action.warning}\n{action.label}?")
+            dialog.add_response("cancel", "Cancel")
+            dialog.add_response("play", "Play anyway")
+            dialog.set_close_response("cancel")
+            dialog.set_default_response("cancel")
+
+            def respond(_dialog, response):
+                current = self._next_action
+                if (response == "play" and self.watching_identity == identity and current
+                        and action in (current.primary, *current.secondary)):
+                    self._play_file(action.file)
+
+            dialog.connect("response", respond)
+            dialog.present(self)
+            return
         resume_ms = 0
         if action.kind in {"continue", "resume"}:
             title = {"identity": self.watching_identity}

@@ -173,6 +173,11 @@ class ProgressRepositoryMixin:
         result['completed'] = bool(result['completed'])
         return result
 
+    def _indexed_file_available(self, file: dict) -> bool:
+        token = self._watching_token(file)
+        return token is not None and token == tuple(
+            file[name] for name in ('device_id', 'inode', 'file_size', 'modified_ns'))
+
     def watch_state_data(self, library_type: str, title_key: str, *,
                          verify_files: bool = True) -> tuple[list[dict], dict | None]:
         """Return watch-state inputs; verify each path when called from a worker thread."""
@@ -180,9 +185,7 @@ class ProgressRepositoryMixin:
         for file in files:
             file['is_movie'] = file['item_kind'] == 'movie'
             if verify_files:
-                token = self._watching_token(file)
-                indexed = tuple(file[name] for name in ('device_id', 'inode', 'file_size', 'modified_ns'))
-                file['available'] = token is not None and token == indexed
+                file['available'] = self._indexed_file_available(file)
             else:
                 # Detail pages already verify the selected item at launch. Avoid walking
                 # every episode on GTK's main thread just to draw the title header.
@@ -243,18 +246,15 @@ class ProgressRepositoryMixin:
         return result
 
     def up_next_titles(self, limit: int = 12, *, session_state: object | None = None,
-                       window_active: bool = True, continue_limit: int = 7) -> list[dict]:
-        """Return available Watching titles ready to start, excluding Continue.
-
-        Resolve membership through the same file-identity rules as Watching. Continue
-        is evaluated independently so this query can run in its own worker; callers
-        should also reconcile against the displayed Continue cards when both finish.
-        """
+                       window_active: bool = True, continue_limit: int = 7,
+                       continued: set[tuple[str, str]] | None = None) -> list[dict]:
+        """Exclude the actual Continue shelf when supplied, or resolve it for standalone callers."""
         if limit <= 0:
             return []
-        continued = {(card['library_type'], card['title_key']) for card in
-                     self.continue_titles(continue_limit, session_state=session_state,
-                                          window_active=window_active)}
+        if continued is None:
+            continued = {(card['library_type'], card['title_key']) for card in
+                         self.continue_titles(continue_limit, session_state=session_state,
+                                              window_active=window_active)}
         result = []
         seen = set(continued)
         for entry in self.watching_entries():

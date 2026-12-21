@@ -20,6 +20,7 @@ class Action:
     kind: str
     label: str
     file: Mapping[str, object] | None = None
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class NextAction:
     next_file: Mapping[str, object] | None = None
     current_label: str | None = None
     progress_matches_current: bool = False
+    next_label: str | None = None
 
 
 def _value(source: object, name: str, default=None):
@@ -114,10 +116,46 @@ def _sort_key(file: Mapping[str, object]):
             int(file.get("episode_end_number") or 0), natural_path)
 
 
-def _watch_state(files: Sequence[Mapping[str, object]], progress: Mapping[str, object] | None):
+def _following_episode(files, current, units):
+    """Prefer episode order within a story unit, even across folders or encodes."""
+    unit = units[id(current)]
+    index = next(i for i, file in enumerate(files) if file is current)
+    following = files[index + 1:]
+    number = current.get("episode_number")
+    if unit is None or number is None:
+        return next(iter(following), None)
+    end = current.get("episode_end_number") or number
+    same = [f for f in files if units[id(f)] == unit and (f.get("episode_number") or 0) > end]
+    if same:
+        return min(same, key=lambda f: f["episode_number"])
+    return next((f for f in following if units[id(f)] != unit or f.get("episode_number") is None), None)
+
+
+def _gap_warning(current, following, units):
+    """Never infer a missing episode across a change of season, cour or named arc."""
+    first, second = units[id(current)], units[id(following)]
+    if not first or not second:
+        return None
+    if first != second:
+        # A skipped numbered unit is knowable even without a season episode count.
+        left = re.fullmatch(r"(Season|Cour) (\d+)", first)
+        right = re.fullmatch(r"(Season|Cour) (\d+)", second)
+        if left and right and left[1] == right[1] and int(right[2]) > int(left[2]) + 1:
+            return f"Numbering jumps from {first} to {second}."
+        return None
+    end = current.get("episode_end_number") or current.get("episode_number")
+    start = following.get("episode_number")
+    if not end or not start or start <= end + 1:
+        return None
+    if start == end + 2:
+        return f"Episode {end + 1} is unavailable."
+    return f"Episodes {end + 1}–{start - 1} are unavailable."
+
+
+def _watch_state(files: Sequence[Mapping[str, object]], progress: Mapping[str, object] | None,
+                 unit_labels: Mapping[int, str | None]):
     if not files:
         return "Unwatched", ""
-    unit_labels = {id(file): label for file, label in zip(files, episode_unit_labels(files))}
     states = {id(file): effective_file_state(file, progress) for file in files}
     values = set(states.values())
     if values == {"watched"}:
@@ -196,7 +234,7 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
     files = tuple(file for file in files if file.get("available", True))
     units = {id(file): label for file, label in zip(files, episode_unit_labels(files))}
     files = tuple(sorted(files, key=_sort_key))
-    watch_state, watch_detail = _watch_state(files, progress)
+    watch_state, watch_detail = _watch_state(files, progress, units)
     identity = _identity(title)
 
     session_title = _value(session_state, "title_ref")
@@ -247,21 +285,22 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
         position is not None and duration and int(duration) > 0
         and int(position) / int(duration) >= COMPLETE_FRACTION)
     current_label = _episode_label(current, units.get(id(current)))
-    ordered = list(files)
-    current_index = next((index for index, file in enumerate(ordered) if file is current), -1)
-    following = ordered[current_index + 1] if 0 <= current_index + 1 < len(ordered) else None
+    following = _following_episode(files, current, units)
+    following_label = _episode_label(following, units[id(following)]) if following is not None else None
+    warning = _gap_warning(current, following, units) if following is not None else None
     if complete:
         status = f"Finished {current_label}"
         if current.get("item_kind") == "movie" or current.get("is_movie"):
             return NextAction("finished", watch_state, watch_detail, status,
                               Action("replay", "Replay", current), (), current, None, current_label, True)
         if following is not None:
-            following_label = _episode_label(following, units.get(id(following)))
             status += f", Next up: {following_label}"
+            if warning:
+                status += f" · {warning}"
             return NextAction("finished_next", watch_state, watch_detail, status,
-                              Action("play_next", f"Play {following_label}", following),
+                              Action("play_next", f"Play {following_label}", following, warning),
                               (Action("replay", f"Replay {current_label}", current),),
-                              current, following, current_label, True)
+                              current, following, current_label, True, following_label)
         return NextAction("finished", watch_state, watch_detail, status,
                           Action("replay_start", "Replay from start", first), (), current,
                           None, current_label, True)
@@ -271,11 +310,11 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
         status = f"Last played was {item}"
         secondary = [Action("start_over", "Start Over", current)]
         if following is not None and current.get("item_kind") != "movie" and not current.get("is_movie"):
-            secondary.append(Action("play_next", "Jump to next episode", following))
+            secondary.append(Action("play_next", "Jump to next episode", following, warning))
         movie = current.get("item_kind") == "movie" or current.get("is_movie")
         return NextAction("continue", watch_state, watch_detail, status,
                           Action("resume" if movie else "continue", "Resume" if movie else "Continue", current),
-                          tuple(secondary), current, following, current_label, True)
+                          tuple(secondary), current, following, current_label, True, following_label)
 
     primary = _play_action(first, target, units) if first else None
     current_label = _episode_label(current, units.get(id(current))) if current is not None else None

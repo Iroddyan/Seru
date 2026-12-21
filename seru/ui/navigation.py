@@ -488,11 +488,15 @@ class NavigationMixin:
 
 
     def show_home(self) -> None:
+        returning = self.active_view == "home" and self.stack.get_visible_child_name() == "detail"
         self.active_view = "home"
         self._select_navigation("home")
         self.search.set_visible(True)
-        self.home_page.location_id = self.library_type
-        self.home_page.reload()
+        if returning:
+            self.home_page.revisit(self.library_type)
+        else:
+            self.home_page.location_id = self.library_type
+            self.home_page.reload()
         self.stack.set_visible_child_name("home")
 
 
