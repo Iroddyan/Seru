@@ -201,13 +201,15 @@ class BackgroundScanInterfaceTests(unittest.TestCase):
             self.window.refresh_view_button.emit("clicked")
         refresh.assert_called_once_with(self.title_id, self.window.detail_page.folder_filter)
         self.assertEqual(self.window.stack.get_visible_child_name(), "detail")
-        self.assertFalse(self.window.refresh_view_button.get_visible())
+        self.assertTrue(self.window.refresh_view_button.get_visible())
+        self.assertFalse(self.window.refresh_view_button.get_sensitive())
 
     def test_refresh_offer_clears_when_leaving_the_page(self):
         self.run_delayed_scan(lambda: self.window.show_title(self.title_id))
         self.assertTrue(self.window.refresh_view_button.get_visible())
         self.window.show_library()
-        self.assertFalse(self.window.refresh_view_button.get_visible())
+        self.assertTrue(self.window.refresh_view_button.get_visible())
+        self.assertFalse(self.window.refresh_view_button.get_sensitive())
 
     def test_details_update_does_not_rebuild_the_open_page(self):
         self.window.show_home()

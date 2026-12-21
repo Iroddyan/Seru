@@ -25,6 +25,7 @@ from .migrations import (
     transfer_legacy_user_data,
 )
 from .schema import INDEX_FILE_DATES_SCHEMA_SQL, INDEX_SCHEMA_VERSION, USER_SCHEMA_VERSION
+from ..media.ffprobe import MediaMetadata
 from ..metadata.titles import preferred_display_title
 from ..metadata.genre_aliases import canonical_genre, genre_key, normalize_genres
 from ..metadata.canon_runs import canon_run
@@ -1618,8 +1619,8 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                  COALESCE(SUM(m.file_size),0) AS size,
                  COALESCE(SUM(CASE WHEN ({_CARD_KIND_SQL})='series' THEN m.file_size END),0) AS series_size,
                  COALESCE(SUM(CASE WHEN ({_CARD_KIND_SQL})='movie' THEN m.file_size END),0) AS movie_size,
-                 COALESCE(SUM(m.duration_seconds),0) AS seconds,
-                 COUNT(m.duration_seconds) AS timed_files,COUNT(m.media_file_id) AS files
+                 COALESCE(SUM(m.duration_seconds) FILTER (WHERE m.duration_seconds>0),0) AS seconds,
+                 COUNT(*) FILTER (WHERE m.duration_seconds>0) AS timed_files,COUNT(m.media_file_id) AS files
                  {self._FILE_TITLE_JOIN} WHERE {side_sql}"""
         ).fetchone()
         return {key: int(row[key] or 0) for key in row.keys()}
@@ -1693,7 +1694,7 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
                        m.file_size,m.modified_ns,COALESCE(m.episode_id,m.movie_id) AS episode_id,
                        {_UNWATCHED_SQL} AS unwatched
                 {self._FILE_TITLE_JOIN} JOIN library_locations l ON l.location_id=m.location_id
-                WHERE m.duration_seconds IS NULL
+                WHERE m.duration_seconds IS NULL OR m.duration_seconds<=0
                 ORDER BY t.display_title COLLATE NOCASE,m.location_id,m.relative_path
                 LIMIT ? OFFSET ?""", (limit, offset))]
 
@@ -1705,6 +1706,40 @@ class LibraryRepository(TitleTransferRepositoryMixin, ProgressRepositoryMixin,
             if all(file[key] == entry[key] for key in keys):
                 return file
         return None
+
+    def statistics_file_path(self, entry: dict) -> Path:
+        """Validate the listed file against both the current index and the disk."""
+        current = self.resolve_statistics_file(entry)
+        if current is None or current["media_file_id"] != entry["media_file_id"]:
+            raise ValueError("The index changed. Refresh Statistics and try again.")
+        expected = tuple(entry[k] for k in ("device_id", "inode", "file_size", "modified_ns"))
+        root = Path(entry["root_path"])
+        path = root / entry["relative_path"]
+        if not path.resolve().is_relative_to(root.resolve()) or self._watching_token(current) != expected:
+            raise ValueError("File unavailable or changed. Check the drive and rescan the library.")
+        return path
+
+    def save_statistics_probe(self, entry: dict, metadata: MediaMetadata) -> None:
+        """Write one fresh measurement without replacing a concurrent scan or progress."""
+        seconds = metadata.duration_seconds
+        if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("No usable duration found. The file is still listed.")
+        self.statistics_file_path(entry)
+        with self.connection:
+            updated = self.connection.execute(
+                """UPDATE media_files SET duration_seconds=?, video_codec=COALESCE(?,video_codec),
+                          audio_codec=COALESCE(?,audio_codec), width=COALESCE(?,width),
+                          height=COALESCE(?,height), probe_status='ok', probe_error=NULL
+                   WHERE media_file_id=? AND location_id=? AND relative_path=?
+                     AND device_id=? AND inode=? AND file_size=? AND modified_ns=?
+                     AND (duration_seconds IS NULL OR duration_seconds<=0)
+                     AND EXISTS (SELECT 1 FROM library_locations l
+                                 WHERE l.location_id=media_files.location_id AND l.root_path=?)""",
+                (seconds, metadata.video_codec, metadata.audio_codec, metadata.width, metadata.height,
+                 entry["media_file_id"], entry["location_id"], entry["relative_path"], entry["device_id"],
+                 entry["inode"], entry["file_size"], entry["modified_ns"], entry["root_path"]))
+            if updated.rowcount != 1:
+                raise ValueError("The index changed. Refresh Statistics and try again.")
 
     def statistics_dashboard(self) -> dict[str, object]:
         """All-library statistics, independent of the last sidebar selection."""

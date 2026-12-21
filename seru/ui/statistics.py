@@ -1,20 +1,23 @@
 """All-library Statistics. Indexed media and whole-drive snapshots have separate scopes."""
 from datetime import date, datetime
 from functools import partial
+from pathlib import Path
+import subprocess
 
 from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
+from ..media.ffprobe import probe_media
 from ..presentation.cards import TitleCardData, format_size
 from .continue_card import ROW_ART
 from .dashboard_tasks import dashboard_task
 from .home import PosterRow, _install_home_css
 from .library_cards import attach_watching_menu, personal_rank_link, poster_picture
-from .library_gi import Adw, Gtk, Pango
+from .library_gi import Adw, Gio, GLib, Gtk, Pango
 from .library_style import install_detail_css
 from .page_header import PageHeader
 from .statistics_storage import StorageSection
 from .watching import watching_groups, watching_task
 from .statistics_widgets import (Trend, column, draw_ring, grid, install_statistics_css,
-                                 label, meter, month_window, percent, section, switch)
+                                 label, meter, month_ranges, percent, section, switch)
 
 
 def watching_counts(repo, snapshot):
@@ -159,12 +162,27 @@ def _duration_note(total, measured):
     return f"Duration missing for {missing:,} file{'s' if missing != 1 else ''}"
 
 
+def reanalyze_file(repo, entry):
+    """Run a fresh probe in the dashboard worker, outside any write transaction."""
+    path = repo.statistics_file_path(entry)
+    try:
+        metadata = probe_media(path)
+    except FileNotFoundError as error:
+        raise ValueError("Install ffprobe to analyze this file.") from error
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("Analysis timed out. The file is still listed.") from error
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        raise ValueError("Could not read the media details. The file is still listed.") from error
+    repo.save_statistics_probe(entry, metadata)
+
+
 class StatisticsPage(Gtk.ScrolledWindow):
+    DURATION_PAGE_SIZE = 20
     TABS = ("Overview", "Video quality", "Storage")
 
     def __init__(self, database_path, on_open_title=None, on_open_personal_favorites=None,
                  settings: Settings | None = None, *, on_open_watching=None, playback_snapshot=None,
-                 on_play_file=None):
+                 on_play_file=None, on_scan_state=None, on_notice=None):
         super().__init__(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         _install_home_css()
         install_detail_css()
@@ -184,7 +202,14 @@ class StatisticsPage(Gtk.ScrolledWindow):
         self.storage_section = None
         self.month_range = "12 mo"
         self._on_play_file = on_play_file
+        self._on_scan_state = on_scan_state
         self._files_job = None
+        self._notice = on_notice or (lambda *_: None)
+        self._analyzing = set()
+        self._analysis_buttons = {}
+        self._duration_expanded = False
+        self._duration_offset = 0
+        self._closed = False
         self.content = column(18)
         self.content.set_margin_top(18)
         self.content.set_margin_bottom(24)
@@ -222,6 +247,7 @@ class StatisticsPage(Gtk.ScrolledWindow):
             self._watching_job.cancel()
 
     def stop(self):
+        self._closed = True
         self._cancel_queries()
         if self.storage_section:
             self.storage_section.stop()
@@ -231,7 +257,8 @@ class StatisticsPage(Gtk.ScrolledWindow):
             self.storage_section.stop()
             self.storage_section = None
         if self.storage_section is None:
-            self.storage_section = StorageSection(self.database_path, self.settings, self._open_storage)
+            self.storage_section = StorageSection(
+                self.database_path, self.settings, self._open_storage, self._on_scan_state)
         return self.storage_section
 
     def archive_changed(self):
@@ -239,6 +266,7 @@ class StatisticsPage(Gtk.ScrolledWindow):
         self._storage_for_root().load(force=True)
 
     def reload(self):
+        self._analysis_buttons.clear()
         self._cancel_queries()
         for pane in (self.overview, self.quality, self.storage):
             while child := pane.get_first_child():
@@ -320,13 +348,17 @@ class StatisticsPage(Gtk.ScrolledWindow):
         box = column(9, "stats-panel")
         readout = label("", "stats-link")
         self.trend = Trend(readout)
+        choices = month_ranges(months, date.today())
+        if self.month_range not in choices:
+            self.month_range = next(reversed(choices), "12 mo")
 
         def change(period):
             self.month_range = period
-            values = month_window(months, int(period.split()[0]), date.today())
+            values = choices.get(period, [])
             self.trend.set_data(values, lambda n: f"{n:,} title{'s' if n != 1 else ''}")
 
-        box.append(section("Titles added", switch(("3 mo", "6 mo", "12 mo"), self.month_range, change)))
+        selector = switch(choices, self.month_range, change) if len(choices) > 1 else None
+        box.append(section("Titles added", selector))
         box.append(label("By month first indexed", "stats-note"))
         box.append(self.trend)
         box.append(readout)
@@ -422,14 +454,20 @@ class StatisticsPage(Gtk.ScrolledWindow):
         expander.add_css_class("stats-panel")
 
         def expanded(widget, *_):
-            if widget.get_expanded() and not listing.get_first_child():
-                self._duration_page(listing, 0)
+            self._duration_expanded = widget.get_expanded()
+            if self._duration_expanded and not listing.get_first_child():
+                size = self.DURATION_PAGE_SIZE
+                last_page = ((total - measured - 1) // size) * size
+                self._duration_page(listing, min(self._duration_offset, last_page))
 
         expander.connect("notify::expanded", expanded)
         self.quality.append(expander)
+        expander.set_expanded(self._duration_expanded)
 
     def _duration_page(self, listing, offset):
-        page_size = 20
+        page_size = self.DURATION_PAGE_SIZE
+        self._duration_offset = offset
+        self._analysis_buttons.clear()
         generation = self._generation
         while child := listing.get_first_child():
             listing.remove(child)
@@ -452,6 +490,16 @@ class StatisticsPage(Gtk.ScrolledWindow):
                 name = f"{LIBRARY_LABELS[file['library_type']]} · {side} · {file['relative_path']}"
                 row = Gtk.Box(spacing=10)
                 row.append(label(name, expand=True))
+                analyze = Gtk.Button(valign=Gtk.Align.CENTER)
+                analyze.update_property([Gtk.AccessibleProperty.LABEL], [f"Re-analyze {name}"])
+                analyze.connect("clicked", lambda _, item=file: self._reanalyze(item))
+                self._analysis_buttons[file["media_file_id"]] = analyze
+                self._update_analysis_button(file["media_file_id"])
+                row.append(analyze)
+                folder = Gtk.Button(label="Show in Folder", valign=Gtk.Align.CENTER)
+                folder.update_property([Gtk.AccessibleProperty.LABEL], [f"Show {name} in folder"])
+                folder.connect("clicked", lambda _, item=file: self._show_in_folder(item))
+                row.append(folder)
                 play = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text=f"Play {name}",
                                   sensitive=self._on_play_file is not None, valign=Gtk.Align.CENTER)
                 play.update_property([Gtk.AccessibleProperty.LABEL], [f"Play {name}"])
@@ -468,6 +516,51 @@ class StatisticsPage(Gtk.ScrolledWindow):
 
         self._files_job = dashboard_task(
             self.database_path, lambda repo: repo.missing_duration_files(offset, page_size + 1), loaded)
+
+    def _update_analysis_button(self, key):
+        button = self._analysis_buttons.get(key)
+        if button is not None:
+            busy = key in self._analyzing
+            button.set_label("Analyzing…" if busy else "Re-analyze")
+            button.set_sensitive(not busy)
+
+    def _reanalyze(self, entry):
+        key = entry["media_file_id"]
+        if key in self._analyzing:
+            return
+        self._analyzing.add(key)
+        self._update_analysis_button(key)
+
+        def finished(_, error):
+            self._analyzing.discard(key)
+            if self._closed:
+                return
+            self._update_analysis_button(key)
+            name = Path(entry["relative_path"]).name
+            self._notice(f"{name} — {error or 'Duration updated'}")
+            if not error:
+                self.reload()
+
+        dashboard_task(self.database_path, lambda repo: reanalyze_file(repo, entry), finished)
+
+    def _show_in_folder(self, entry):
+        def opened(launcher, result):
+            try:
+                launcher.open_containing_folder_finish(result)
+            except GLib.Error:
+                if not self._closed:
+                    self._notice("Could not open the containing folder.")
+
+        def ready(path, error):
+            if self._closed:
+                return
+            if error:
+                self._notice(error)
+                return
+            launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(str(path)))
+            launcher.open_containing_folder(self.get_root(), None, opened)
+
+        dashboard_task(self.database_path, lambda repo: repo.statistics_file_path(entry), ready)
 
     def _render_watching(self, counts):
         callback = self._on_open_watching

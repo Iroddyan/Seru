@@ -132,7 +132,7 @@ class StorageHistoryCalculationTests(unittest.TestCase):
         self.assertTrue(snapshot_is_stale([recent], "/other", now))
         self.assertEqual(deltas_for_top_level([recent], ROOT, 30, now), {})
         self.assertEqual(sparkline_values([recent], 30, now), [10])
-        self.assertTrue(last_scanned_label(recent["taken_at"]).startswith("Last scanned "))
+        self.assertTrue(last_scanned_label(recent["taken_at"]).startswith("Storage scanned · "))
 
 
 if __name__ == "__main__":

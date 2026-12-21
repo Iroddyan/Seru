@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v9.8** (Commit-098).
+Current version: **v9.9** (Commit-099).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-099** keeps Refresh and Library Activity in fixed header positions. On Storage, Refresh rescans Theatre. The chart leaves space around the steps and shows the net change for the selected period. Library and storage scan times are labeled separately. Titles added hides redundant ranges. Under Video quality, expand the missing-duration count and choose **Re-analyze**, **Show in Folder** or **Play** for an individual file.
 
 **Commit-098** gives Anime, TV Shows, Movies and Cartoons their own sidebar symbols. The existing labels, order and library selections stay the same.
 
@@ -20,7 +22,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 **Commit-093** separates Statistics into Overview, Video quality and Storage. Overview shows title counts, measured runtime, monthly growth, indexed sizes, the largest titles and shortcuts to Watching. Select a library beside the ring to see its Watched and Unwatched sizes. Select it again to return to the total. Video quality pairs counts with percentages, including unknown files.
 
-Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The Change column covers all visible folders and uses the actual interval between scans. **Rescan storage** refreshes the snapshot in the background, and Cancel keeps the last complete result.
+Storage covers the whole Theatre folder, including non-media files. Compare Theatre and Archive over 7, 30 or 90 days. Archive is part of Theatre. Select a chart point or use the arrow keys to inspect it. Expand the folder tree to see parent shares, sizes and file counts. The Change column covers all visible folders and uses the actual interval between scans. On Storage, the title bar refresh button rescans Theatre in the background. Cancel keeps the last complete result.
 
 **Commit-092** brings a featured playback carousel to Home and adds tabs and grid/list views to Watching. The app still uses the shared search field and the existing title and Celluloid playback paths. The new layouts were checked on an isolated GTK display with fixture artwork. Live desktop playback remains unverified.
 

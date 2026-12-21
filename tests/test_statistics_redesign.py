@@ -30,7 +30,8 @@ class StatisticsTests(unittest.TestCase):
         base = 1700 * 1024**3
         points = [(str(i), base + i * 1024**2) for i in range(90)]
         Trend.set_data(trend, points, times=[i * 86400 for i in range(90)])
-        self.assertEqual(trend.scale, (base, points[-1][1]))
+        self.assertLess(trend.scale[0], base)
+        self.assertGreater(trend.scale[1], points[-1][1])
         self.assertEqual((trend.offsets[0], trend.offsets[-1]), (0, 1))
         self.assertEqual(len(set(trend.offsets)), 90)
 
@@ -46,7 +47,7 @@ class StatisticsTests(unittest.TestCase):
     def test_trend_uses_elapsed_time_and_supports_a_flat_series(self):
         trend = Mock()
         Trend.set_data(trend, [("a", 42), ("b", 42), ("c", 42)], times=[4, 5, 14])
-        self.assertEqual(trend.scale, (42, 42))
+        self.assertEqual(sum(trend.scale) / 2, 42)
         self.assertEqual(trend.offsets, [0, .1, 1])
         trend.select.assert_called_once_with(2)
         Trend.set_data(trend, [("a", 42)], times=[4])

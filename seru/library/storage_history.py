@@ -27,11 +27,15 @@ def snapshots_in_window(snapshots: list[dict[str, Any]], days: int,
     return [row for _stamp, row in valid]
 
 
+def size_change(delta: int) -> str:
+    from ..presentation.cards import format_size
+    sign = "+" if delta > 0 else "−" if delta < 0 else ""
+    return sign + format_size(abs(delta))
+
+
 def folder_changes(snapshots: list[dict[str, Any]], root: str, days: int,
                    now: datetime | None = None) -> tuple[int, dict[str, str]]:
     """Compare complete snapshots of one root, using elapsed local calendar days."""
-    from ..presentation.cards import format_size
-
     history = snapshots_in_window([row for row in snapshots if row.get("root") == root], days, now)
     if len(history) < 2:
         return 0, {}
@@ -46,8 +50,7 @@ def folder_changes(snapshots: list[dict[str, Any]], root: str, days: int,
         if path == root or Path(root) not in Path(path).parents:
             continue
         delta = int(node["bytes"]) - int(prior.get(path, 0))
-        sign = "+" if delta > 0 else "−" if delta < 0 else ""
-        changes[path] = sign + format_size(abs(delta))
+        changes[path] = size_change(delta)
     return span, changes
 
 
@@ -88,9 +91,9 @@ def last_scanned_label(taken_at: str | None) -> str:
         return "Not scanned yet"
     try:
         value = datetime.fromisoformat(taken_at)
-        return value.astimezone().strftime("Last scanned %b %-d, %Y · %H:%M")
+        return value.astimezone().strftime("Storage scanned · %-d %b %Y · %H:%M")
     except (TypeError, ValueError):
-        return "Last scanned (time unavailable)"
+        return "Storage scanned (time unavailable)"
 
 
 def _outer_folders(payload: dict[str, Any], name: str) -> list[dict[str, Any]]:

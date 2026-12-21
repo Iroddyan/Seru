@@ -13,7 +13,7 @@ from .statistics_widgets import Trend, column, grid, label, meter, section, swit
 from .library_data import open_repository
 from ..library.archive_watcher import archive_directories
 from ..library.availability import path_available
-from ..library.storage_history import (folder_changes, last_scanned_label,
+from ..library.storage_history import (folder_changes, size_change, last_scanned_label,
                                       snapshot_is_stale, storage_samples, archive_nodes,
                                       reclaimable_bytes)
 from ..library.storage_tree import StorageWalkCancelled, walk_storage_tree
@@ -89,10 +89,11 @@ def _tree_store(records: list[dict[str, Any]], root: str, changes=None) -> tuple
 class StorageSection(Gtk.Box):
     """Shows cached history while checking for stale data, Archive changes or a manual rescan."""
 
-    def __init__(self, database_path: Path, settings, open_storage=None) -> None:
+    def __init__(self, database_path: Path, settings, open_storage=None, on_scan_state=None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, hexpand=True)
         self.database_path = Path(database_path)
         self.settings = settings
+        self._on_scan_state = on_scan_state
         self.root = settings.theatre_root()
         self._generation = 0
         self._cancel_event: threading.Event | None = None
@@ -124,7 +125,12 @@ class StorageSection(Gtk.Box):
         self.trend = Trend(self.readout)
         self.trend.set_visible(False)
         history.append(self.trend)
-        history.append(self.readout)
+        footer = Gtk.Box(spacing=12)
+        self.readout.set_hexpand(True)
+        footer.append(self.readout)
+        self.net_change = label("", "heading")
+        footer.append(self.net_change)
+        history.append(footer)
         panels.append(history)
         self.capacity = column(12, "stats-panel")
         self.capacity.append(section("Drive capacity"))
@@ -136,9 +142,6 @@ class StorageSection(Gtk.Box):
         header.append(label("Theatre folders", "stats-heading", expand=True))
         self.spinner = Gtk.Spinner()
         header.append(self.spinner)
-        self.refresh_button = Gtk.Button(label="Rescan storage", tooltip_text="Measure all files under the Theatre root")
-        self.refresh_button.connect("clicked", lambda *_: self.load(force=True))
-        header.append(self.refresh_button)
         self.cancel_button = Gtk.Button(label="Cancel", visible=False)
         self.cancel_button.connect("clicked", lambda *_: self.cancel())
         header.append(self.cancel_button)
@@ -233,7 +236,12 @@ class StorageSection(Gtk.Box):
             self.spinner.stop()
         self.cancel_button.set_visible(active)
         self.cancel_button.set_sensitive(active)
-        self.refresh_button.set_sensitive(not active and self.root is not None)
+        if self._on_scan_state:
+            self._on_scan_state()
+
+    @property
+    def can_rescan(self):
+        return self.root is not None and not self._scanning
 
     def _receive(self, generation: int, kind: str, value: Any) -> bool:
         if generation != self._generation:
@@ -268,7 +276,7 @@ class StorageSection(Gtk.Box):
     def _summary_text(self) -> str:
         latest = _latest_for_root(self._snapshots, str(self.root))
         if latest is None:
-            return "No complete snapshot yet. Select Rescan storage to try again."
+            return "No complete snapshot yet. Use the header refresh button to rescan storage."
         payload = latest.get("payload", {})
         return (f"{self.root} · {format_size(int(payload.get('apparent_bytes', 0)))} apparent · "
                 f"{int(payload.get('files', 0)):,} files · "
@@ -281,6 +289,10 @@ class StorageSection(Gtk.Box):
         times = [when.timestamp() for when, _ in history]
         samples = [(when.astimezone().strftime("%-d %b %Y"), size) for when, size in history]
         self.coverage.set_label("")
+        self.net_change.set_label("")
+        if len(samples) > 1:
+            delta = samples[-1][1] - samples[0][1]
+            self.net_change.set_label(f"Net change  {size_change(delta)}")
         formatter = format_size
         if samples:
             low, high = min(n for _, n in samples), max(n for _, n in samples)
@@ -289,7 +301,7 @@ class StorageSection(Gtk.Box):
             if len(samples) > 1:
                 coverage += f" to {samples[-1][0]} · {len(samples)} scans"
             if formatter(low).startswith("+"):
-                coverage += f" · Change above {low:,} B"
+                formatter = format_size
             self.coverage.set_label(coverage)
         self.trend.set_data(samples, formatter, times=times,
                             scan_times=[when.astimezone().strftime("%H:%M") for when, _ in history])

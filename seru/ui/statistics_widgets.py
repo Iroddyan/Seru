@@ -140,6 +140,23 @@ def month_window(months, limit, today):
     return result
 
 
+def month_ranges(months, today):
+    """Offer only windows whose trimmed bars differ, keeping the longest equivalent one."""
+    choices = {}
+    for limit in (12, 6, 3):
+        points = month_window(months, limit, today)
+        if points and points not in choices.values():
+            choices[f"{limit} mo"] = points
+    return dict(reversed(choices.items()))
+
+
+def storage_scale(values):
+    """Leave space above and below, with a minimum span of about 1% of the total."""
+    low, high = min(values), max(values)
+    padding = max(2, (high - low + 1) // 2, high // 200)
+    return max(0, low - padding), high + padding
+
+
 def storage_formatter(low, high):
     """Use one binary unit and enough decimals to distinguish adjacent gridlines."""
     units = ("B", "KiB", "MiB", "GiB", "TiB")
@@ -226,7 +243,8 @@ class Trend(Gtk.DrawingArea):
             self.scale = (0, max(4, math.ceil(max(values) / 4) * 4))
             self.offsets = [(i + .5) / len(values) for i in range(len(values))]
         else:
-            self.scale = (min(values), max(values))
+            self.scale = storage_scale(values)
+            self.axis_formatter = storage_formatter(*self.scale)
             self.offsets = [(t - times[0]) / (times[-1] - times[0] or 1) for t in times]
         self.update_property([Gtk.AccessibleProperty.DESCRIPTION],
                              ["Use the left and right arrow keys to explore the chart."])
@@ -267,7 +285,8 @@ class Trend(Gtk.DrawingArea):
         lo, hi = self.scale
         steps = min(4, hi - lo)
         ticks = [lo] if not steps else [round(lo + (hi - lo) * i / steps) for i in range(steps + 1)]
-        tick_labels = [self.formatter(round(v)).split(" title")[0] for v in ticks]
+        tick_format = self.formatter if self.bars else self.axis_formatter
+        tick_labels = [tick_format(v).split(" title")[0] for v in ticks]
         longest = 0
         for text in tick_labels:
             layout.set_text(text, -1)
@@ -294,7 +313,8 @@ class Trend(Gtk.DrawingArea):
             cr.line_to(right, cy)
             cr.stroke()
         cr.set_dash([])
-        self.positions = [left + t * (right - left) for t in self.offsets]
+        inset = 0 if self.bars else min(16, (right - left) / 8)
+        self.positions = [left + inset + t * (right - left - 2 * inset) for t in self.offsets]
         coords = [(x, y(v)) for x, (_, v) in zip(self.positions, self.points)]
         if self.bars:
             bar = min(68, (right - left) / len(coords) * .68)
@@ -311,8 +331,8 @@ class Trend(Gtk.DrawingArea):
             color = _color(cr, 0)
             cr.set_line_width(2.5)
             cr.stroke_preserve()
-            cr.line_to(right, base)
-            cr.line_to(left, base)
+            cr.line_to(coords[-1][0], base)
+            cr.line_to(coords[0][0], base)
             cr.close_path()
             gradient = cairo.LinearGradient(0, line, 0, base)
             for offset, alpha in ((0, .32), (1, .02)):

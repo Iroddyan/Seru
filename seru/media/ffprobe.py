@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import subprocess
 
@@ -22,8 +23,14 @@ def probe_media(file_path: Path) -> MediaMetadata:
     streams = data.get("streams", [])
     video = next((item for item in streams if item.get("codec_type") == "video"), {})
     audio = next((item for item in streams if item.get("codec_type") == "audio"), {})
-    try:
-        duration = float(data.get("format", {}).get("duration"))
-    except (TypeError, ValueError):
-        duration = None
+    # A container can omit its duration even when a stream has a usable time.
+    duration = None
+    for source in (data.get("format") or {}, video, audio):
+        try:
+            seconds = float(source.get("duration"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(seconds) and seconds > 0:
+            duration = seconds
+            break
     return MediaMetadata(video.get("codec_name"), audio.get("codec_name"), video.get("width"), video.get("height"), duration)

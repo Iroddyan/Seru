@@ -332,7 +332,7 @@ class SettingsPage(Gtk.Box):
                     prefix = "Mark as Watched"
                 else:
                     prefix = "Organization"
-                title = prefix + " · " + stamp.strftime("%b %d, %Y at %H:%M")
+                title = prefix + " · " + stamp.strftime("%-d %b %Y · %H:%M")
             except (ValueError, IndexError):
                 title = "Organization"
             row = Adw.ActionRow(title=title, subtitle="Latest operation" if str(path) ==

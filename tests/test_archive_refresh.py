@@ -95,14 +95,23 @@ class ArchiveRefreshTests(unittest.TestCase):
 
 
 class RefreshRoutingTests(unittest.TestCase):
-    def test_storage_hides_page_action_and_pending_update_stays_available(self):
+    def test_fixed_refresh_routes_to_storage_and_keeps_pending_index_update(self):
         win = SimpleNamespace(stack=Mock(), statistics_page=Mock(), refresh_view_button=Mock(),
                               _REFRESH_PAGES=SeruWindow._REFRESH_PAGES, _background_refresh_view="statistics")
         win.stack.get_visible_child_name.return_value = "statistics"
         tab = win.statistics_page.stack.get_visible_child_name
         tab.return_value = "Storage"
         SeruWindow._background_view_changed(win)
-        win.refresh_view_button.set_visible.assert_called_with(False)
+        win.refresh_view_button.set_visible.assert_called_with(True)
+        win.refresh_view_button.set_tooltip_text.assert_called_with("Rescan storage")
+        SeruWindow._refresh_background_view(win, None)
+        win.statistics_page.storage_section.load.assert_called_once_with(force=True)
+        self.assertEqual(win._background_refresh_view, "statistics")
+        win.statistics_page.storage_section.can_rescan = False
+        SeruWindow._background_view_changed(win)
+        win.refresh_view_button.set_sensitive.assert_called_with(False)
+        SeruWindow._refresh_background_view(win, None)
+        win.statistics_page.storage_section.load.assert_called_once()
         tab.return_value = "Overview"
         SeruWindow._background_view_changed(win)
         win.refresh_view_button.set_visible.assert_called_with(True)

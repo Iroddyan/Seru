@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v9.8 (Commit-098)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 21, 2026**. Current version: **v9.9 (Commit-099)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Final Statistics adjustments and file actions (Commit-099)
+
+The header keeps its list icon during library activity and reserves space for the spinner. Storage uses the header refresh button as its single rescan action. History shows the difference between the first and last readings for the selected scope, with padded axes. Dates use day, abbreviated month and year. TV Shows and Cartoons have explicit cutouts in their symbolic icons.
+
+Re-analyze runs ffprobe in a worker even when the file is cached. It tries stream durations when the container duration is unavailable and updates only a matching unmeasured index entry. Show in Folder sends the verified file to the desktop file manager. No media files are modified. A fixture MP4 recovered its two-second duration. Tests covered stale files, competing index updates, missing metadata, native launcher arguments, chart ranges, timestamps and storage action routing. Desktop review and testing against the user's actual media remain open. The next product focus is Home and Watching.
 
 ## Library sidebar icons (Commit-098)
 

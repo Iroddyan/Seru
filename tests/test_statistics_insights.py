@@ -38,8 +38,10 @@ class InsightsTests(unittest.TestCase):
             Trend._draw(chart, None, cr, 500, 170)
             cr.curve_to.assert_not_called()
             segments = [c.args for c in cr.line_to.call_args_list]
-            self.assertIn([(chart.positions[1], 142), (chart.positions[1], 14)],
-                          [segments[i:i+2] for i in range(len(segments)-1)])
+            step = [y for x, y in segments if x == chart.positions[1]]
+            self.assertTrue(14 < step[1] < step[0] < 142)
+            self.assertGreater(chart.positions[0], 56)
+            self.assertLess(chart.positions[1], 476)
             Trend.set_data(chart, points)
             Trend._draw(chart, None, cr, 500, 170)
             self.assertEqual(cr.rectangle.call_count, 2)

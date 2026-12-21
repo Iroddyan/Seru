@@ -380,16 +380,16 @@ class M2InterfaceTests(unittest.TestCase):
 
     def test_activity_idle_busy_and_error(self) -> None:
         self.window._refresh_activity()
-        self.assertFalse(self.window.activity_label.get_visible())
-        self.assertTrue(self.window.activity_icon.get_visible())
+        self.assertEqual(self.window.activity_spinner.get_opacity(), 0)
+        self.assertEqual(self.window.activity_button.get_icon_name(), "view-list-bullet-symbolic")
         self.window._rescan_running = True
         self.window._refresh_activity()
-        self.assertEqual(self.window.activity_label.get_label(), "Updating Library…")
+        self.assertIn("Updating Library…", self.window.activity_button.get_tooltip_text())
         self.assertTrue(self.window.activity_spinner.get_visible())
         self.window._rescan_running = False
         self.window.status.set_label("Scan failed")
         self.window._refresh_activity()
-        self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
+        self.assertIn("Needs Attention", self.window.activity_button.get_tooltip_text())
         self.assertTrue(self.window.activity_button.has_css_class("error"))
 
     def test_failed_appearance_save_keeps_current_font_and_preferences(self) -> None:
@@ -505,10 +505,10 @@ class M2InterfaceTests(unittest.TestCase):
         gtk_settings = Gtk.Settings.get_default()
         original = gtk_settings.get_property("gtk-xft-dpi")
         self.dialog.set_visible_page(self.dialog.basic)
-        normal_height = self.window.activity_label.get_layout().get_pixel_size().height
+        normal_height = self.window.brand.get_layout().get_pixel_size().height
         try:
             gtk_settings.set_property("gtk-xft-dpi", round(96 * 1024 * 1.5))
-            self.wait_for(lambda: self.window.activity_label.get_layout().get_pixel_size().height > normal_height)
+            self.wait_for(lambda: self.window.brand.get_layout().get_pixel_size().height > normal_height)
             self.assertEqual(self.dialog.font_preview.get_layout().get_unknown_glyphs_count(), 0)
             self.wait_for(lambda: self.dialog.name.get_mapped() and self.dialog.name.get_width() > 0)
             self.assertTrue(self.dialog.name.grab_focus())
@@ -583,11 +583,11 @@ class M2InterfaceTests(unittest.TestCase):
         self.assertIn("Dec 11, 2026", self.dialog.history_list.get_first_child().get_title())
         self.assertEqual(self.dialog.history_list.get_first_child().get_subtitle(), "Latest operation")
         self.window._metadata_sync_finished(None, RuntimeError("Provider unavailable"))
-        self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
+        self.assertIn("Needs Attention", self.window.activity_button.get_tooltip_text())
         self.assertIn("Provider unavailable", self.window.activity_button.get_tooltip_text())
         self.window.organization_status.set_label("Partially complete · 1 change failed")
         self.window.status.set_label("Scanned 1 file")
-        self.assertEqual(self.window.activity_label.get_label(), "Needs Attention")
+        self.assertIn("Needs Attention", self.window.activity_button.get_tooltip_text())
 
     def test_interrupted_operation_is_available_from_history(self) -> None:
         operations = self.root / "operations"
