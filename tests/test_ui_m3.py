@@ -1,4 +1,5 @@
 """Display-backed checks of populated title cards; all fixtures stay temporary."""
+import gc
 import time
 from types import SimpleNamespace
 import unittest
@@ -6,7 +7,7 @@ import unittest
 from test_ui_m2 import HAS_DISPLAY
 
 if HAS_DISPLAY:
-    from gi.repository import GLib, Gtk
+    from gi.repository import Gdk, GLib, Gtk
     from seru.ui.library_cards import poster_card, personal_favorite_card
     from seru.ui.watched_library import WatchedLibraryPage
     from seru.ui.downloads_library import wide_card
@@ -36,6 +37,55 @@ class M3CardTests(unittest.TestCase):
 
     def labels(self, widget):
         return [node.get_text() for node in children(widget) if isinstance(node, Gtk.Label)]
+
+    def test_removed_cards_are_released(self):
+        grid = Gtk.FlowBox()
+        record = self.record()
+        refs = []
+        for card in (poster_card(record, lambda _: None),
+                     wide_card(record, [], lambda _: None),
+                     _ranked_tile(1, record, {}, lambda: None)):
+            grid.append(card)
+            refs.append(next(node for node in children(card) if isinstance(node, Gtk.Button)).weak_ref())
+            grid.remove(card.get_parent())
+        del card
+        gc.collect()
+        self.assertEqual([ref() for ref in refs], [None] * len(refs))
+
+    def test_watching_menu_actions_and_removal(self):
+        window = Gtk.Window()
+        self.addCleanup(window.destroy)
+        calls = []
+        window.watching_action_label = lambda _: "Remove" if calls else "Add"
+        window.toggle_title_watching = lambda *args: calls.append(args)
+        card = poster_card(self.record(), lambda _: None)
+        window.set_child(card)
+        window.present()
+        controllers = list(card.observe_controllers())
+        keys = next(c for c in controllers if isinstance(c, Gtk.EventControllerKey))
+        click = next(c for c in controllers if isinstance(c, Gtk.GestureClick)
+                     and c.get_button() == 3)
+        self.assertTrue(keys.emit("key-pressed", Gdk.KEY_F10, 0, Gdk.ModifierType.SHIFT_MASK))
+        self.assertEqual(card.get_last_child().get_child().get_label(), "Add")
+        card.get_last_child().get_child().emit("clicked")
+        click.emit("pressed", 1, 0.0, 0.0)
+        self.assertEqual(card.get_last_child().get_child().get_label(), "Remove")
+        card.get_last_child().get_child().emit("clicked")
+        self.assertEqual(calls, [(7, ("movies", "sample"))] * 2)
+        self.assertTrue(keys.emit("key-pressed", Gdk.KEY_Menu, 0, 0))
+        ref = card.weak_ref()
+        menu = card.get_last_child().weak_ref()
+        window.set_focus(None)
+        window.set_child(None)
+        del card, controllers, keys, click
+        # Let GTK finish pending focus changes and popover animations.
+        deadline = time.monotonic() + 2
+        while (ref() is not None or menu() is not None) and time.monotonic() < deadline:
+            GLib.MainContext.default().iteration(False)
+            time.sleep(0.01)
+        gc.collect()
+        self.assertIsNone(ref())
+        self.assertIsNone(menu())
 
     def test_poster_watched_and_favorite_cards_show_year_and_movie(self):
         record = self.record()

@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.0 (Commit-110)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.1 (Commit-111)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Card lifetime (Commit-111)
+
+Watching menu callbacks use native GTK weak references to the card and popover. Removing a card can now release it even after opening the menu. Page refresh behavior, artwork caching and schema 13 are unchanged.
+
+Both new GTK tests failed against Commit-110 and passed with the fix. They cover poster, Unwatched and ranked Personal Favorites buttons, secondary click, Shift+F10, the Menu key, action identity and removal with an open menu. On a private GTK Broadway display with a copied library, 20 Top Rated rebuilds released all 255 buttons each time. Settled private memory after removal was 89.7 MiB on the first cycle and 90.9 MiB on the last. These measurements exclude desktop rendering costs.
 
 ## Top Rated batch retrieval (Commit-110)
 

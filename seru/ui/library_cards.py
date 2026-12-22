@@ -441,18 +441,28 @@ def unavailable_title_card(snapshot: Mapping[str, object], reason: str, *, fill:
 
 def attach_watching_menu(widget: Gtk.Widget, title_id: int, identity: tuple[str, str]) -> None:
     """A secondary-click / Shift+F10 action shared by current indexed-title cards."""
-    popover = None
+    # The card owns its controllers and the popover owns its action. Their
+    # signal callbacks must not keep either native widget alive.
+    card_ref = widget.weak_ref()
+    menu_ref = None
 
     def activate(*_args):
+        card = card_ref()
+        if card is None:
+            return
+        root = card.get_root()
+        popover = menu_ref() if menu_ref else None
         if popover is not None:
             popover.popdown()
-        root = widget.get_root()
         if hasattr(root, "toggle_title_watching"):
             root.toggle_title_watching(title_id, identity)
 
-    def show(*_args):
-        nonlocal popover
-        root = widget.get_root()
+    def show():
+        nonlocal menu_ref
+        card = card_ref()
+        if card is None:
+            return False
+        root = card.get_root()
         if not hasattr(root, "watching_action_label"):
             return False
         try:
@@ -462,9 +472,11 @@ def attach_watching_menu(widget: Gtk.Widget, title_id: int, identity: tuple[str,
                 from .library_gi import Adw
                 root.toasts.add_toast(Adw.Toast.new(f"Could not load Watching action: {error}"))
             return True
+        popover = menu_ref() if menu_ref else None
         if popover is None or popover.get_parent() is None:
             popover = Gtk.Popover(autohide=True)
-            popover.set_parent(widget)
+            popover.set_parent(card)
+            menu_ref = popover.weak_ref()
             action = Gtk.Button(label=label)
             action.add_css_class("flat")
             action.connect("clicked", activate)
@@ -487,6 +499,7 @@ def attach_watching_menu(widget: Gtk.Widget, title_id: int, identity: tuple[str,
     widget.add_controller(keys)
 
     def unparent_menu(*_args):
+        popover = menu_ref() if menu_ref else None
         if popover is not None and popover.get_parent() is not None:
             popover.popdown()
             if popover.get_parent() is not None:
