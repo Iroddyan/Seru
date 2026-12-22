@@ -25,6 +25,7 @@ class ScanResult:
     stale_removed: int = 0
     stale_titles: int = 0
     stale_title_names: list[str] | None = None
+    index_changed: bool = False
 
 def title_key(title: str) -> str:
     return re.sub(r"\s+", " ", title).strip().casefold()
@@ -42,63 +43,68 @@ class LibraryScanner:
         self.repository, self.library_root, self.location_id = repository, library_root.resolve(), location_id
         self.library_type = library_type
         self.probe_metadata = probe_metadata
+
     def scan(self) -> ScanResult:
         if not self.library_root.is_dir(): raise ValueError(f"Library root is not a directory: {self.library_root}")
         result, seen_paths = ScanResult(), set()
-        self.repository.begin_scan(self.location_id, self.library_root, self.library_type)
-        walk_errors: list[OSError] = []
-        try:
-            for file_path in self._media_files(walk_errors.append):
-                try:
-                    title_dir = self._title_directory(file_path)
-                    self._scan_file(file_path, title_dir, seen_paths, result,
-                                    is_loose_file=self._is_loose_file(file_path, title_dir))
-                except Exception as error:
-                    walk_errors.append(OSError(str(error)))
-        except (OSError, PermissionError) as error:
-            walk_errors.append(error)
-            print(f"Warning: could not walk {self.library_root}: {error}")
-        result.errors += len(walk_errors)
-        # An incomplete walk must never make indexed media appear deleted.
-        if not walk_errors:
-            result.stale_title_names = self.repository.stale_title_names(self.location_id, seen_paths)
-            result.stale_titles = len(result.stale_title_names)
-            result.stale_removed = self.repository.remove_stale_files(self.location_id, seen_paths)
-        self.repository.commit()
+        with self.repository.scan_batch(self.location_id, self.library_root, self.library_type):
+            # Exclude the root's scan timestamp. Count only changes to indexed content.
+            before = self.repository.connection.total_changes
+            walk_errors: list[OSError] = []
+            try:
+                for file_path in self._media_files(walk_errors.append):
+                    try:
+                        title_dir = self._title_directory(file_path)
+                        self._scan_file(file_path, title_dir, seen_paths, result,
+                                        is_loose_file=self._is_loose_file(file_path, title_dir))
+                    except Exception as error:
+                        walk_errors.append(OSError(str(error)))
+            except (OSError, PermissionError) as error:
+                walk_errors.append(error)
+                print(f"Warning: could not walk {self.library_root}: {error}")
+            result.errors += len(walk_errors)
+            # An incomplete walk must never make indexed media appear deleted.
+            if not walk_errors:
+                result.stale_title_names = self.repository.stale_title_names(self.location_id, seen_paths)
+                result.stale_titles = len(result.stale_title_names)
+                result.stale_removed = self.repository.remove_stale_files(self.location_id, seen_paths)
+        result.index_changed = self.repository.connection.total_changes != before
         return result
 
     def refresh_paths(self, paths: set[Path]) -> ScanResult:
         """Refresh only notified files/directories after a debounced change batch."""
         if not self.library_root.is_dir():
             raise ValueError(f"Library root is not available: {self.library_root}")
-        self.repository.begin_scan(self.location_id, self.library_root, self.library_type)
         result, seen = ScanResult(stale_title_names=[]), set()
-        for changed in sorted(paths, key=lambda path: not path.exists()):
-            try:
-                changed = changed.resolve(strict=False)
-                if not changed.is_relative_to(self.library_root):
-                    continue
-                relative = changed.relative_to(self.library_root).as_posix()
-                if changed.is_dir():
-                    found = [p for p in changed.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS]
-                else:
-                    found = [changed] if changed.is_file() and changed.suffix.lower() in VIDEO_EXTENSIONS else []
-                if not found:
-                    if changed.exists() is False:
-                        result.stale_title_names.extend(
-                            self.repository.title_names_removed_by_path(self.location_id, relative)
-                        )
-                    result.stale_removed += self.repository.remove_path(self.location_id, relative)
-                    continue
-                for file_path in found:
-                    title_dir = self._title_directory(file_path)
-                    self._scan_file(file_path, title_dir, seen, result,
-                                    is_loose_file=self._is_loose_file(file_path, title_dir))
-            except Exception as error:
-                result.errors += 1
-        self.repository.commit()
+        with self.repository.scan_batch(self.location_id, self.library_root, self.library_type):
+            # Exclude the root's scan timestamp. Count only changes to indexed content.
+            before = self.repository.connection.total_changes
+            for changed in sorted(paths, key=lambda path: not path.exists()):
+                try:
+                    changed = changed.resolve(strict=False)
+                    if not changed.is_relative_to(self.library_root):
+                        continue
+                    relative = changed.relative_to(self.library_root).as_posix()
+                    if changed.is_dir():
+                        found = [p for p in changed.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS]
+                    else:
+                        found = [changed] if changed.is_file() and changed.suffix.lower() in VIDEO_EXTENSIONS else []
+                    if not found:
+                        if changed.exists() is False:
+                            result.stale_title_names.extend(
+                                self.repository.title_names_removed_by_path(self.location_id, relative)
+                            )
+                        result.stale_removed += self.repository.remove_path(self.location_id, relative)
+                        continue
+                    for file_path in found:
+                        title_dir = self._title_directory(file_path)
+                        self._scan_file(file_path, title_dir, seen, result,
+                                        is_loose_file=self._is_loose_file(file_path, title_dir))
+                except Exception as error:
+                    result.errors += 1
         result.stale_title_names = sorted(set(result.stale_title_names or []), key=str.casefold)
         result.stale_titles = len(result.stale_title_names)
+        result.index_changed = self.repository.connection.total_changes != before
         return result
 
     def _media_files(self, on_error: object | None = None):
@@ -164,15 +170,13 @@ class LibraryScanner:
                               (len(dirs) > 2 and self._is_season(dirs[2]))):
             return self.library_root / dirs[0] / dirs[1]
         return first
+
     def _scan_file(self, file_path: Path, anime_dir: Path, seen_paths: set[str], result: ScanResult,
                    is_loose_file: bool = False) -> None:
         try:
             relative_path = file_path.relative_to(self.library_root).as_posix()
             seen_paths.add(relative_path)
             file_stat = file_path.stat()
-            self.repository.relocate_by_identity(
-                self.location_id, relative_path, int(file_stat.st_dev), int(file_stat.st_ino)
-            )
             if self.library_type == "cartoons":
                 parsed = parse_cartoon_file(file_path, anime_dir, loose=is_loose_file)
             elif self.library_type == "movies":
@@ -186,6 +190,13 @@ class LibraryScanner:
             if corrected is not None:
                 parsed = corrected
             existing = self.repository.existing_file(self.location_id, relative_path)
+            # Only new paths need a relocation lookup. Hardlinks and symlinks
+            # can legitimately share a file identity.
+            if (existing is None and file_stat.st_nlink == 1 and not file_path.is_symlink()
+                    and self.repository.relocate_by_identity(
+                        self.location_id, relative_path, int(file_stat.st_dev), int(file_stat.st_ino),
+                        root=self.library_root)):
+                existing = self.repository.existing_file(self.location_id, relative_path)
             unchanged = existing is not None and existing["file_size"] == file_stat.st_size and existing["modified_ns"] == file_stat.st_mtime_ns
             metadata, probe_error = None, None
             if unchanged and (existing["probe_status"] in {"ok", "failed"} or

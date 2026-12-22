@@ -1,6 +1,8 @@
 """SQLite access to the rebuildable index and durable Seru-owned data."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -186,6 +188,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='media_files_keep_date'"
         ).fetchone() is None:
             self.connection.executescript(INDEX_FILE_DATES_SCHEMA_SQL)
+        self._scanning = False
         self._pending_discovery = set()
         self.discovery_batch = None
         if not self.user_connection.execute("SELECT 1 FROM discovery_titles LIMIT 1").fetchone():
@@ -220,6 +223,31 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                updated_at=CURRENT_TIMESTAMP""",
             (location_id, str(root_path.resolve()), library_type),
         )
+
+    @contextmanager
+    def scan_batch(self, location_id: str, root: Path, library_type: str) -> Iterator[None]:
+        """Finalize one root or watcher batch before publishing its discoveries."""
+        if self._scanning:
+            raise RuntimeError("Nested scanner batches are not supported")
+        pending = self._pending_discovery.copy()
+        self._scanning = True
+        try:
+            with self.connection:
+                self.begin_scan(location_id, root, library_type)
+                # Install on the scanner's writer, including for existing v2 indexes.
+                # Opening a repository for an ordinary read never needs this DDL.
+                self.connection.execute(
+                    "CREATE INDEX IF NOT EXISTS media_files_relocation_idx "
+                    "ON media_files(location_id, device_id, inode)"
+                )
+                yield
+                self._remove_orphan_items()
+        except BaseException:
+            self._pending_discovery = pending
+            raise
+        finally:
+            self._scanning = False
+        self._commit_discovery()
 
     def prune_unconfigured_locations(self, configured: dict[str, tuple[str, str]]) -> int:
         """Drop stale index entries for roots no longer configured in Settings.
@@ -282,18 +310,29 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
         ).fetchone()
 
     def relocate_by_identity(self, location_id: str, relative_path: str,
-                             device_id: int, inode: int) -> bool:
-        old = self.connection.execute(
-            "SELECT relative_path FROM media_files WHERE location_id=? AND device_id=? AND inode=?",
+                             device_id: int, inode: int, *, root: Path) -> bool:
+        matches = self.connection.execute(
+            "SELECT media_file_id,relative_path FROM media_files "
+            "WHERE location_id=? AND device_id=? AND inode=? LIMIT 2",
             (location_id, device_id, inode),
-        ).fetchone()
-        if old is None or old["relative_path"] == relative_path:
+        ).fetchall()
+        if len(matches) != 1 or matches[0]["relative_path"] == relative_path:
+            return False
+        # A symlink or another still-present path is not a move. An unreadable
+        # parent is not proof of removal either.
+        try:
+            (root / matches[0]["relative_path"]).lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+        else:
             return False
         if self.existing_file(location_id, relative_path) is not None:
             return False
         self.connection.execute(
-            "UPDATE media_files SET relative_path=? WHERE location_id=? AND device_id=? AND inode=?",
-            (relative_path, location_id, device_id, inode),
+            "UPDATE media_files SET relative_path=? WHERE media_file_id=?",
+            (relative_path, matches[0]["media_file_id"]),
         )
         return True
 
@@ -306,7 +345,10 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                VALUES(?,?,?,?,?,?,?) ON CONFLICT(library_type,title_key) DO UPDATE SET
                title=excluded.title,display_title=excluded.display_title,
                year=COALESCE(excluded.year,titles.year),
-               needs_review=MAX(titles.needs_review,excluded.needs_review)""",
+               needs_review=MAX(titles.needs_review,excluded.needs_review)
+               WHERE titles.title IS NOT excluded.title OR titles.display_title IS NOT excluded.display_title
+                  OR (excluded.year IS NOT NULL AND titles.year IS NOT excluded.year)
+                  OR titles.needs_review < excluded.needs_review""",
             (library_type, title_key, title, display, kind, year, int(needs_review)),
         )
         return self.connection.execute(
@@ -356,7 +398,9 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 """INSERT INTO movies(title_id,movie_key,title,year,needs_review)
                    VALUES(?,?,?,?,?) ON CONFLICT(title_id,movie_key) DO UPDATE SET
                    title=excluded.title,year=COALESCE(excluded.year,movies.year),
-                   needs_review=excluded.needs_review""",
+                   needs_review=excluded.needs_review
+                   WHERE movies.title IS NOT excluded.title OR movies.needs_review IS NOT excluded.needs_review
+                      OR (excluded.year IS NOT NULL AND movies.year IS NOT excluded.year)""",
                 (title_id, movie_key, movie_title, year, int(needs_review)),
             )
             movie_id = int(self.connection.execute(
@@ -375,11 +419,14 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 ).fetchone()[0])
             if previous is not None and previous["episode_id"] is not None:
                 episode_id = int(previous["episode_id"])
+                episode = (title_id, season_id, season_number, episode_number,
+                           episode_end_number, int(needs_review), review_reason)
                 self.connection.execute(
                     """UPDATE episodes SET title_id=?,season_id=?,season_number=?,episode_number=?,
-                       episode_end_number=?,needs_review=?,review_reason=? WHERE episode_id=?""",
-                    (title_id, season_id, season_number, episode_number, episode_end_number,
-                     int(needs_review), review_reason, episode_id),
+                       episode_end_number=?,needs_review=?,review_reason=? WHERE episode_id=?
+                       AND (title_id,season_id,season_number,episode_number,episode_end_number,
+                            needs_review,review_reason) IS NOT (?,?,?,?,?,?,?)""",
+                    (*episode, episode_id, *episode),
                 )
             else:
                 cursor = self.connection.execute(
@@ -418,7 +465,11 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,CURRENT_TIMESTAMP))""",
                 (location_id, relative_path, *item, discovered_at),
             )
-        else:
+        elif (previous["discovered_at"] is None or discovered_at != previous["discovered_at"] or
+              item != tuple(previous[key] for key in (
+                  "episode_id", "movie_id", "file_size", "modified_ns", "device_id", "inode",
+                  "video_codec", "audio_codec", "width", "height", "duration_seconds",
+                  "probe_status", "probe_error"))):
             self.connection.execute(
                 """UPDATE media_files SET episode_id=?,movie_id=?,file_size=?,modified_ns=?,device_id=?,
                    inode=?,video_codec=?,audio_codec=?,width=?,height=?,duration_seconds=?,probe_status=?,
@@ -439,20 +490,19 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                    library_type=excluded.library_type,issue_kind=excluded.issue_kind,
                    candidate_title=excluded.candidate_title,season_number=excluded.season_number,
                    episode_number=excluded.episode_number,episode_end_number=excluded.episode_end_number,
-                   reason=excluded.reason,detected_at=CURRENT_TIMESTAMP""",
+                   reason=excluded.reason,detected_at=CURRENT_TIMESTAMP
+                   WHERE (library_type,issue_kind,candidate_title,season_number,episode_number,
+                          episode_end_number,reason) IS NOT
+                         (excluded.library_type,excluded.issue_kind,excluded.candidate_title,
+                          excluded.season_number,excluded.episode_number,excluded.episode_end_number,
+                          excluded.reason)""",
                 (media["media_file_id"], library_type, issue_kind, title, season_number,
                  episode_number, episode_end_number, review_reason or "Needs manual review"),
             )
         elif media is not None:
             self.connection.execute("DELETE FROM scan_issues WHERE media_file_id=?", (media["media_file_id"],))
-        self._remove_orphan_items()
-        self.connection.execute(
-            """UPDATE titles SET needs_review=CASE WHEN
-                 EXISTS(SELECT 1 FROM episodes WHERE episodes.title_id=titles.title_id AND episodes.needs_review=1)
-                 OR EXISTS(SELECT 1 FROM movies WHERE movies.title_id=titles.title_id AND movies.needs_review=1)
-                 THEN 1 ELSE 0 END WHERE title_id=?""",
-            (title_id,),
-        )
+        if not self._scanning:
+            self._remove_orphan_items()
         self._pending_discovery.add(title_id)
 
     def list_scan_issues(self, library_type: str | None = None) -> list[dict[str, object]]:
@@ -480,7 +530,8 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
         ).fetchall()
         stale = [row["media_file_id"] for row in rows if row["relative_path"] not in seen_paths]
         self.connection.executemany("DELETE FROM media_files WHERE media_file_id=?", ((item,) for item in stale))
-        self._remove_orphan_items()
+        if not self._scanning:
+            self._remove_orphan_items()
         return len(stale)
 
     def _titles_outside(self, location_id: str) -> set[tuple[str, str]]:
@@ -550,7 +601,8 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
         stale = [row["media_file_id"] for row in rows
                  if row["relative_path"] == relative_path or row["relative_path"].startswith(prefix)]
         self.connection.executemany("DELETE FROM media_files WHERE media_file_id=?", ((item,) for item in stale))
-        self._remove_orphan_items()
+        if not self._scanning:
+            self._remove_orphan_items()
         return len(stale)
 
     def _remove_orphan_items(self) -> None:
@@ -567,17 +619,29 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             "DELETE FROM titles WHERE title_id NOT IN (SELECT title_id FROM episodes) "
             "AND title_id NOT IN (SELECT title_id FROM movies)"
         )
-        # Cartoons includes films and series. Keep provider queries, backdrops
-        # and statistics in sync with the indexed items, including after a
-        # stale episode disappears from a title that also contains a film.
-        self.connection.execute(
-            """UPDATE titles SET kind=CASE WHEN EXISTS(
-                   SELECT 1 FROM episodes e WHERE e.title_id=titles.title_id
-               ) THEN 'series' ELSE 'movie' END WHERE library_type='cartoons'"""
-        )
+        # Recompute once after stale files and replaced items are gone. This also
+        # fixes the old title when a correction moves its last flagged episode.
+        self.connection.execute("""
+            WITH current AS (
+                SELECT t.title_id,
+                       CASE WHEN t.library_type <> 'cartoons' THEN t.kind
+                            WHEN EXISTS(SELECT 1 FROM episodes e WHERE e.title_id=t.title_id)
+                            THEN 'series' ELSE 'movie' END AS kind,
+                       (EXISTS(SELECT 1 FROM episodes e WHERE e.title_id=t.title_id AND e.needs_review=1)
+                        OR EXISTS(SELECT 1 FROM movies m WHERE m.title_id=t.title_id AND m.needs_review=1))
+                       AS needs_review
+                FROM titles t
+            )
+            UPDATE titles SET kind=c.kind, needs_review=c.needs_review
+            FROM current c WHERE titles.title_id=c.title_id
+                AND (titles.kind, titles.needs_review) IS NOT (c.kind, c.needs_review)
+        """)
 
     def commit(self) -> None:
         self.connection.commit()
+        self._commit_discovery()
+
+    def _commit_discovery(self) -> None:
         if self._pending_discovery:
             self._record_discovery(self.discovery_batch or uuid.uuid4().hex, self._pending_discovery)
             self._pending_discovery.clear()

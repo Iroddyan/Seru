@@ -1,8 +1,48 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.3 (Commit-113)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.4 (Commit-114)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## P3 scanner optimization (Commit-114)
+
+Seru finishes index cleanup and title review checks once per root or watcher
+batch. It still parses the files and applies corrections on every scan. It
+skips redundant content writes and only looks for a relocation when a path
+is new. The scanner adds a nonunique location, device and inode index to
+the rebuildable database on its first scan. Ambiguous identities do not
+trigger an inferred rename. Index schema 2 and user schema 13 are unchanged.
+
+Unchanged startup and manual scans keep the current library cards in place.
+Review counts, activity reporting and metadata sync continue. Scans following
+file operations, library reconfiguration or drive recovery still refresh the
+view because those operations can change the index before scanning begins.
+
+### P3 verification
+
+The comparison used the Commit-113 source and the isolated P3 candidate.
+Every run used a fresh database copy and read the same eight media roots.
+The library contained 257 titles and 5,770 files. The timings cover the
+scanner including commits, discovery and first creation of the lookup index.
+They exclude copying, repository initialization, GTK and metadata sync.
+Filesystem caches stayed warm. Media probing was disabled in both versions.
+
+| Operation | v11.3 median (range) | v11.4 median (range) |
+| --- | ---: | ---: |
+| Unchanged rescan, five alternating pairs | 21.436 s (21.162–22.103) | 1.924 s (1.908–1.999) |
+| Empty index, three alternating pairs | 15.409 s (14.954–32.440) | 3.243 s (2.321–3.321) |
+
+Each unchanged run reused all 5,770 probe records, with zero errors and zero
+stale removals. Cleanup calls dropped from 5,778 to eight and SQLite index
+row changes from 127,092 to eight root timestamps. All pairs passed integrity
+and foreign-key checks. Index contents matched excluding scan timestamps
+and, for rebuilds, new discovery timestamps. Durable table contents matched.
+
+All 752 tests passed on a private GTK Broadway display. The headless suite
+passed 567 and skipped 185 display-dependent tests. New cases cover cleanup
+frequency, rollback, partial walks, renames, hardlinks, file corrections,
+watcher updates, unchanged grids and removal of the last visible file.
+GNOME paint latency, cold storage and fresh FFmpeg probes were not measured.
 
 ## Performance guardrails (Commit-113)
 

@@ -134,6 +134,34 @@ class BackgroundScanInterfaceTests(unittest.TestCase):
         self.assertEqual(self.window.stack.get_visible_child_name(), "detail")
         self.assertEqual(self.window.detail_page.anime_id, self.title_id)
 
+    def test_unchanged_scans_keep_the_visible_grid_and_still_start_sync(self):
+        self.window.show_library()
+        self.window.search.grab_focus()
+        page = self.window.watched_library_page
+        card = page.poster_grid.get_first_child().get_child()
+        with patch.object(page, "reload", wraps=page.reload) as reload_grid, \
+                patch.object(self.window, "_start_metadata_sync") as sync:
+            self.window._start_startup_scans(initial=True)
+            self.wait_for(lambda: not self.window._rescan_running)
+            self.window._start_rescan(None)
+            self.wait_for(lambda: not self.window._rescan_running)
+            self.assertIn("Scanned 1 file", self.window.status.get_label())
+            self.assertEqual(sync.call_count, 2)
+            reload_grid.assert_not_called()
+            self.assertIs(page.poster_grid.get_first_child().get_child(), card)
+            # A reconciliation after an operation may already have an updated
+            # index, even when its follow-up scan has nothing left to write.
+            self.window._start_startup_scans()
+            self.wait_for(lambda: not self.window._rescan_running)
+            reload_grid.assert_called_once()
+
+    def test_removing_the_only_file_refreshes_the_visible_grid(self):
+        self.window.show_library()
+        self.window.search.grab_focus()
+        next(self.library.rglob("*.mkv")).unlink()
+        self.run_delayed_scan(lambda: None)
+        self.assertIsNone(self.window.watched_library_page.poster_grid.get_first_child())
+
     def test_a_visible_library_refreshes_with_new_media_after_scan(self):
         self.window.show_library()
         media = self.library / "Another" / "Season 1" / "Another - S01E01.mkv"

@@ -15,7 +15,7 @@ from ..config.settings import LIBRARY_LABELS, LIBRARY_TYPES, Settings
 from ..database.repository import (LibraryRepository, is_unwatched_location,
                                    unwatched_location_id)
 from ..library.scan import default_database_path
-from ..library.scanner import LibraryScanner
+from ..library.scanner import LibraryScanner, ScanResult
 from ..library.availability import path_available
 from ..library.watcher import LibraryWatcher
 from ..library.archive_watcher import ArchiveWatcher
@@ -288,7 +288,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             self._select_library(self._restored_library(), scan=False)
             self._reset_watchers()
             if self.settings.data.get("scan_on_startup", True):
-                self._start_startup_scans()
+                self._start_startup_scans(initial=True)
             self._ensure_root_polling()
             # Initial keyboard focus must not select Home over the restored library.
             self.set_focus(self.search)
@@ -400,11 +400,14 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                           for kind, root, location in targets}
             repository = LibraryRepository(self.database_path)
             try:
-                repository.prune_unconfigured_locations(configured)
+                removed = repository.prune_unconfigured_locations(configured)
             finally:
                 repository.close()
         except Exception as error:
             GLib.idle_add(self._show_background_error, "Could not update library locations", str(error))
+        else:
+            if removed:
+                GLib.idle_add(self._refresh_library_in_background)
 
     def _show_background_error(self, title: str, detail: str) -> bool:
         if not self._closing:
@@ -788,7 +791,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                          args=(targets, probe_enabled, "manual"),
                          name="SeruScanPrepare", daemon=True).start()
 
-    def _start_startup_scans(self) -> None:
+    def _start_startup_scans(self, *, initial: bool = False) -> None:
         if self._rescan_running:
             # Settings changed mid-scan: scan everything again once this one finishes.
             self._full_scan_requested = True
@@ -803,7 +806,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         self.status.set_label("Scanning libraries…")
         probe_enabled = bool(self.settings.data.get("probe_metadata", True))
         threading.Thread(target=self._resolve_scan_targets_worker,
-                         args=(targets, probe_enabled, "startup"),
+                         args=(targets, probe_enabled, "initial" if initial else "reconcile"),
                          name="SeruScanPrepare", daemon=True).start()
 
     def _resolve_scan_targets_worker(self, targets: list[tuple[str, Path, str]],
@@ -837,13 +840,15 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                 self._start_startup_scans()
             return GLib.SOURCE_REMOVE
         threading.Thread(target=self._scan_libraries_worker,
-                         args=(libraries, probe_enabled), name="SeruLibraryScan", daemon=True).start()
+                         args=(libraries, probe_enabled, reason == "reconcile"),
+                         name="SeruLibraryScan", daemon=True).start()
         return GLib.SOURCE_REMOVE
 
-    def _scan_libraries_worker(self, libraries: list[tuple[str, Path, str]], probe_enabled: bool) -> None:
-        combined = type("CombinedResult", (), {"scanned": 0, "probed": 0, "reused_metadata": 0,
-                                               "errors": 0, "stale_removed": 0,
-                                               "stale_titles": 0, "stale_title_names": []})()
+    def _scan_libraries_worker(self, libraries: list[tuple[str, Path, str]], probe_enabled: bool,
+                               force_refresh: bool = False) -> None:
+        # Settings, file operations and drive recovery can change the library
+        # before the reconciliation scan starts.
+        combined = ScanResult(stale_title_names=[])
         try:
             repository = LibraryRepository(self.database_path)
             try:
@@ -865,12 +870,13 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
                         result = LibraryScanner(repository, root, location, kind, probe_enabled).scan()
                         for field in ("scanned", "probed", "reused_metadata", "errors", "stale_removed", "stale_titles"):
                             setattr(combined, field, getattr(combined, field) + getattr(result, field))
+                        combined.index_changed |= result.index_changed
                         combined.stale_title_names.extend(result.stale_title_names or [])
                     except Exception:
                         combined.errors += 1
             finally:
                 repository.close()
-            GLib.idle_add(self._finish_scan, combined, None)
+            GLib.idle_add(self._finish_scan, combined, None, force_refresh)
         except Exception as error:
             GLib.idle_add(self._finish_scan, None, str(error))
 
@@ -917,7 +923,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         except Exception as error:
             GLib.idle_add(self._finish_scan, None, str(error))
 
-    def _finish_scan(self, result: object | None, error: str | None) -> bool:
+    def _finish_scan(self, result: ScanResult | None, error: str | None,
+                     force_refresh: bool = False) -> bool:
         self._rescan_running = False
         if self._closing:
             return GLib.SOURCE_REMOVE
@@ -938,7 +945,12 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
             if result.errors: details.append(f"{result.errors:,} errors")
             self.status.set_label(" · ".join(details))
             self._update_review_badge()
-            self._refresh_library_in_background()
+            grid = self.stack.get_visible_child_name() in ("watched-library", "downloads-library")
+            if (force_refresh or not grid or result.errors or result.stale_removed
+                    or result.index_changed):
+                self._refresh_library_in_background()
+            else:
+                self.home_page.invalidate()
         if self._full_scan_requested:
             self._full_scan_requested = False
             self._deferred_paths.clear()     # the full scan covers them
@@ -968,6 +980,8 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         Other pages load their data when the user opens them. In particular, a
         title or a nested collection must not be replaced by its parent view.
         """
+        if self._closing:
+            return
         self.home_page.invalidate()
         visible = self.stack.get_visible_child_name()
         if visible == "home":
