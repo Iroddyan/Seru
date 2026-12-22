@@ -2,7 +2,6 @@
 from collections import Counter
 from contextlib import contextmanager
 from io import BytesIO
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,20 +21,9 @@ class Repository:
             {"name": "Zed", "title_count": 5},
         ]
 
-    def list_anime(self, library, **_kwargs):
-        return ([{"title_key": "one"}, {"title_key": "two"}]
-                if library == "anime" else [])
-
-    def metadata_override(self, *_identity):
-        return None
-
-    def metadata_match(self, _library, title):
-        return {"provider": "test", "provider_id": title}
-
-    def cached_metadata(self, _provider, provider_id):
-        genres = (["Action", "action", {"name": "Sci-Fi"}] if provider_id == "one"
-                  else [{"name": "Action"}, "Science Fiction"])
-        return {"payload_json": json.dumps({"genres": genres})}
+    def directory_titles(self):
+        yield {}, "test", {"genres": ["Action", "action", {"name": "Sci-Fi"}]}
+        yield {}, "test", {"genres": [{"name": "Action"}, "Science Fiction"]}
 
     def production_studios(self):
         return list(self.studios)

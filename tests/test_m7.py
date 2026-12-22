@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -73,31 +72,13 @@ class PersonalFavoritesStorageTests(unittest.TestCase):
 
 
 class M7BrowsingAndAvailabilityTests(unittest.TestCase):
-    def test_year_groups_use_resolved_values_and_count_per_library_title(self):
-        class Repository:
-            def __init__(self, _path):
-                self.closed = False
-
-            def list_anime(self, library_type, **_kwargs):
-                records = {
-                    "anime": [
-                        {"title_key": "same", "release_year": SimpleNamespace(label="2020")},
-                        {"title_key": "unknown", "release_year": SimpleNamespace(label=UNKNOWN_YEAR)},
-                    ],
-                    "movies": [
-                        {"title_key": "same", "release_year": SimpleNamespace(label="2020")},
-                        {"title_key": "same", "release_year": SimpleNamespace(label="2020")},
-                    ],
-                }
-                return records.get(library_type, [])
-
-            def close(self):
-                self.closed = True
-
-        with (patch("seru.ui.years.LibraryRepository", Repository),
-              patch("seru.ui.years.LIBRARY_TYPES", ("anime", "movies"))):
+    def test_year_worker_returns_counts_and_closes_its_repository(self):
+        with patch("seru.ui.years.LibraryRepository") as factory:
+            repository = factory.return_value
+            repository.year_counts.return_value = {"2020": 2, UNKNOWN_YEAR: 1}
             counts = _year_counts(Path("unused.db"))
-        self.assertEqual(counts, {"2020": 2, UNKNOWN_YEAR: 1})
+            self.assertEqual(counts, {"2020": 2, UNKNOWN_YEAR: 1})
+            repository.close.assert_called_once_with()
 
     def test_mount_presence_prevents_scanning_a_directory_under_an_unmounted_drive(self):
         with TemporaryDirectory(prefix="seru-m7-mount-") as temporary:

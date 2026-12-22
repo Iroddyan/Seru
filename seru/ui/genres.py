@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections import Counter
-import json
 from pathlib import Path
 from typing import Callable
 
@@ -11,7 +10,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, GdkPixbuf, GLib, Gtk
 
-from ..database.repository import LIBRARY_TYPES, LibraryRepository
+from ..database.repository import LibraryRepository
 from ..metadata.genre_aliases import genre_search_names, normalize_genres
 from .card_grid import align_card_grid
 from .page_header import PageHeader
@@ -34,23 +33,8 @@ def _icon_filename(genre: str) -> Path:
 
 def _genre_counts(repository: LibraryRepository) -> Counter[str]:
     """Count titles with each cached genre, matching the tag-results semantics."""
-    counts: Counter[str] = Counter()
-    for library_type in LIBRARY_TYPES:
-        for item in repository.list_anime(library_type, folder_filter="preferred", sort_by="title"):
-            identity = (library_type, str(item["title_key"]))
-            source = repository.metadata_override(*identity) or repository.metadata_match(*identity)
-            if source is None:
-                continue
-            cached = repository.cached_metadata(str(source["provider"]), str(source["provider_id"]))
-            if cached is None or not cached["payload_json"]:
-                continue
-            try:
-                payload = json.loads(cached["payload_json"])
-            except (TypeError, ValueError):
-                continue
-            raw = payload.get("genres") if isinstance(payload, dict) else None
-            counts.update(name.casefold() for name in normalize_genres(raw))
-    return counts
+    return Counter(name.casefold() for _, _, payload in repository.directory_titles()
+                   for name in normalize_genres(payload.get("genres")))
 
 
 def _icon_for_theme(path: Path, dark: bool) -> GdkPixbuf.Pixbuf | None:

@@ -54,6 +54,9 @@ class PerformanceTests(unittest.TestCase):
     def test_retrieval_sql_limits(self):
         limits = json.loads((bench.PERF / "baseline.json").read_text())["retrieval_sql"]
         self.assertEqual(set(limits), set(PAGES) - {"settings"})
+        # Keep the verified release baseline intact until the next release.
+        for page, limit in {"genres": 2, "studios": 2, "years": 16}.items():
+            limits[page] = min(limits[page], limit)
         actual = bench.sample(bench.ROOT, "queries")
         self.assertEqual(actual.keys(), limits.keys())
         for key, count in actual.items():
@@ -78,6 +81,10 @@ class PerformanceTests(unittest.TestCase):
     @unittest.skipUnless(HAS_DISPLAY, "SQL budgets require GTK")
     def test_page_sql_limits(self):
         limits = self.budgets()
+        for visit in ("first", "return"):
+            for page, limit in {"genres": 15, "studios": 15, "years": 16}.items():
+                row = limits[f"{visit}/{page}"]
+                row["sql_limit"] = min(row["sql_limit"], limit)
         actual = bench.sample(bench.ROOT)
         self.assertEqual(actual.keys(), limits.keys())
         for key, row in actual.items():

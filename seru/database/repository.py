@@ -1,6 +1,7 @@
 """SQLite access to the rebuildable index and durable Seru-owned data."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -57,6 +58,17 @@ _CARD_KIND_SQL = """CASE WHEN EXISTS(SELECT 1 FROM episodes ce WHERE ce.title_id
     THEN 'series' WHEN EXISTS(SELECT 1 FROM movies cm WHERE cm.title_id=t.title_id)
     THEN 'movie' ELSE t.kind END"""
 
+# Choose overrides before joining the cache. An uncached override must
+# suppress the automatic match, including its artwork.
+_METADATA_SOURCES_SQL = """WITH sources AS (
+    SELECT library_type,title_key,provider,provider_id,NULL AS artwork_path
+    FROM metadata_overrides
+    UNION ALL
+    SELECT m.library_type,m.title_key,m.provider,m.provider_id,m.artwork_path
+    FROM metadata_matches m
+    WHERE NOT EXISTS (SELECT 1 FROM metadata_overrides o
+                      WHERE o.library_type=m.library_type AND o.title_key=m.title_key)
+)"""
 
 
 def unwatched_location_id(library_type: str, folder_name: str) -> str:
@@ -1090,54 +1102,79 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                                           str(item["title"]).casefold()))
         return result
 
+    def directory_titles(self) -> Iterator[tuple[sqlite3.Row, str, dict]]:
+        """One lightweight row per indexed title, including unmatched titles.
+
+        Keep the small index rows in memory and stream the larger provider
+        payloads. Both Watched and Unwatched contribute to the same identity.
+        """
+        placeholders = ",".join("?" for _ in LIBRARY_TYPES)
+        rows = self.connection.execute(f"""
+            SELECT t.library_type,t.title_key,t.title_id,t.display_title,t.year,
+                   {_CARD_KIND_SQL} AS kind
+            {self._FILE_TITLE_JOIN} JOIN library_locations l USING(location_id)
+            WHERE l.library_type IN ({placeholders})
+            GROUP BY t.title_id
+        """, LIBRARY_TYPES)
+        titles = {(row["library_type"], row["title_key"]): row for row in rows}
+        for library, key, provider, raw in self.user_connection.execute(f"""
+                {_METADATA_SOURCES_SQL}
+                SELECT s.library_type,s.title_key,s.provider,c.payload_json
+                FROM sources s JOIN metadata_cache c USING(provider,provider_id)
+                """):
+            title = titles.pop((library, key), None)
+            if title is None:
+                continue
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                payload = None
+            yield title, provider, payload if isinstance(payload, dict) else {}
+        for title in titles.values():
+            yield title, "", {}
+
+    def year_counts(self) -> Counter[str]:
+        """Resolve years as on cards, even for titles without a provider match."""
+        corrections = {(library, key): year for library, key, year in self.user_connection.execute(
+            "SELECT library_type,title_key,year FROM year_corrections")}
+        counts: Counter[str] = Counter()
+        unresolved = []
+        for title, _, payload in self.directory_titles():
+            identity = (title["library_type"], title["title_key"])
+            year = resolve_release_year(kind=title["kind"], override=corrections.get(identity),
+                                        payload=payload, indexed=title["year"])
+            if year.value is None:
+                unresolved.append(dict(title_id=title["title_id"], kind=title["kind"], release_year=year))
+            else:
+                counts[year.label] += 1
+        self._fill_filename_years(unresolved)
+        counts.update(item["release_year"].label for item in unresolved)
+        return counts
+
     def production_studios(self) -> list[dict[str, object]]:
-        """Aggregate production organizations and available TMDB logos across the library."""
+        """Count each studio once per title, preserving first-logo selection."""
+        ordered = []
+        for title, provider, payload in self.directory_titles():
+            organizations = _metadata_studios(payload)
+            if organizations:
+                display = self._provider_title(provider, payload, title["display_title"])
+                order = (LIBRARY_TYPES.index(title["library_type"]), display.casefold(),
+                         title["title_key"].casefold(), title["title_id"])
+                ordered.append((order, organizations))
+
         studios: dict[str, dict[str, object]] = {}
-        for library_type in LIBRARY_TYPES:
-            for item in self.list_anime(library_type, sort_by="title"):
-                identity = (library_type, str(item["title_key"]))
-                source = self.metadata_override(*identity) or self.metadata_match(*identity)
-                if source is None:
-                    continue
-                cached = self.cached_metadata(str(source["provider"]), str(source["provider_id"]))
-                if cached is None or not cached["payload_json"]:
-                    continue
-                try:
-                    payload = json.loads(cached["payload_json"])
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(payload, dict):
-                    continue
-
-                organizations = _metadata_studios(payload)
-
-                seen_for_title: set[str] = set()
-                for organization in organizations:
-                    name = str(organization["name"]).strip()
-                    key = name.casefold()
-                    if not key or key in seen_for_title:
-                        continue
-                    seen_for_title.add(key)
-                    entry = studios.setdefault(key, {
-                        "name": name, "title_count": 0, "logo_path": None,
-                        "company_id": None, "title_ids": set(),
-                    })
-                    title_ids = entry["title_ids"]
-                    if int(item["title_id"]) not in title_ids:
-                        title_ids.add(int(item["title_id"]))
-                        entry["title_count"] = int(entry["title_count"]) + 1
-                    logo_path = organization.get("logo_path")
-                    if logo_path and not entry["logo_path"]:
-                        entry["logo_path"] = str(logo_path)
-                        if organization.get("id") is not None:
-                            entry["company_id"] = int(organization["id"])
-
-        result = []
-        for entry in studios.values():
-            entry.pop("title_ids", None)
-            result.append(entry)
-        result.sort(key=lambda entry: str(entry["name"]).casefold())
-        return result
+        for _, organizations in sorted(ordered):
+            for organization in organizations:
+                name = str(organization["name"]).strip()
+                entry = studios.setdefault(name.casefold(), {
+                    "name": name, "title_count": 0, "logo_path": None, "company_id": None,
+                })
+                entry["title_count"] = int(entry["title_count"]) + 1
+                if organization.get("logo_path") and not entry["logo_path"]:
+                    entry["logo_path"] = str(organization["logo_path"])
+                    if organization.get("id") is not None:
+                        entry["company_id"] = int(organization["id"])
+        return sorted(studios.values(), key=lambda entry: str(entry["name"]).casefold())
 
     @staticmethod
     def _external_display_title(match: sqlite3.Row | None, fallback: str) -> str:
@@ -1147,12 +1184,15 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             payload = json.loads(match["payload_json"])
         except (TypeError, ValueError):
             return fallback
+        return LibraryRepository._provider_title(str(match["provider"]), payload, fallback)
+
+    @staticmethod
+    def _provider_title(provider: str, payload: object, fallback: str) -> str:
         if not isinstance(payload, dict):
             return fallback
         display_title = payload.get("seru_display_title")
         if isinstance(display_title, str) and display_title.strip():
             return preferred_display_title(display_title, fallback)
-        provider = str(match["provider"])
         if provider == "anilist":
             titles = payload.get("title")
             titles = titles if isinstance(titles, dict) else {}
@@ -1368,12 +1408,19 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
         if not unknown:
             return
         years = {title_id: set() for title_id in unknown}
-        placeholders = ",".join("?" for _ in unknown)
-        for title_id, path in self.connection.execute(
-                f"""SELECT COALESCE(e.title_id,mv.title_id),m.relative_path FROM media_files m
-                    LEFT JOIN episodes e ON e.episode_id=m.episode_id
-                    LEFT JOIN movies mv ON mv.movie_id=m.movie_id
-                    WHERE COALESCE(e.title_id,mv.title_id) IN ({placeholders})""", tuple(unknown)):
+        # The coalesced title ID requires a file scan. For large directories,
+        # scan once and filter here instead of repeating it for each SQL batch.
+        sql = """SELECT COALESCE(e.title_id,mv.title_id),m.relative_path FROM media_files m
+                 LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                 LEFT JOIN movies mv ON mv.movie_id=m.movie_id"""
+        args = ()
+        if len(unknown) <= 500:
+            placeholders = ",".join("?" for _ in unknown)
+            sql += f" WHERE COALESCE(e.title_id,mv.title_id) IN ({placeholders})"
+            args = tuple(unknown)
+        for title_id, path in self.connection.execute(sql, args):
+            if title_id not in unknown:
+                continue
             year = resolve_release_year(kind=str(unknown[title_id]["kind"]), filename=path)
             if year.value is not None:
                 years[title_id].add(year)
@@ -1514,18 +1561,8 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
 
     def _ranking_metadata(self) -> dict[tuple[str, str], sqlite3.Row]:
         """Load each effective provider record and its user flags in one query."""
-        # Resolve overrides before joining the cache. A missing override payload
-        # must not fall back to the automatic match (or its artwork).
-        rows = self.user_connection.execute("""
-            WITH sources AS (
-                SELECT library_type,title_key,provider,provider_id,NULL AS artwork_path
-                FROM metadata_overrides
-                UNION ALL
-                SELECT m.library_type,m.title_key,m.provider,m.provider_id,m.artwork_path
-                FROM metadata_matches m
-                WHERE NOT EXISTS (SELECT 1 FROM metadata_overrides o
-                                  WHERE o.library_type=m.library_type AND o.title_key=m.title_key)
-            )
+        rows = self.user_connection.execute(f"""
+            {_METADATA_SOURCES_SQL}
             SELECT s.library_type,s.title_key,s.provider,c.payload_json,
                    COALESCE(NULLIF(c.artwork_path,''),s.artwork_path) AS artwork_path,
                    y.year, w.watching_id IS NOT NULL AS watching, f.title_key IS NOT NULL AS favorite

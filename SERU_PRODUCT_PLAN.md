@@ -1,8 +1,59 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.4 (Commit-114)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.5 (Commit-115)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## P4 directory queries (Commit-115)
+
+Genres, Studios and Years now read indexed titles and stream cached metadata
+in two queries. Watched and Unwatched files share a single title within each
+library. Manual metadata choices still take precedence. Studios uses the
+same library and display order to choose names and logos. Years reads
+corrections separately and checks filenames across both sides in one
+additional query when needed. Opening a directory entry still uses the
+existing title results page. Database schemas are unchanged.
+
+### P4 verification
+
+Seven paired runs compared Commit-114 with the isolated P4 candidate, alternating
+which ran first. Each process used fresh copies of the same library snapshot
+with 257 titles and 5,770 files. The medians below cover data retrieval after
+one warmup. SQL tracing ran separately. Years includes opening its repository
+(13 statements). Genres and Studios use an open repository in this measurement.
+
+| Directory | v11.4 median | v11.5 median | SQL before | SQL after |
+| --- | ---: | ---: | ---: | ---: |
+| Genres | 469.7 ms | 18.7 ms | 2,321 | 2 |
+| Studios | 432.5 ms | 20.4 ms | 2,321 | 2 |
+| Years | 365.2 ms | 27.2 ms | 1,565 | 17 |
+
+All 26 genre counts, 374 ordered studio records including logo choices and
+34 year groups matched. Separate tests at 32, 500, 501 and 5,000 titles
+verified that retrieval takes two statements for Genres and Studios and
+four for Years with filename fallback on an open repository. The tests
+also lower the SQL limits for first and repeat visits without changing
+the pinned release measurements.
+
+Five additional pairs measured GTK grid construction on an isolated
+Broadway display using the same snapshot and a copy of the logo cache.
+Each run measured the time to populate the grid on the first two reloads,
+including the Years worker. These timings exclude on-screen painting,
+navigation transitions and waiting for asynchronous logos. Studio downloads
+were disabled. The default filter showed 85 multi-title studios.
+
+| Directory | First reload, v11.4 → v11.5 | Repeat reload, v11.4 → v11.5 |
+| --- | ---: | ---: |
+| Genres | 898.3 → 800.5 ms | 1130.2 → 389.8 ms |
+| Studios | 586.8 → 161.7 ms | 599.8 → 170.7 ms |
+| Years | 457.8 → 75.4 ms | 484.2 → 66.6 ms |
+
+The first Genres reload varied from 428 to 885 ms on the candidate. In a
+separate five-reload profile the 26 SVG icon calls took a median 66% of
+grid construction time. P4 leaves icon rendering unchanged.
+
+The headless suite ran 756 tests with 185 display-dependent skips.
+All 756 passed on the isolated GTK display.
 
 ## P3 scanner optimization (Commit-114)
 

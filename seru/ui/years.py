@@ -11,7 +11,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, GLib, Gtk
 
-from ..database.repository import LIBRARY_TYPES, LibraryRepository
+from ..database.repository import LibraryRepository
 from ..presentation.wording import UNKNOWN_YEAR
 from .card_grid import align_card_grid
 from .page_header import PageHeader
@@ -20,20 +20,11 @@ _YEAR_WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="SeruYears"
 
 
 def _year_counts(database_path: Path) -> Counter[str]:
-    counts: Counter[str] = Counter()
     repository = LibraryRepository(database_path)
     try:
-        seen: set[tuple[str, str]] = set()
-        for library_type in LIBRARY_TYPES:
-            for item in repository.list_anime(library_type, folder_filter="preferred", sort_by="title"):
-                identity = (library_type, str(item["title_key"]))
-                if identity in seen:
-                    continue
-                seen.add(identity)
-                counts[item["release_year"].label] += 1
+        return repository.year_counts()
     finally:
         repository.close()
-    return counts
 
 
 class YearsPage(Gtk.Box):
