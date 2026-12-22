@@ -1,4 +1,5 @@
 """D3 async loading, exact-item Resume and progress controls on temporary data."""
+import gc
 import time
 import threading
 import unittest
@@ -224,6 +225,54 @@ class D3InterfaceTests(unittest.TestCase):
         self.assertEqual(page.content.get_visible_child_name(), "empty")
         page.show_tab("Up Next")
         self.assertEqual(list(page._visible_tiles), [("tv", "running")])
+
+    def test_home_reload_releases_sections(self):
+        page = self.home()
+        sections = [box.weak_ref() for box in page._section_containers.values()]
+        slots = [slot.weak_ref() for slot in page._slots.values()]
+        recent = page._recent_row.weak_ref()
+        self.assertTrue(sections and slots)
+        page.reload()
+        self.wait(lambda: not page._pending)
+        gc.collect()
+        self.assertFalse(any(ref() is not None for ref in sections + slots + [recent]))
+        slot = page._slots["recent"]
+        for visible in (False, True):
+            slot.set_visible(visible)
+            self.assertEqual(page._section_containers["recent"].get_visible(), visible)
+
+    def test_home_releases_rotated_and_reloaded_continue_cards(self):
+        self.index("First")
+        self.index("Second")
+        page = self.home()
+        self.assertEqual(len(page._continue_widgets), 2)
+        before = [tile.weak_ref() for tile in page._continue_widgets]
+        before.append(page._feature.get_child().heading.weak_ref())
+        page._select_feature(None, 1, True)
+        rotated = [tile.weak_ref() for tile in page._continue_widgets]
+        rotated.append(page._feature.get_child().heading.weak_ref())
+        page.reload()
+        self.wait(lambda: not page._pending)
+        gc.collect()
+        self.assertFalse(any(ref() is not None for ref in before + rotated))
+
+    def test_continue_menu_uses_current_card_after_reload(self):
+        self.index("First")
+        self.index("Second")
+        commands = []
+        page = HomePage(self.f.database, on_continue_action=lambda key, card: commands.append((key, card)))
+        self.pages.append(page)
+        for _ in range(2):
+            page.reload()
+            self.wait(lambda: not page._pending)
+            for tile in page._continue_widgets:
+                self.assertIsNotNone(tile._popover)
+                restart = next(button for button in children(tile._menu_rows)
+                               if isinstance(button, Gtk.Button) and button.get_label() == "Start over")
+                restart.emit("clicked")
+                self.assertEqual(commands[-1][0], "restart")
+                self.assertIs(commands[-1][1], tile.card)
+        self.assertEqual(len(commands), 4)
 
     def test_feature_menu_and_info_follow_manual_rotation(self):
         for name in ("First", "Second"):

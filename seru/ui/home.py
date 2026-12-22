@@ -1176,7 +1176,7 @@ class HomePage(Gtk.ScrolledWindow):
             container.set_visible(False)
             slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             slot.set_visible(False)
-            slot.connect("notify::visible", self._section_visibility_changed, name, container)
+            slot.connect("notify::visible", self._section_visibility_changed, name)
             container.append(slot)
             self.content.append(container)
             self._section_containers[name] = container
@@ -1260,9 +1260,11 @@ class HomePage(Gtk.ScrolledWindow):
             section.set_visible(key not in hidden and self._slots[key].get_visible())
             previous = section
 
-    def _section_visibility_changed(self, slot: Gtk.Widget, _property: object,
-                                    key: str, container: Gtk.Widget) -> None:
-        container.set_visible(key not in self._hidden_sections and slot.get_visible())
+    def _section_visibility_changed(self, slot: Gtk.Widget, _property: object, key: str) -> None:
+        # Signal data must not keep the parent and its entire old section alive.
+        container = slot.get_parent()
+        if container is not None:
+            container.set_visible(key not in self._hidden_sections and slot.get_visible())
 
     def set_playback_snapshot(self, snapshot, *, window_active: bool | None = None) -> None:
         self._session_state = snapshot

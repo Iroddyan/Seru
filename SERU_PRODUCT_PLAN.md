@@ -1,8 +1,14 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.1 (Commit-111)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.2 (Commit-112)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Home widget lifetime (Commit-112)
+
+Home looks up each section’s parent when its visibility changes. Continue actions resolve the current card through a weak reference when clicked. Replacing a banner or shelf can now release its old controls. Page loading, caching, navigation and database schema 13 are unchanged.
+
+Both weak-reference tests failed on v11.1 and passed with the fix. All 735 tests passed on a private GTK Broadway display, including section visibility, feature rotation, playback buttons and menu actions. In a copied profile, Home’s settled private memory started at 78.45 MiB and stayed within 96.20–97.47 MiB from reload 12 through 20. It measured 97.09 MiB after four seconds idle. No tracked old section containers, slots, Continue cards, headers or Recently Added rows survived any of the 20 reloads.
 
 ## Card lifetime (Commit-111)
 

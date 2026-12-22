@@ -93,6 +93,18 @@ def _label(style, lines=1):
 class ContinueCard(Gtk.Box):
     """The artwork opens details. Playback is a separate sibling button."""
 
+    def _connect_click(self, button, callback):
+        # A child button owns its handler. Resolve the card only during the click
+        # so a discarded shelf or banner can release the whole widget tree.
+        owner = self.weak_ref()
+
+        def clicked(source):
+            tile = owner()
+            if tile is not None:
+                callback(tile, source)
+
+        button.connect("clicked", clicked)
+
     def __init__(self, card, on_resume, *, on_open=None, layout="shelf",
                  on_toggle_watching=None, on_open_watching=None, on_continue=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -139,20 +151,22 @@ class ContinueCard(Gtk.Box):
         self.open_button.add_css_class("playback-open")
         self.open_button.update_property([Gtk.AccessibleProperty.LABEL], [str(card['title'])])
         if on_open:
-            self.open_button.connect("clicked", lambda *_: on_open(self.card))
+            self._connect_click(self.open_button, lambda tile, _: on_open(tile.card))
 
         self.resume = Gtk.Button()
         self.action_content = Gtk.Image() if layout == "shelf" else Adw.ButtonContent()
         self.resume.set_child(self.action_content)
         self.resume.add_css_class("playback-action")
-        def activate(_button):
-            if self._open_episodes:
-                on_open(self.card)
-            elif self._on_continue and state_label(self.card.get("next_action")) == "Caught up":
-                self._on_continue("choose", self.card)
+
+        def activate(tile, _button):
+            if tile._open_episodes:
+                on_open(tile.card)
+            elif tile._on_continue and state_label(tile.card.get("next_action")) == "Caught up":
+                tile._on_continue("choose", tile.card)
             else:
-                on_resume(self.card)
-        self.resume.connect("clicked", activate)
+                on_resume(tile.card)
+
+        self._connect_click(self.resume, activate)
         self.bar = Gtk.ProgressBar()
         self.bar.add_css_class("continue-progress")
         self.caption = _label("playback-caption", 2)
@@ -261,7 +275,7 @@ class ContinueCard(Gtk.Box):
         self._episode_key = None
         self._requested_seasons = set()
         self._names = {}
-        self.connect("map", self._load_extras)
+        self.connect("map", ContinueCard._load_extras)
         text.set_halign(Gtk.Align.START)
         eyebrow = Gtk.Box(spacing=9)
         eyebrow.add_css_class("feature-kicker")
@@ -296,7 +310,7 @@ class ContinueCard(Gtk.Box):
         if on_open:
             info = Gtk.Button(child=Adw.ButtonContent(label="More info", icon_name="dialog-information-symbolic"))
             info.add_css_class("feature-info")
-            info.connect("clicked", lambda *_: on_open(self.card))
+            self._connect_click(info, lambda tile, _: on_open(tile.card))
             controls.append(info)
         if self._on_continue or on_toggle or on_watching:
             controls.append(self._build_menu(on_toggle, on_watching))
@@ -314,19 +328,21 @@ class ContinueCard(Gtk.Box):
         if self._on_continue and (on_toggle or on_watching):
             actions.append(Gtk.Separator())
         if on_toggle:
-            self.queue_button = self._menu_item(actions, "", lambda: on_toggle(self.card, self.queue_button))
+            self.queue_button = self._menu_item(actions, "", lambda tile, button: on_toggle(tile.card, button))
             self.update_membership(self.card.get("watching", False))
         if on_watching:
-            self._menu_item(actions, "Open Watching", on_watching)
+            self._menu_item(actions, "Open Watching", lambda *_: on_watching())
         return menu
 
     def _menu_item(self, box, label, callback):
         button = Gtk.Button(label=label)
         button.add_css_class("flat")
-        def activate(_button):
-            self._popover.popdown()
-            callback()
-        button.connect("clicked", activate)
+
+        def activate(tile, source):
+            tile._popover.popdown()
+            callback(tile, source)
+
+        self._connect_click(button, activate)
         box.append(button)
         return button
 
@@ -339,7 +355,7 @@ class ContinueCard(Gtk.Box):
             self._menu_rows.remove(child)
         for command, label in choices:
             self._menu_item(self._menu_rows, label,
-                            lambda key=command: self._on_continue(key, self.card))
+                            lambda tile, _, key=command: tile._on_continue(key, tile.card))
 
     def update_membership(self, saved):
         self.card["watching"] = saved
