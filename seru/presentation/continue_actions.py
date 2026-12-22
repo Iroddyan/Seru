@@ -16,7 +16,11 @@ def state_label(action):
     if not action:
         return ""
     if action.kind == "finished":
-        return "Caught up" if is_episode(action.current_file) else "Finished"
+        if not is_episode(action.current_file):
+            return "Finished"
+        if action.series_status == "Caught Up":
+            return "Caught up"
+        return action.series_status or "Episode finished"
     return {"finished_next": "Up next", "continue": "Resume", "playing": "Playing",
             "paused": "Paused", "unplayed": "Play"}.get(action.kind, "")
 

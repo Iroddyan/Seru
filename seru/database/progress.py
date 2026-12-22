@@ -6,6 +6,7 @@ import uuid
 from .coverage import coverage_policy
 from .episode_history import episode_checkpoint, record_episode_history
 from ..presentation.watch_state import next_action
+from ..presentation.series_progress import series_progress
 from ..presentation.taste import _payload
 
 
@@ -219,6 +220,10 @@ class ProgressRepositoryMixin:
             return []
         if tuple(owner) != identity:
             files = self._progress_index_files(tuple(owner))
+        return self._episode_observations(progress_id, files)
+
+    def _episode_observations(self, progress_id, files):
+        """Reuse availability checks when the caller has already verified the files."""
         by_token = {}
         for file in files:
             token = tuple(file[k] for k in ("device_id", "inode", "file_size", "modified_ns"))
@@ -232,7 +237,7 @@ class ProgressRepositoryMixin:
             token = tuple(row[k] for k in ("item_device_id", "item_inode", "item_file_size", "item_modified_ns"))
             file = by_token.get(token)
             available = (file is not None and file["item_kind"] == "episode"
-                         and self._watching_token(file) == token)
+                         and (file["available"] if "available" in file else self._watching_token(file) == token))
             history.append(dict(row, completed=row["completed_at"] is not None,
                                 available=available, media_file_id=file["media_file_id"] if available else None))
         return history
@@ -318,6 +323,14 @@ class ProgressRepositoryMixin:
             expected_file=(target["location_id"], target["relative_path"]),
             expected_token=tuple(target[k] for k in ("device_id", "inode", "file_size", "modified_ns")))
 
+    def viewing_progress(self, library, key, files, progress):
+        """Use only verified episode observations, independently of the resume point."""
+        if not any(row["item_kind"] == "episode" for row in files):
+            return None
+        history = self._episode_observations(progress["progress_id"], files) if progress else ()
+        completed = {row["media_file_id"] for row in history if row["completed"] and row["available"]}
+        return series_progress(library, key, files, completed, _payload(self, library, key))
+
     def continue_titles(self, limit: int | None = 7, *, session_state: object | None = None,
                         window_active: bool = True, include_finished: bool = False,
                         include_caught_up: bool = False,
@@ -330,7 +343,9 @@ class ProgressRepositoryMixin:
             """SELECT library_type,title_key,updated_at FROM title_progress
                WHERE completed=1 OR position_ms>=30000
                   OR (duration_ms>0 AND position_ms>=duration_ms*0.95)
-               ORDER BY updated_at DESC,progress_id""").fetchall()
+                  OR (? AND EXISTS (SELECT 1 FROM episode_history h
+                       WHERE h.progress_id=title_progress.progress_id AND h.completed_at IS NOT NULL))
+               ORDER BY updated_at DESC,progress_id""", (include_finished,)).fetchall()
         session_identity = getattr(session_state, 'title_ref', None)
         candidates = [(row['library_type'], row['title_key'], row['updated_at']) for row in rows]
         if isinstance(session_identity, (tuple, list)) and len(session_identity) == 2:
@@ -349,21 +364,20 @@ class ProgressRepositoryMixin:
             card = self.home_title_card(int(title['title_id']), 'preferred')
             if card is None:
                 continue
+            if include_finished or progress:
+                card["series"] = self.viewing_progress(library_type, title_key, files, progress)
             action = next_action(card, files, progress, session_state, window_active=window_active)
             active = (isinstance(session_identity, (tuple, list)) and
                       tuple(session_identity) == (library_type, title_key) and
                       action.kind in {'playing', 'paused'})
             caught = action.kind == "finished" and include_caught_up and not include_finished
             if caught:
-                if (action.current_file["is_movie"] or (limit is not None and len(caught_up) >= limit)):
+                if action.series_status != "Caught Up":
                     continue
-                payload = _payload(self, library_type, title_key) or {}
-                if str(payload.get("status", "")).strip().casefold() in {
-                        "ended", "finished", "canceled", "cancelled", "completed"}:
+            elif not active and action.kind not in {"continue", "finished_next"}:
+                series = card.get("series")
+                if not include_finished or not (action.kind == "finished" or (series and series.watched)):
                     continue
-            elif not active and action.kind not in {'continue', 'finished_next'} and not (
-                    include_finished and action.kind == 'finished'):
-                continue
             backdrop = self.metadata_backdrop(library_type, title_key)
             card['backdrop_path'] = backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None
             card['progress'] = progress
@@ -399,6 +413,8 @@ class ProgressRepositoryMixin:
             if identity in seen:
                 continue
             files, progress = self.watch_state_data(*identity)
+            if progress:
+                card["series"] = self.viewing_progress(*identity, files, progress)
             action = next_action(card, files, progress, session_state, window_active=window_active)
             if action.kind not in {'unplayed', 'finished_next'} or action.primary is None:
                 continue

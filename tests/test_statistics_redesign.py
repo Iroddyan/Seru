@@ -64,7 +64,7 @@ class StatisticsTests(unittest.TestCase):
         film, item, _ = f.index("Film", "movies", "Film.mkv")
         f.repo.set_title_progress(film, item, position_ms=60000, duration_ms=60000, completed=True)
         self.assertEqual(watching_counts(f.repo, None),
-                         {"In Progress": 1, "Up Next": 1, "Finished": 1, "All": 2})
+                         {"In Progress": 1, "Up Next": 1, "Caught Up": 0, "Finished": 1, "All": 2})
 
 
 class StorageTests(unittest.TestCase):

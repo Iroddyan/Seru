@@ -22,7 +22,7 @@ from .library_style import install_detail_css
 WATCHING_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="SeruWatching")
 
 
-TABS = ("In Progress", "Up Next", "Finished", "All")
+TABS = ("In Progress", "Up Next", "Caught Up", "Finished", "All")
 
 
 def watching_groups(records):
@@ -33,7 +33,10 @@ def watching_groups(records):
         if entry.get("watching_id"):
             groups["Up Next"].append(entry)
         action = entry.get("next_action")
-        if action and action.kind == "finished":
+        series = (entry.get("card") or {}).get("series")
+        if series and series.status and action and action.kind not in {"playing", "paused", "continue"}:
+            groups[series.status].append(entry)
+        elif not series and action and action.kind == "finished":
             groups["Finished"].append(entry)
         elif entry.get("automatic") or (action and action.kind in
                                         {"playing", "paused", "continue", "finished_next"}):
@@ -42,6 +45,9 @@ def watching_groups(records):
 
 
 def _progress_fraction(entry):
+    series = (entry.get("card") or {}).get("series")
+    if series:
+        return series.fraction
     progress = entry.get("progress") or {}
     if progress.get("completed"):
         return 1.0
@@ -152,7 +158,6 @@ class WatchingPicker(Adw.Dialog):
             self.search.set_sensitive(True)
             self.rows.set_sensitive(True)
             if error:
-                self.status_row.set_visible(True)
                 self.status.set_label(f"Could not update Watching: {error}")
                 return
             record["watching"] = True
@@ -198,14 +203,15 @@ class WatchingPage(Gtk.Box):
         self.add_button.connect("clicked", lambda *_: self.open_picker())
         self.header.actions.append(self.add_button)
         self.append(self.header)
-        # Keep the tabs, sort direction and layout controls together when
-        # their row wraps. The filters popover retains the original strict
-        # position filter (which excludes Next and includes missing files).
         controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
                                min_children_per_line=1, max_children_per_line=4,
                                column_spacing=10, row_spacing=8, margin_start=28, margin_end=28)
         align_card_grid(controls)
-        tabs = Gtk.Box(spacing=4, hexpand=True)
+        tabs = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                           min_children_per_line=1, max_children_per_line=len(TABS),
+                           margin_start=28, margin_end=28, column_spacing=4, row_spacing=4)
+        align_card_grid(tabs)
+        self.append(tabs)
         self.tabs, self.counts = {}, {}
         self._selected_tab = None
         self._resetting = False
@@ -214,7 +220,7 @@ class WatchingPage(Gtk.Box):
             button.add_css_class("watch-tab")
             if self.tabs:
                 button.set_group(self.tabs[TABS[0]])
-            label = Gtk.Box(spacing=7)
+            label = Gtk.Box(spacing=7, halign=Gtk.Align.CENTER)
             label.append(Gtk.Label(label=name))
             count = Gtk.Label(label="0")
             count.add_css_class("watch-count")
@@ -225,7 +231,6 @@ class WatchingPage(Gtk.Box):
             button.connect("toggled", self._tab_changed, name)
             self.tabs[name], self.counts[name] = button, count
             tabs.append(button)
-        controls.append(tabs)
         self.library_filter = Gtk.DropDown.new_from_strings(["All Libraries", *[LIBRARY_LABELS[key] for key in LIBRARY_TYPES]])
         self.library_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Library"])
         self.library_filter.connect("notify::selected", lambda *_: self._fill())
@@ -358,7 +363,7 @@ class WatchingPage(Gtk.Box):
                 return
             for entry in self.records:
                 data = entry["snapshot"]
-                entry["next_action"] = next_action(data, entry.get("watch_files", ()),
+                entry["next_action"] = next_action(entry.get("card") or data, entry.get("watch_files", ()),
                                                    entry.get("progress"), self._session_state,
                                                    window_active=self._window_active)
                 identity = (data['library_type'], data['title_key'])
@@ -389,7 +394,7 @@ class WatchingPage(Gtk.Box):
                 if self._session_state is not session_state or self._window_active != window_active:
                     for entry in self.records:
                         data = entry["snapshot"]
-                        entry["next_action"] = next_action(data, entry.get("watch_files", ()),
+                        entry["next_action"] = next_action(entry.get("card") or data, entry.get("watch_files", ()),
                                                            entry.get("progress"), self._session_state,
                                                            window_active=self._window_active)
                 self.retry_button.set_visible(False)
@@ -475,6 +480,9 @@ class WatchingPage(Gtk.Box):
                 title, description = "No Matching Titles", "Try another tab or filter, or clear the search."
             elif self._selected_tab == "Up Next":
                 title, description = "Nothing saved yet", "Use Save for Up Next to build your queue."
+            elif self._selected_tab == "Caught Up":
+                title = "Nothing caught up yet"
+                description = "Ongoing series appear here once you’ve watched every confirmed release."
             elif self._selected_tab == "Finished":
                 title, description = "Nothing finished yet", "Completed movies and series appear here."
             else:

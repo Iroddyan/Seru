@@ -1,8 +1,34 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v10.7 (Commit-107)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v10.8 (Commit-108)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Watching and series progress (Commit-108)
+
+**Implemented in v10.8.** Seru reads schema 13 without a migration. It uses cached data and existing playback history. No scan, media move or metadata refresh is required.
+
+Watching has a separate row of five wrapping tabs with filtered counts. Grid and list cards show the current playback time and a separate series meter. Progress sorting uses the series fraction for episodes and the file fraction for movies. When an episode is finished with no next action, **Episodes** opens the title for selection. Movie replay and active playback controls remain available. Statistics links to the same groups.
+
+| Evidence | Viewing state |
+| --- | --- |
+| Playing, paused or resumable, including a rewatch | In Progress, retaining previous episode completions |
+| Required episodes missing or unfinished, uncertain numbering, unknown run status or local counts only | In Progress for tracked titles |
+| All required releases watched and the run is ongoing | Caught Up, eligible for a spare Home Continue slot |
+| All required episodes watched and the run is final, or a movie is complete | Finished |
+| Manually saved | Up Next independently of viewing state, including unavailable entries |
+
+All shows each title once. The existing minimum resume time still applies. A short checkpoint cannot hide earlier confirmed completions. Watching uses the same story units, custom ranges, canon rules and broadcast limits as Episode coverage. Within each unit the numerator counts distinct required numbers covered by uniquely matched, completed files across both sides. Specials, duplicate copies, ambiguous fingerprints and replaced files cannot add credit. Folder placement alone contributes none. A verified total includes missing released episodes. Percentages round down so an incomplete run cannot display 100%. With unverified totals, cards label the local count and omit the percentage.
+
+### Verification of Commit-108
+
+All **721 tests passed** under GTK Broadway with fatal criticals enabled. A separate headless run passed **551** and skipped **170** display-dependent tests. Both runs used disposable source copies, profiles and private D-Bus sessions. The nine additional tests cover overlapping episode ranges, season restarts, canon, status uncertainty, missing and replaced files, short checkpoints, replay, release changes, sorting and queue overlap. Updated GTK fixtures check the series meter in both layouts and navigation from Caught Up. The Credits dialog test still emitted a nonfatal GtkBox width warning. The isolated sessions also reported desktop portal or bus diagnostics.
+
+Live GNOME interaction and real Celluloid playback remain unverified for v10.8. The test runs used schema 13.
+
+### Review checks for Commit-108
+
+In a disposable profile, finish only the last episode of a two-episode run. Expect 1/2 in In Progress. Finish the other episode and check Caught Up for an ongoing range or Finished for a final range. Extend the required range to three and expect 2/3 in In Progress. Save the title for Up Next, switch layouts and compare the Statistics links with the corresponding tabs. Confirm that replaying an episode preserves its completion while the time bar follows playback.
 
 ## Per-episode playback history (Commit-107)
 
@@ -10,7 +36,7 @@ Seru records observed playback and explicit finishes in the same database transa
 
 Schema 13 imports a title’s last checkpoint only if it identifies an episode file by its full fingerprint and contains a positive position or a completion flag. Launches, selections, folder placement and gaps in episode numbers provide no evidence of completion. A missing or replaced file keeps its history. Its replacement starts independently. Within the resolved title, the history reader checks the file fingerprint before attaching an index ID and leaves duplicate matches unresolved. Use it off the GTK thread.
 
-Seru v10.7 adds the history records and reader. The Watching redesign, series totals and Caught Up rules remain planned for Commit-108.
+Seru v10.7 added the history records and reader used by Commit-108.
 
 ### Verification of Commit-107
 
@@ -160,13 +186,13 @@ Headless checks cover mixed folder sides, next-episode grouping, calendar gaps, 
 
 Home features one of the seven Continue results and shows the others once in a horizontal row. The user controls rotation with dots and previous/next buttons. More info and artwork open details. Playback buttons use the existing primary action and file checks. Pick for me uses the current filters and section preferences. The global search, sidebar destinations, status links, and independent background loaders remain available.
 
-Watching uses a responsive landscape grid and a compact list. In Progress includes titles ready for a next episode. Up Next is the independent manual queue. Finished is based on the shared final-item action. All preserves a combined, deduplicated view. The original incomplete-position filter and availability controls are under More filters. Missing entries keep their last known facts, removal and relinking. No database schema, media, or player changes.
+Watching uses a responsive landscape grid and a compact list. In Progress includes titles ready for a next episode. Up Next is the independent manual queue. Commit-108 supersedes the original final-item rule for series. All preserves a combined, deduplicated view. The original incomplete-position filter and availability controls are under More filters. Missing entries keep their last known facts, removal and relinking. No database schema, media, or player changes.
 
 **Verification** — The headless suite passed 382 tests and skipped 163 of 545. Separately, 54 targeted GTK tests passed on a temporary Wayland test display, using a local SVG decoder for the bright-art fixture because the sandboxed image service could not connect to D-Bus. Native renders were inspected with fixture textures in dark and light modes, including 150% text. A focus-out warning occurred during the picker test. Live desktop interaction, normal desktop artwork loading and Celluloid playback still need a manual check.
 
 **Continue and Watching update (Commit-091, historical)**
 
-Home Continue uses one scrolling row. Both views show compact story units, live timestamps during playback or pause, and a thicker progress bar for incomplete items. Artwork opens details. The action opens details and starts the primary playback action. Watching groups completed movies and series under Finished and keeps the existing search, sort and filters. Home Up Next retains its previous card layout.
+Home Continue uses one scrolling row. Both views show compact story units, live timestamps during playback or pause, and a thicker progress bar for incomplete items. Artwork opens details. The action opens details and starts the primary playback action. Watching originally grouped completed movies and series under Finished. Commit-108 separates ongoing series from final runs. Home Up Next retains its previous card layout.
 
 Headless checks cover automatic membership, saved entries, completed items, live positions and action labels. Desktop layout and live Celluloid playback still need verification.
 

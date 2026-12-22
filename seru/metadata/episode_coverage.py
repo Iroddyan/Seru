@@ -77,6 +77,7 @@ class Unit:
     present: frozenset[int]
     missing: frozenset[int]
     verified: bool
+    watched: int = 0
 
     @property
     def total(self):
@@ -94,6 +95,7 @@ class Report:
     note: str
     mixed: frozenset[int] = frozenset()
     stories: tuple[tuple[str, str], ...] = ()
+    release_status_unknown: bool = False
 
     @property
     def verified(self):
@@ -198,7 +200,7 @@ def expectations(library, key, policy, payload):
                              "Only internal numbering gaps can be checked. Release totals are unknown.")
 
 
-def episode_coverage(library, key, rows, policy=Policy(), payload=None):
+def episode_coverage(library, key, rows, policy=Policy(), payload=None, *, completed_ids=frozenset()):
     """Compare distinct indexed episodes across both locations in compatible units."""
     mode = policy.effective(library, key)
     expected, final, note = expectations(library, key, policy, payload or {})
@@ -209,6 +211,7 @@ def episode_coverage(library, key, rows, policy=Policy(), payload=None):
     layout = build_episode_layout(regular)
     labels = dict(layout.choices)
     found = defaultdict(set)
+    watched = defaultdict(set)
     uncertain = 0
     sources = {}
     groups = defaultdict(set)
@@ -242,6 +245,8 @@ def episode_coverage(library, key, rows, policy=Policy(), payload=None):
                 uncertain += 1
                 break
         found[unit].update(numbers)
+        if row.get("media_file_id") in completed_ids:
+            watched[unit].update(numbers)
     units = []
     excluded = 0
     if absolute:
@@ -269,11 +274,15 @@ def episode_coverage(library, key, rows, policy=Policy(), payload=None):
         label = labels.get(unit) or f"Season {unit}"
         if unit == 0:
             label = "Unnumbered season"
-        units.append(Unit(label, frozenset(numbers & required), frozenset(required - numbers), known))
+        units.append(Unit(label, frozenset(numbers & required), frozenset(required - numbers),
+                          known, len(watched[unit] & required)))
     run = canon_run(library, key) if mode == "canon" else None
     # Never assign a missing number to an arc based on the folder next to it.
     breakdown = tuple((labels[group], number_ranges(numbers))
                       for group, numbers in sorted(stories.items()) if numbers
                       and (absolute or any(len(keys) > 1 and group in keys for keys in groups.values())))
+    # A cached last broadcast can establish a count without identifying an ongoing run.
+    unknown_status = (not absolute and mode != "custom" and not final
+                      and (payload or {}).get("status") not in ("Returning Series", "In Production", "RELEASING"))
     return Report(policy, mode, tuple(units), uncertain, excluded, final, note,
-                  run.mixed if run else frozenset(), breakdown)
+                  run.mixed if run else frozenset(), breakdown, unknown_status)

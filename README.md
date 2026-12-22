@@ -1,6 +1,6 @@
 # セル / Seru
 
-Current version: **v10.7** (Commit-107).
+Current version: **v10.8** (Commit-108).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
@@ -8,9 +8,18 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 ## Current status
 
-**Commit-107** — Seru now keeps [playback history for each episode file](#playback-progress). Moving to episode 3 preserves the saved position for episode 2. Replaying an episode preserves its first completion. Continue still follows the latest item for the title. Watching cards and progress percentages are unchanged.
+**Commit-108 (v10.8)** — Watching now shows how many episodes you’ve finished across the whole series. The separate time bar still tracks the current file. Switch between grid and list or sort by **Progress** to compare titles. [Rules and verification](SERU_PRODUCT_PLAN.md#watching-and-series-progress-commit-108)
 
-**Database upgrade.** On first open, v10.7 backs up an older user database and upgrades it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
+- **In Progress** includes active rewatches, titles with more episodes to watch and series whose completion Seru cannot verify.
+- **Caught Up** means every required episode released so far has a recorded finish and the series is ongoing. A new required release can return it to In Progress before you download it.
+- **Finished** covers completed movies and verified final runs. Finishing the last file alone cannot establish a series finish.
+- **Up Next** keeps your saved titles in any state. **All** counts each title once.
+
+**Commit-108 verification** — All 721 tests passed with GTK Broadway. The headless run passed 551 and skipped 170 display-dependent tests. Live GNOME and Celluloid checks remain pending for v10.8.
+
+**Commit-107** — Seru now keeps [playback history for each episode file](#playback-progress). Moving to episode 3 preserves the saved position for episode 2. Replaying an episode preserves its first completion. Continue still follows the latest item for the title.
+
+**Database upgrade.** Like v10.7, v10.8 backs up an older user database and upgrades it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
 
 **[Verification](SERU_PRODUCT_PLAN.md#verification-of-commit-107)** — All 712 tests passed under GTK Broadway, including ten new regression tests for the [four review fixes](SERU_PRODUCT_PLAN.md#review-fixes-for-commit-107). The headless run passed 543 tests and skipped 169 display-dependent cases. A schema 12 upgrade on a disposable copy preserved all 28 application tables and imported nine eligible episode checkpoints.
 
@@ -82,7 +91,7 @@ The baseline review passed 18 tests, database integrity checks, and imports of a
 
 | Area | Direction | Status |
 | --- | --- | --- |
-| Watching | In Progress, Up Next, Finished and All tabs, grid and list views | Implemented and tested with GTK fixtures |
+| Watching | In Progress, Up Next, Caught Up, Finished and All tabs, grid and list views | Implemented and tested with GTK fixtures |
 | Playback progress | Capture an observed item and position, show it in Watching, and resume an available incomplete item | Implemented; see playback progress below |
 | Naming | Concise Apple-style names and action labels throughout the interface | Applied to navigation, Settings, and commands in M2 |
 | Movie cards | Show `Movie` for one film; retain meaningful multi-film/mixed-title counts | Implemented and verified in M3 |
@@ -137,9 +146,9 @@ D2 verification: **198 tests passed**, including display-backed GTK checks using
 - Home defaults to **Continue**, **Up Next**, **New Episodes**, **Recently Added**, **Pick for me**, **Personal Favorites**, **Because You Ranked…** and **Top Rated**. Customize Home still controls section order and visibility. The header shortcut picks a new title using your existing filters and takes you to the recommendation.
 - Continue features the latest eligible title. Select a dot or a navigation button to feature another title. Up to six other titles appear in the scrolling row. **See all** opens the unfiltered In Progress tab. Empty sections stay hidden.
 - Select artwork or **More info** for details. The separate playback control opens the title, verifies its identity and the latest file state, and runs the primary action. Cards show saved or live positions when known. A completed episode offers **Next** when another file follows. The poster is the fallback when backdrop art is unavailable.
-- **Watching** opens on In Progress when available. Up Next keeps manually saved entries, including those with playback history. Finished shows completed movies and series with no following episode. All includes each title once. Search and filters update tab counts. Grid and list views share playback actions, removal and relinking. More filters contains availability and the original incomplete-position filter. Progress sorting joins Continue Order, Title and Recently Watched.
+- **Watching** opens on In Progress when available. Up Next keeps manually saved entries, including those with playback history. Caught Up and Finished use the series rules above. All includes each title once. Search and filters update tab counts. Grid and list views share playback actions, removal and relinking. More filters contains availability and the original incomplete-position filter. Progress sorting joins Continue Order, Title and Recently Watched.
 - Dashboard queries run off GTK in a dedicated pool, with independent sections, stale-result guards and Refresh on errors. Slow artwork or Favorites work does not block Continue.
-- Statistics reads **all libraries and both folder sides**. Runtime sums measured file durations. The Watching shortcuts use the same unfiltered groups as Watching. A saved title may also be in progress or finished. Indexed storage and whole-folder usage have separate views.
+- Statistics reads **all libraries and both folder sides**. Runtime sums measured file durations. The Watching shortcuts use the same unfiltered groups as Watching. Saved titles can overlap any viewing state. Indexed storage and whole-folder usage have separate views.
 - Recently Watched keeps titles without playback history last. Unavailable saved titles remain filterable under Up Next and All.
 
 D3 passed **217 tests** with GTK display access and temporary data. Fixture screenshot coverage and local timing results are recorded separately from the earlier Cartoons prerequisite in the [product plan](SERU_PRODUCT_PLAN.md#design-track). D3 makes no schema changes, next-episode inference, per-episode watched history or broader M6 migration.
@@ -234,7 +243,9 @@ Choosing **Mark finished** for a previously played episode keeps its last positi
 
 For playback started in Seru, one long-lived Celluloid session owns a private mpv connection and reports the actual item, position, duration, and `none` / `playing` / `paused` / `ended` state. Playing another episode flushes the outgoing position before `loadfile ... replace`; it keeps the same player window and associates later progress with the new file. Resume on the paused current item raises the existing player and unpauses it over IPC. UI state changes are dispatched on GTK's main thread.
 
-Watching displays the last recorded item and, when duration is known, a progress bar. One shared next-action function drives Home, Watching and detail status. A saved position is resumable from 30 seconds; at 95% it counts as finished, while a Watched-folder file is watched by placement. Saved positions remain usable on Watched-folder files when rewatching. Celluloid reports `end-file` reason `eof` as durable completion; `stop` and `quit` do not. Playback does not advance automatically, change Watching membership, or move files. A launch alone is not progress.
+Watching counts distinct required episodes from verified files on both library sides. A double episode can add two to the count. Alternate copies and overlapping ranges count once. **Local episodes watched** uses the indexed episode count when the release total is uncertain. Even a full local bar leaves the series unverified. Check **Episode coverage** on the title page to review numbering or set required ranges.
+
+Watching displays the current item and, when duration is known, its time bar. One shared next-action function drives Home, Watching and detail status. A saved position is resumable from 30 seconds; at 95% it counts as finished, while a Watched-folder file is watched by placement. Saved positions remain usable on Watched-folder files when rewatching. Celluloid reports `end-file` reason `eof` as durable completion; `stop` and `quit` do not. Playback does not advance automatically, change Watching membership, or move files. A launch alone is not progress.
 
 The saved item and position live in the durable user database, separately from the rebuildable index. Unambiguous moves on the same filesystem can reconnect by file identity; missing, replaced, cross-filesystem, or ambiguous files are not guessed. A tracking or save failure is reported in the detail page. When Celluloid exits or its socket closes, Seru flushes the last known position and marks that session ended; the next Play starts a fresh session. Closing Seru flushes and detaches monitoring while leaving Celluloid running. Playback launched outside Seru, or after Seru closes, is not tracked.
 

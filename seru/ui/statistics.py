@@ -586,11 +586,12 @@ class StatisticsPage(Gtk.ScrolledWindow):
         callback = self._on_open_watching
         link = _link("Open Watching ›", partial(callback, "All")) if callback else None
         self.overview.append(section("Watching", link))
-        strip = grid(3, 4)
+        strip = grid(4, 4)
         strip.add_css_class("stats-strip")
-        rows = (("In Progress", "Resume or play the next episode"),
+        rows = (("In Progress", "Active or incomplete titles"),
                 ("Up Next", "Manually saved titles"),
-                ("Finished", "No next item to play"))
+                ("Caught Up", "All released episodes watched"),
+                ("Finished", "Completed movies and final runs"))
         for name, note in rows:
             row = Gtk.Box(spacing=14)
             text = column(4)
@@ -604,5 +605,5 @@ class StatisticsPage(Gtk.ScrolledWindow):
             button.connect("clicked", lambda _, tab=name: callback(tab))
             strip.append(button)
         self.overview.append(strip)
-        self.overview.append(label("Up Next can include titles that are also in progress or finished.",
+        self.overview.append(label("Up Next can include titles in any viewing state.",
                                    "stats-note"))

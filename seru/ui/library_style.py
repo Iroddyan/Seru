@@ -106,6 +106,8 @@ button.poster-card { border-radius: 12px; padding: 0; }
 .media-page button.poster-card:hover { background-color: alpha(@window_fg_color, 0.08); }
 .playback-card { background-color: @seru_playback_well; border-radius: 14px; }
 .playback-card.feature { border-radius: 18px; }
+.playback-card.grid .series-progress { color: white; }
+.playback-card.grid .series-progress trough { background: alpha(white, 0.22); }
 .playback-card.listing { background-color: @card_bg_color; }
 button.playback-open { padding: 0; border-radius: 14px; background: transparent; box-shadow: none; }
 button.playback-open:hover { filter: brightness(1.12); }

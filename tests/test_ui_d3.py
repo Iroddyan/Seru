@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from test_ui_m2 import HAS_DISPLAY
 import test_progress as fixtures
+from seru.database.coverage import save_policy
+from seru.metadata.episode_coverage import Policy
 
 if HAS_DISPLAY:
     from gi.repository import GLib, Gtk
@@ -147,7 +149,8 @@ class D3InterfaceTests(unittest.TestCase):
 
     def test_continue_and_watching_separate_open_and_play_and_filter_finished(self):
         title, _, _ = self.index('Started')
-        self.index('Finale', position=120000, completed=True)
+        finale, _, _ = self.index('Finale', position=120000, completed=True)
+        save_policy(self.f.repo, finale, ('tv', 'finale'), Policy('custom', '1', True))
         opened, played = [], []
         def open_title(title_id, *_):
             opened.append(title_id)
@@ -161,7 +164,7 @@ class D3InterfaceTests(unittest.TestCase):
         caught = home._continue_widgets[1]
         self.assertEqual(caught._status_badge.get_text(), "Caught up")
         self.assertEqual(caught.resume.get_tooltip_text(), "Choose episode")
-        self.assertEqual(watching.counts["Finished"].get_text(), "1")
+        self.assertEqual(watching.counts["Caught Up"].get_text(), "1")
         self.assertTrue(watching.tabs["In Progress"].get_active())
         self.assertEqual(home._continue_widgets[0].layout, "feature")
         for tile in (home._continue_widgets[0], watching._visible_tiles[('tv', 'started')]):
@@ -176,20 +179,51 @@ class D3InterfaceTests(unittest.TestCase):
                 self.assertEqual(tile.timestamp.get_text(), "0:30 / 2:00  ·  2 minutes remaining")
             self.assertEqual(tile.caption.get_text(), "Season 1 · Episode 1" if tile.layout == "feature"
                              else "S1 E1 · 0:30 / 2:00")
-        watching.tabs["Finished"].set_active(True)
+        watching.tabs["Caught Up"].set_active(True)
         finished = [w for w in children(watching.grid) if isinstance(w, ContinueCard)]
         self.assertEqual([w.card['title_key'] for w in finished], ['finale'])
-        self.assertEqual(finished[0].action_content.get_label(), 'Replay')
+        self.assertEqual(finished[0].action_content.get_label(), 'Episodes')
+        self.assertEqual(finished[0].series_bar.get_fraction(), 1)
         watching.set_search("Started")
-        self.assertEqual(watching.counts["Finished"].get_text(), "0")
+        self.assertEqual(watching.counts["Caught Up"].get_text(), "0")
         watching.set_search("Finale")
         self.assertEqual(watching.counts["In Progress"].get_text(), "0")
         watching.list_button.set_active(True)
         self.assertEqual(watching.grid.get_max_children_per_line(), 1)
         row = next(iter(watching._visible_tiles.values()))
         self.assertEqual(row.layout, "listing")
+        self.assertEqual(row.series_bar.get_fraction(), 1)
+        self.assertEqual(row.series_label.get_text(), "Episodes watched · 1/1 · 100%")
         row.resume.emit("clicked")
-        self.assertEqual(played[-1]["title_key"], "finale")
+        self.assertEqual(opened[-1], finale)
+        self.assertEqual(len(played), 1)
+
+    def test_watching_series_meter_sort_and_independent_saved_queue(self):
+        title, _, _ = self.index("Running", position=120000, completed=True)
+        self.f.repo.set_watching(title, True)
+        save_policy(self.f.repo, title, ("tv", "running"), Policy("custom", "1-4", True))
+        other, _, _ = self.index("Ended", position=120000, completed=True)
+        save_policy(self.f.repo, other, ("tv", "ended"), Policy("custom", "1"))
+        page = WatchingPage(self.f.database, lambda *_: None)
+        self.pages.append(page)
+        page.reload()
+        self.wait(lambda: len(page.records) == 2)
+        self.assertEqual(page.counts["Caught Up"].get_text(), "0")
+        self.assertEqual(page.counts["Finished"].get_text(), "1")
+        self.assertEqual(page.counts["Up Next"].get_text(), "1")
+        tile = page._visible_tiles[("tv", "running")]
+        self.assertFalse(tile.bar.get_visible())
+        self.assertEqual(tile.series_bar.get_fraction(), .25)
+        self.assertEqual(tile.series_label.get_text(), "Episodes watched · 1/4 · 25%")
+        page.show_tab("All")
+        page.sort.set_selected(3)
+        self.assertEqual(list(page._visible_tiles), [("tv", "ended"), ("tv", "running")])
+        page.direction_button.emit("clicked")
+        self.assertEqual(list(page._visible_tiles), [("tv", "running"), ("tv", "ended")])
+        page.show_tab("Caught Up")
+        self.assertEqual(page.content.get_visible_child_name(), "empty")
+        page.show_tab("Up Next")
+        self.assertEqual(list(page._visible_tiles), [("tv", "running")])
 
     def test_feature_menu_and_info_follow_manual_rotation(self):
         for name in ("First", "Second"):
@@ -249,7 +283,8 @@ class D3InterfaceTests(unittest.TestCase):
         title, _, _ = self.index('Still saved')
         self.f.repo.set_watching(title, True)
         self.index('Another')
-        self.index('Complete', position=120000, completed=True)
+        complete, _, _ = self.index('Complete', position=120000, completed=True)
+        save_policy(self.f.repo, complete, ('tv', 'complete'), Policy('custom', '1'))
         page = WatchingPage(self.f.database, lambda *_: None)
         self.pages.append(page)
         page.reload()

@@ -1,6 +1,8 @@
 """Commit-103 checks use temporary files, local index fixtures and fake players."""
 from types import SimpleNamespace
 import unittest
+from seru.database.coverage import save_policy
+from seru.metadata.episode_coverage import Policy
 from unittest.mock import Mock, patch
 
 import test_progress as fixtures
@@ -39,6 +41,7 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(card["progress"]["position_ms"], 35000)
         self.assertEqual(self.repo.verified_file_path(target_file(card["next_action"]), "Home"), path)
         self.repo.finish_continue_item(card)
+        save_policy(self.repo, self.title, ("tv", "example"), Policy("custom", "1-2", True))
         caught = self.card()
         self.assertEqual(state_label(caught["next_action"]), "Caught up")
         self.assertEqual(caught["progress"]["media_file_id"], second)
@@ -50,6 +53,7 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(self.repo.continue_titles(), [])
         self.assertEqual(self.repo.user_connection.execute("SELECT count(*) FROM launch_history").fetchone()[0], 0)
         self.f.index(name="S01E03.mkv", number=3)
+        save_policy(self.repo, self.title, ("tv", "example"), Policy("custom", "1-3", True))
         self.assertEqual(self.card()["next_action"].next_file["episode_number"], 3)
 
     def test_stale_confirmation_and_replaced_file(self):
@@ -75,7 +79,7 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(first["position_ms"], 35000)
         self.assertTrue(other["completed"])
         self.assertEqual((other["position_ms"], other["duration_ms"]), (42000, 100000))
-        self.assertEqual(self.card()["progress"]["position_ms"], 42000)
+        self.assertEqual(self.repo.title_progress("tv", "example")["position_ms"], 42000)
 
     def test_cannot_skip_new_arrival_on_delayed_confirmation(self):
         self.f.index(name="S01E03.mkv", number=3)
@@ -121,6 +125,7 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(page.refresh_continue.call_count, 2)
 
     def test_active_before_caught_up_and_hide_refills(self):
+        save_policy(self.repo, self.title, ("tv", "example"), Policy("custom", "1", True))
         self.repo.finish_continue_item(self.card())
         for n in range(7):
             title, file, _ = self.f.index(f"Show {n}")
@@ -183,7 +188,7 @@ class ContinueTests(unittest.TestCase):
             card["next_action"] = None
             response(None, "finish")
             worker.call_args.args[1](self.repo)
-            self.assertTrue(self.card()["progress"]["completed"])
+            self.assertTrue(self.repo.title_progress("tv", "example")["completed"])
 
 
 class CardPresentationTests(unittest.TestCase):
@@ -223,7 +228,7 @@ class CardPresentationTests(unittest.TestCase):
         totals = season_totals({"seasons": [None, {"season_number": 1, "episode_count": 12}]})
         for final in (season, season + [dict(following, available=False)]):
             result = next_action({}, final, saved, None)
-            self.assertEqual(detail_watch_line(result, final, totals), ("Caught up", "", "S1 complete (12/12)"))
+            self.assertEqual(detail_watch_line(result, final, totals), ("Episode finished", "", "S1E12"))
         self.assertNotIn("complete", detail_watch_line(action, files, {1: 13})[2])
         self.assertNotIn("complete", detail_watch_line(action, files[1:], {})[2])
         double = [dict(season[0], episode_end_number=2)] + files[2:]

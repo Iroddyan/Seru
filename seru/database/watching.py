@@ -57,6 +57,7 @@ class WatchingRepositoryMixin:
             entry.update(automatic=False, progress=progress, watch_files=files, next_action=action)
             if entry['card']:
                 card = dict(entry['card'])
+                card["series"] = self.viewing_progress(*identity, files, progress)
                 backdrop = self.metadata_backdrop(*identity)
                 card.update(backdrop_path=backdrop['artwork_path'] if backdrop and backdrop['status'] == 'ok' else None,
                             progress=progress, watch_files=files, next_action=action)

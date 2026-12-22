@@ -99,6 +99,7 @@ class ContinueCard(Gtk.Box):
         install_detail_css()
         self.layout = layout
         self._on_continue = on_continue
+        self._on_open = on_open
         self._menu_choices = None
         self._status_badge = None
         self.card = card
@@ -145,7 +146,9 @@ class ContinueCard(Gtk.Box):
         self.resume.set_child(self.action_content)
         self.resume.add_css_class("playback-action")
         def activate(_button):
-            if self._on_continue and state_label(self.card.get("next_action")) == "Caught up":
+            if self._open_episodes:
+                on_open(self.card)
+            elif self._on_continue and state_label(self.card.get("next_action")) == "Caught up":
                 self._on_continue("choose", self.card)
             else:
                 on_resume(self.card)
@@ -163,6 +166,18 @@ class ContinueCard(Gtk.Box):
         # themselves are never nested and stay independent keyboard targets.
         self.art = Gtk.Overlay(child=self.open_button, vexpand=True)
         self.append(self.art)
+        if layout in {"grid", "listing"} and card.get("series"):
+            series = card["series"]
+            footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5,
+                             margin_start=16, margin_end=16, margin_top=8, margin_bottom=12)
+            self.series_label = Gtk.Label(label=series.caption, xalign=0, wrap=True)
+            self.series_label.add_css_class("caption-heading")
+            footer.append(self.series_label)
+            self.series_bar = Gtk.ProgressBar(fraction=series.fraction, visible=bool(series.total))
+            self.series_bar.update_property([Gtk.AccessibleProperty.LABEL], [series.caption])
+            footer.append(self.series_bar)
+            footer.add_css_class("series-progress")
+            self.append(footer)
         controls = Gtk.Box(spacing=10)
         anchor = Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.CENTER if listing else Gtk.Align.END)
         anchor.append(controls)
@@ -368,6 +383,12 @@ class ContinueCard(Gtk.Box):
             item = " · ".join(filter(None, (str(card.get("year") or UNKNOWN_YEAR), item)))
         contextual = getattr(self, "_on_continue", None) is not None
         caught_up = contextual and state_label(action) == "Caught up"
+        self._open_episodes = bool(self.layout in {"grid", "listing"} and card.get("series")
+                                   and action and action.kind == "finished" and self._on_open)
+        if self._open_episodes:
+            label = "Episodes"
+            if action.series_status:
+                item = action.series_status
         if contextual:
             self._update_menu(action)
             if self._status_badge is not None:
@@ -394,14 +415,14 @@ class ContinueCard(Gtk.Box):
         status = action.status if action else None
         self.open_button.set_tooltip_text("\n".join(filter(None, (str(card["title"]), status))))
         icon = {"Next": "media-skip-forward-symbolic", "Replay": "media-playlist-repeat-symbolic",
-                "Choose episode": "view-list-symbolic"}
+                "Choose episode": "view-list-symbolic", "Episodes": "view-list-symbolic"}
         icon_name = icon.get(label, "media-playback-start-symbolic")
         if self.layout == "shelf":
             self.action_content.set_from_icon_name(icon_name)
         else:
             self.action_content.set_icon_name(icon_name)
             self.action_content.set_label(label)
-        action_label = label if caught_up else (primary.label if primary else None)
+        action_label = label if caught_up or self._open_episodes else (primary.label if primary else None)
         self.resume.set_tooltip_text(action_label)
         self.resume.set_visible(primary is not None)
         self.resume.set_sensitive(primary is not None and primary.file is not None)

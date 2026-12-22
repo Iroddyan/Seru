@@ -39,6 +39,7 @@ class NextAction:
     current_label: str | None = None
     progress_matches_current: bool = False
     next_label: str | None = None
+    series_status: str | None = None
 
 
 def _value(source: object, name: str, default=None):
@@ -313,7 +314,8 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
         if current.get("item_kind") == "movie" or current.get("is_movie"):
             return NextAction("finished", watch_state, watch_detail, status,
                               Action("replay", "Replay", current), (), current, None, current_label, True)
-        if following is not None:
+        series = title.get("series")
+        if following is not None and not (series and series.status):
             status += f" · Next up: {following_label}"
             if warning:
                 status += f" · {warning}"
@@ -323,7 +325,7 @@ def next_action(title: Mapping[str, object], files: Sequence[Mapping[str, object
                               current, following, current_label, True, following_label)
         return NextAction("finished", watch_state, watch_detail, status,
                           Action("replay_start", "Replay from start", first), (), current,
-                          None, current_label, True)
+                          None, current_label, True, series_status=series.status if series else None)
 
     if position is not None and int(position) >= RESUME_MIN_SECONDS * 1000:
         item = _episode_label(current, units.get(id(current)))
@@ -431,4 +433,4 @@ def detail_watch_line(action, files, totals):
     if action.kind == "finished_next" and action.next_file and action.next_file.get("available", True):
         items = [summary, (action.primary.warning or "").rstrip("."), f"Next: {_compact_item(action.next_label)}"]
         return "In progress", "", " · ".join(filter(None, items))
-    return "Caught up", "", summary
+    return "Episode finished", "", _compact_item(action.current_label)
