@@ -7,7 +7,7 @@ from test_ui_m2 import HAS_DISPLAY
 import test_progress as fixtures
 
 if HAS_DISPLAY:
-    from gi.repository import GLib, Gtk
+    from gi.repository import Adw, GLib, Gtk
     from seru.config.settings import HOME_SECTION_ORDER, Settings
     from seru.database.repository import LibraryRepository
     from seru.media.player import PlaybackSnapshot
@@ -119,11 +119,23 @@ class HomeSectionsUiTests(unittest.TestCase):
             self.wait(lambda: not page._pending)
             self.assertIsNone(page._episode_row.strip.get_first_child())
             self.assertTrue(page._slots["new_episodes"].get_visible())
-            grid = RecentGrid(self.f.database, None, None, page._open_arrival)
-            self.wait(lambda: grid.grid.get_first_child() is not None)
+
+            activated.clear()
+            window = Adw.Window(content=page, default_width=1100, default_height=850)
+            self.windows.append(window)
+            window.present()
+            self.wait(page.get_mapped)
+            see_all, = [child for child in page._recent_row.header.observe_children()
+                        if isinstance(child, Gtk.Button) and child.get_label() == "See All"]
+            see_all.emit("clicked")
+            grid = window.get_visible_dialog()
+            self.assertIsInstance(grid, RecentGrid)
+            self.wait(lambda: grid.get_mapped() and grid.grid.get_first_child() is not None)
             self.assertFalse(grid.next.get_sensitive())
             self.assertFalse(grid.previous.get_sensitive())
-            grid.close()
+            grid.grid.get_first_child().get_child().emit("clicked")
+            self.wait(lambda: window.get_visible_dialog() is None)
+            self.assertEqual(activated, [("series", False)])
 
     def test_hidden_sections_skip_workers_even_after_playback(self):
         self.settings.set_home_sections(list(HOME_SECTION_ORDER), {"continue", "taste", "new_episodes", "recent"})

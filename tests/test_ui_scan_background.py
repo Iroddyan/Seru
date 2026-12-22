@@ -213,9 +213,12 @@ class BackgroundScanInterfaceTests(unittest.TestCase):
 
     def test_details_update_does_not_rebuild_the_open_page(self):
         self.window.show_home()
+        self.wait_for(lambda: not self.window.home_page._pending)
         report = SimpleNamespace(fetched=1, failed=0, summary=lambda: "Finished")
         with patch.object(self.window.home_page, "reload") as reload_home:
             self.window._details_sync_finished(report, None)
+            # Continue and discovery refresh asynchronously without rebuilding Home.
+            self.wait_for(lambda: not self.window.home_page._pending)
             reload_home.assert_not_called()
             self.assertTrue(self.window.refresh_view_button.get_visible())
             self.window.refresh_view_button.emit("clicked")

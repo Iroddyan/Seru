@@ -159,9 +159,27 @@ class CelluloidSessionTest(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
-        for server in self.servers:
-            server.close_socket()
-        self.temp.cleanup()
+        # A playing snapshot can precede the final IPC reply. Closing the socket
+        # first would turn that pending command into a request for a new session.
+        session_count = len(self.servers)
+        finished = threading.Event()
+        self.backend.shutdown(on_done=finished.set)
+        try:
+            deadline = time.monotonic() + 3
+            while not finished.is_set() and time.monotonic() < deadline:
+                try:
+                    self.scheduled.get(timeout=0.05)()
+                except queue.Empty:
+                    pass
+            self.assertTrue(finished.is_set(), "Celluloid monitoring did not detach")
+            self.assertFalse(self.backend.has_session)
+            self.assertEqual(len(self.servers), session_count)
+            # A previous worker can still be finishing after an IPC fallback.
+            self.wait_for(lambda: all(not path.exists() for path in self.directories))
+        finally:
+            for server in self.servers:
+                server.close_socket()
+            self.temp.cleanup()
 
     def wait_for(self, condition, timeout: float = 3.0) -> None:
         deadline = time.monotonic() + timeout
@@ -293,16 +311,6 @@ class CelluloidSessionTest(unittest.TestCase):
         self.wait_snapshot("playing", second)
         self.assertEqual(len(self.servers), 2)
 
-        finished = threading.Event()
-        self.backend.shutdown(on_done=finished.set)
-        deadline = time.monotonic() + 3
-        while not finished.is_set() and time.monotonic() < deadline:
-            try:
-                self.scheduled.get(timeout=0.05)()
-            except queue.Empty:
-                pass
-        self.assertTrue(finished.is_set())
-
     def test_ipc_load_failure_falls_back_to_a_fresh_celluloid_session(self) -> None:
         first, second = self.root / "first.mkv", self.root / "second.mkv"
         errors: list[str] = []
@@ -320,16 +328,6 @@ class CelluloidSessionTest(unittest.TestCase):
         while not self.scheduled.empty():
             self.scheduled.get_nowait()()
         self.assertTrue(any("opening a fresh session" in message for message in errors))
-
-        finished = threading.Event()
-        self.backend.shutdown(on_done=finished.set)
-        deadline = time.monotonic() + 3
-        while not finished.is_set() and time.monotonic() < deadline:
-            try:
-                self.scheduled.get(timeout=0.05)()
-            except queue.Empty:
-                pass
-        self.assertTrue(finished.is_set())
 
 
 if __name__ == "__main__":

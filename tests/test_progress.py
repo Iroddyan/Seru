@@ -223,6 +223,8 @@ class ProgressTests(unittest.TestCase):
                 list(pool.map(save, (1000, 2000)))
         progress = self.repo.title_progress('tv', 'example')
         self.assertIn(progress['position_ms'], (1000, 2000))
+        history, = self.repo.episode_history('tv', 'example')
+        self.assertEqual(history['position_ms'], progress['position_ms'])
         self.assertEqual(self.repo.user_connection.execute('SELECT count(*) FROM title_progress').fetchone()[0], 1)
         self.assertEqual(self.repo.user_connection.execute('SELECT count(*) FROM title_progress_aliases').fetchone()[0], 1)
 

@@ -1,5 +1,6 @@
 """D2 studio and genre counts, logo plates, and theme-aware icons."""
 from collections import Counter
+from contextlib import contextmanager
 from io import BytesIO
 import json
 from pathlib import Path
@@ -131,10 +132,25 @@ class DirectoryInterfaceTests(unittest.TestCase):
             first = page.grid.get_first_child().get_child().get_child()
             self.assertEqual(first.get_first_child().get_next_sibling().get_text(), "Alpha")
 
-    def test_genre_counts_default_sort_and_search(self):
+    @contextmanager
+    def genre_page(self):
         from seru.ui.genres import GenresPage
-        with patch("seru.ui.genres.LibraryRepository", Repository):
-            page = GenresPage(lambda *_args: None, Path("unused"))
+        with tempfile.TemporaryDirectory() as directory, patch("seru.ui.genres.LibraryRepository", Repository):
+            page = GenresPage(lambda *_args: None, Path(directory) / "index.db")
+            try:
+                yield page
+            finally:
+                page._style_manager.disconnect_by_func(page._on_theme_changed)
+
+    def test_genre_fixture_stops_reloading_when_theme_changes_after_teardown(self):
+        with self.genre_page() as page:
+            manager = page._style_manager
+        with patch.object(page, "reload") as reload_page:
+            manager.notify("dark")
+            reload_page.assert_not_called()
+
+    def test_genre_counts_default_sort_and_search(self):
+        with self.genre_page() as page:
             first_body = page.grid.get_first_child().get_child().get_child()
             label = first_body.get_first_child().get_next_sibling()
             self.assertEqual(label.get_text(), "Action")

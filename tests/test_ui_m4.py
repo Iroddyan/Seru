@@ -279,7 +279,8 @@ class M4InterfaceTests(unittest.TestCase):
 
     def test_closed_progress_actions_are_attached_to_the_primary_button(self):
         title_id, first_path = self.add_fixture(relative="Example/Example S01E01.mkv")
-        self.fixture.index("Example", relative="Example/Example S01E02.mkv")
+        _, second_path = self.fixture.index("Example", relative="Example/Example S01E02.mkv",
+                                            episode_number=2)
         self.window.show_title(title_id)
         detail = self.window.detail_page
         episode = detail._read_title(title_id, None).episodes[0]
@@ -289,9 +290,8 @@ class M4InterfaceTests(unittest.TestCase):
         detail = self.window.detail_page
         self.assertEqual(detail.resume_button.get_label(), "Continue")
         self.assertTrue(detail.secondary_button.get_visible())
-        actions = [node.get_label() for node in children(detail.secondary_menu)
-                   if isinstance(node, Gtk.Button)]
-        self.assertEqual(actions, ["Start Over", "Jump to next episode"])
+        actions = [node for node in children(detail.secondary_menu) if isinstance(node, Gtk.Button)]
+        self.assertEqual([button.get_label() for button in actions], ["Start Over", "Jump to next episode"])
         calls = []
 
         class Player:
@@ -299,9 +299,11 @@ class M4InterfaceTests(unittest.TestCase):
                 calls.append((path, kwargs))
 
         detail.player_backend = Player()
-        next(node for node in children(detail.secondary_menu) if isinstance(node, Gtk.Button)).emit("clicked")
-        self.assertEqual(calls[-1][0], first_path)
-        self.assertEqual(calls[-1][1]["resume_ms"], 0)
+        actions[0].emit("clicked")
+        actions[1].emit("clicked")
+        self.assertEqual([(path, options["resume_ms"]) for path, options in calls],
+                         [(first_path, 0), (second_path, 0)])
+        self.assertTrue(calls[0][1]["restart"])
 
     def test_available_card_actions_remove_without_persistent_button(self):
         self.add_fixture()

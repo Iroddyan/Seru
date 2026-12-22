@@ -61,6 +61,8 @@ class TitleTransferTests(unittest.TestCase):
         self.assertEqual(self.repo.user_connection.execute("SELECT watching_id FROM watching WHERE library_type='cartoons'").fetchone()[0], watching_id)
         self.assertEqual(self.repo.title_progress("cartoons", "renamed")["position_ms"], 2000)
         self.assertTrue(self.repo.title_progress("cartoons", "renamed")["available"])
+        saved, = self.repo.episode_history("cartoons", "renamed")
+        self.assertEqual((saved["position_ms"], saved["available"]), (2000, True))
         self.assertEqual(self.repo.playback_position("cartoons", "renamed", item_kind="episode", season_number=1, episode_number=1)["position_ms"], 2000)
         self.assertEqual(self.repo.metadata_override("cartoons", "renamed")["provider_id"], "42")
         self.assertEqual(self.repo.year_correction("cartoons", "renamed"), 2002)
@@ -75,6 +77,8 @@ class TitleTransferTests(unittest.TestCase):
         self.repo.transfer_title_associations(reverse, ("tv", "example"))
         self.assertTrue(self.repo.is_favorite("tv", "example"))
         self.assertEqual(self.repo.title_progress("tv", "example")["position_ms"], 2000)
+        restored, = self.repo.episode_history("tv", "example")
+        self.assertEqual((restored["progress_id"], restored["available"]), (saved["progress_id"], True))
         self.assertEqual(self.repo.year_correction("tv", "example"), 2002)
         self.assertEqual(self.repo.user_connection.execute("SELECT watching_id FROM watching").fetchone()[0], watching_id)
 

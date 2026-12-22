@@ -8,6 +8,7 @@ import re
 import sqlite3
 import uuid
 
+from .episode_history import record_episode_history
 from .schema import (
     CREDIT_SCHEMA_SQL,
     DISCOVERY_SCHEMA_SQL,
@@ -64,6 +65,9 @@ def initialize_user_database(connection: sqlite3.Connection) -> bool:
     try:
         schema = CREDIT_SCHEMA_SQL + DISCOVERY_SCHEMA_SQL if version == USER_SCHEMA_VERSION else USER_SCHEMA_SQL
         _execute_script_in_transaction(connection, schema)
+        if version < 13:
+            # Only the last verified checkpoint per title survived earlier builds.
+            record_episode_history(connection)
         if version < 2:
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS metadata_matches (

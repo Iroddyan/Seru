@@ -269,7 +269,7 @@ class CardAlignmentTests(unittest.TestCase):
         played = []
         tiles = []
         for n in range(2):
-            tile = EpisodeTile(dict(root_path='/unused', relative_path=f'{n}.mkv',
+            tile = EpisodeTile(dict(media_file_id=n + 1, root_path='/unused', relative_path=f'{n}.mkv',
                                     duration_seconds=None, needs_review=False,
                                     is_movie=False, episode_end_number=None,
                                     episode_number=n + 1), None, [], lambda n=n: played.append(n))

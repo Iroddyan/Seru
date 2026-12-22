@@ -43,6 +43,9 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(state_label(caught["next_action"]), "Caught up")
         self.assertEqual(caught["progress"]["media_file_id"], second)
         self.assertIsNone(caught["progress"]["position_ms"])
+        history = self.repo.episode_history("tv", "example")
+        self.assertEqual([(item["episode_number"], item["completed"]) for item in history],
+                         [(1, True), (2, True)])
         self.assertNotIn("finish", dict(continue_choices(caught["next_action"])))
         self.assertEqual(self.repo.continue_titles(), [])
         self.assertEqual(self.repo.user_connection.execute("SELECT count(*) FROM launch_history").fetchone()[0], 0)
@@ -60,6 +63,19 @@ class ContinueTests(unittest.TestCase):
             self.repo.finish_continue_item(card)
         with self.assertRaises(ValueError):
             self.repo.verified_file_path(target_file(card["next_action"]), "Home")
+
+    def test_mark_next_finished_preserves_its_previous_position(self):
+        _, second, _ = self.f.index(name="S01E02.mkv", number=2)
+        self.repo.set_title_progress(self.title, second, position_ms=42000, duration_ms=100000)
+        self.repo.set_title_progress(self.title, self.file, completed=True)
+        card = self.card()
+        self.assertEqual(card["next_action"].kind, "finished_next")
+        self.repo.finish_continue_item(card)
+        first, other = self.repo.episode_history("tv", "example")
+        self.assertEqual(first["position_ms"], 35000)
+        self.assertTrue(other["completed"])
+        self.assertEqual((other["position_ms"], other["duration_ms"]), (42000, 100000))
+        self.assertEqual(self.card()["progress"]["position_ms"], 42000)
 
     def test_cannot_skip_new_arrival_on_delayed_confirmation(self):
         self.f.index(name="S01E03.mkv", number=3)

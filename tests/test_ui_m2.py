@@ -3,6 +3,7 @@
 All Seru settings, media fixtures, operation records, and databases are temporary.
 Network workers are mocked; headless environments skip this module's cases.
 """
+from datetime import date
 from pathlib import Path
 import tempfile
 import time
@@ -580,8 +581,10 @@ class M2InterfaceTests(unittest.TestCase):
         self.wait_for(lambda: not self.dialog._history_loading)
         self.dialog.refresh_history()
         self.wait_for(lambda: not self.dialog._history_loading)
-        self.assertIn("Dec 11, 2026", self.dialog.history_list.get_first_child().get_title())
-        self.assertEqual(self.dialog.history_list.get_first_child().get_subtitle(), "Latest operation")
+        row = self.dialog.history_list.get_first_child()
+        month = date(2026, 12, 11).strftime("%b")
+        self.assertEqual(row.get_title(), f"Organization · 11 {month} 2026 · 01:02")
+        self.assertEqual(row.get_subtitle(), "Latest operation")
         self.window._metadata_sync_finished(None, RuntimeError("Provider unavailable"))
         self.assertIn("Needs Attention", self.window.activity_button.get_tooltip_text())
         self.assertIn("Provider unavailable", self.window.activity_button.get_tooltip_text())

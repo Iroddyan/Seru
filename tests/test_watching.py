@@ -19,7 +19,8 @@ class WatchingTests(unittest.TestCase):
         self.repo = LibraryRepository(self.database)
         self.addCleanup(lambda: self.repo.close())
 
-    def index(self, title="Example", library="tv", relative="Example/Example S01E01.mkv", side=None):
+    def index(self, title="Example", library="tv", relative="Example/Example S01E01.mkv", side=None,
+              *, episode_number=1):
         location = side or library
         root = self.root / "media" / location
         path = root / relative
@@ -29,7 +30,7 @@ class WatchingTests(unittest.TestCase):
         stat = path.stat()
         self.repo.begin_scan(location, root, library)
         self.repo.save_file(location, relative, title=title, title_key=title.lower(),
-                            season_number=1, episode_number=1, episode_end_number=None,
+                            season_number=1, episode_number=episode_number, episode_end_number=None,
                             is_movie=library == "movies", needs_review=False, review_reason=None,
                             file_size=stat.st_size, modified_ns=stat.st_mtime_ns,
                             device_id=stat.st_dev, inode=stat.st_ino, metadata=None,

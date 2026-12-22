@@ -11,6 +11,7 @@ if HAS_DISPLAY:
     from seru.config.settings import Settings
     from seru.database.repository import LibraryRepository
     from seru.library.scanner import LibraryScanner
+    from seru.metadata.credits import CreditBatch
     from seru.ui.window import SeruWindow
 
 
@@ -42,8 +43,12 @@ class M6MigrationInterfaceTests(unittest.TestCase):
         try:
             result = LibraryScanner(repository, self.tv, "tv", "tv", probe_metadata=False).scan()
             self.assertEqual(result.errors, 0)
-            repository.cache_metadata("tmdb", "bluey", '{"genres":[{"name":"Animation"}]}')
+            # Opening the mixed title should use cached details and credits offline.
+            repository.cache_metadata("tmdb", "bluey",
+                                      '{"seru_details_cached":true,"genres":[{"name":"Animation"}]}')
             repository.set_metadata_match("tv", "bluey", "tmdb", "bluey")
+            job = repository.credit_job("tv", "bluey", "series")
+            repository.save_credits(job, repository.claim_credits(job), CreditBatch(()))
         finally:
             repository.close()
 

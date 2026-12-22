@@ -1,12 +1,20 @@
 # セル / Seru
 
-Current version: **v10.6** (Commit-106).
+Current version: **v10.7** (Commit-107).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-107** — Seru now keeps [playback history for each episode file](#playback-progress). Moving to episode 3 preserves the saved position for episode 2. Replaying an episode preserves its first completion. Continue still follows the latest item for the title. Watching cards and progress percentages are unchanged.
+
+**Database upgrade.** On first open, v10.7 backs up an older user database and upgrades it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
+
+**[Verification](SERU_PRODUCT_PLAN.md#verification-of-commit-107)** — All 712 tests passed under GTK Broadway, including ten new regression tests for the [four review fixes](SERU_PRODUCT_PLAN.md#review-fixes-for-commit-107). The headless run passed 543 tests and skipped 169 display-dependent cases. A schema 12 upgrade on a disposable copy preserved all 28 application tables and imported nine eligible episode checkpoints.
+
+In an earlier GNOME Wayland check with Celluloid and two synthetic episodes, Home resumed episode 2 after a restart. Replaying episode 1 preserved its completion and episode 2’s position. This live check preceded the review fixes.
 
 **Commit-106** adds **Episode coverage** to series pages. Choose **Filter → Missing episodes** in either library view or hover over a missing count to see the gaps. Open **Statistics → Overview → Library coverage** for totals. Coverage combines the latest Watched and Unwatched index, counts overlapping files once and leaves playback history and files unchanged.
 
@@ -218,6 +226,12 @@ M5 verification: **162 tests passed** with display-backed GTK checks and tempora
 
 ### Playback progress
 
+Seru keeps one history record per played or explicitly finished episode file, even when it covers multiple episodes. Opening a title, launching a file or moving it into a Watched folder does not by itself create viewing history. Clearing a title’s progress also clears its episode records.
+
+The upgrade can recover only the last eligible episode checkpoint for each title. Earlier episodes stay unknown. A replacement file starts with its own history, even if it has the same name. After a verified move, another title can reuse the old name without inheriting the moved title’s history.
+
+Choosing **Mark finished** for a previously played episode keeps its last position. If the player omits the duration, Seru uses the last known duration for that file to check the 95% completion threshold. A later position beyond that estimate invalidates it.
+
 For playback started in Seru, one long-lived Celluloid session owns a private mpv connection and reports the actual item, position, duration, and `none` / `playing` / `paused` / `ended` state. Playing another episode flushes the outgoing position before `loadfile ... replace`; it keeps the same player window and associates later progress with the new file. Resume on the paused current item raises the existing player and unpauses it over IPC. UI state changes are dispatched on GTK's main thread.
 
 Watching displays the last recorded item and, when duration is known, a progress bar. One shared next-action function drives Home, Watching and detail status. A saved position is resumable from 30 seconds; at 95% it counts as finished, while a Watched-folder file is watched by placement. Saved positions remain usable on Watched-folder files when rewatching. Celluloid reports `end-file` reason `eof` as durable completion; `stop` and `quit` do not. Playback does not advance automatically, change Watching membership, or move files. A launch alone is not progress.
@@ -415,7 +429,7 @@ sudo dnf install --nogpgcheck dist/rpmbuild/RPMS/noarch/seru-*.fc44.noarch.rpm
 
 Requirements: Python 3, SQLite 3.35+, PyGObject, GTK 4.12+, libadwaita 1, Pango 1.56+ for bundled fonts, FFmpeg tools including `ffprobe`, and Celluloid. `requirements.txt` lists the Python binding; the other runtime components are system dependencies.
 
-From the project directory:
+The app and command-line scanner both open `user.db`. To test without upgrading your usual profile, use separate XDG data, configuration and cache directories and a private D-Bus session so the checkout cannot activate an installed copy of Seru.
 
 ```bash
 python -m seru
@@ -451,11 +465,13 @@ Runtime follow-up verification: **73 tests passed**, including all **19 interfac
 
 A3 local headless verification: **307 tests total; 225 passed and 82 skipped** (79 display-dependent interface tests and 3 image-loader checks unavailable in the sandbox). Coverage includes safe benchmark snapshots, Favorites guidance/control labels, and ranked/editing state selection. Live GTK interaction was not performed.
 
+Tests use temporary databases and media fixtures. The Genres test disconnects its theme handler during teardown so later theme changes cannot reopen its database.
+
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-Tests use temporary folders and databases. They cover parser regressions, migrations, index rebuilds, and selected multi-library workflows. They do not replace visual and interaction checks. Display-dependent interface cases are reported as skipped when no display is available. GitHub Actions runs the full discovered suite headlessly on pushes and pull requests, including those visible skips. To run them with an in-memory desktop-settings backend:
+The suite covers parser regressions, migrations, index rebuilds and selected multi-library workflows. Display-dependent cases are skipped without a display, including in headless GitHub Actions runs. To use an in-memory desktop settings backend, run the following command.
 
 ```bash
 GSETTINGS_BACKEND=memory python -m unittest discover -s tests -v
@@ -491,7 +507,7 @@ Seru honors XDG directory variables. Defaults are:
 
 - Settings: `~/.config/seru/settings.json`.
 - Rebuildable index: `~/.local/share/seru/index.db`.
-- Durable user data: `~/.local/share/seru/user.db` (schema 11 includes year corrections, Wishlist, Watching membership, playback progress, file corrections, storage history, and collections, with identity/file associations).
+- Durable user data: `~/.local/share/seru/user.db` (schema 13 includes episode history, year corrections, Wishlist, Watching membership, playback progress, file corrections, storage history, and collections, with identity/file associations).
 - Organization manifests: `~/.local/share/seru/operations/`.
 - Artwork: `~/.local/share/seru/artwork/`.
 - Episode thumbnails and titles: `~/.cache/seru/`.

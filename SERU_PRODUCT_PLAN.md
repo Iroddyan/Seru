@@ -1,14 +1,54 @@
 # Seru Product Plan
 
-Updated **December 21, 2026**. Current version: **v10.6 (Commit-106)**. Original reviewed baseline: **Commit-017** (`62b529b`); M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v10.7 (Commit-107)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Per-episode playback history (Commit-107)
+
+Seru records observed playback and explicit finishes in the same database transaction as Continue. Each record uses the durable title progress ID and the file’s device, inode, size and modification time. A double episode shares one timeline. The first recorded completion survives a rewatch, while the latest position can change. Completion follows the existing explicit finish or 95% rule. Clearing a title’s progress clears its episode records.
+
+Schema 13 imports a title’s last checkpoint only if it identifies an episode file by its full fingerprint and contains a positive position or a completion flag. Launches, selections, folder placement and gaps in episode numbers provide no evidence of completion. A missing or replaced file keeps its history. Its replacement starts independently. Within the resolved title, the history reader checks the file fingerprint before attaching an index ID and leaves duplicate matches unresolved. Use it off the GTK thread.
+
+Seru v10.7 adds the history records and reader. The Watching redesign, series totals and Caught Up rules remain planned for Commit-108.
+
+### Verification of Commit-107
+
+**Migration.** After the review fixes, an upgrade of a disposable schema 12 database copy preserved all 28 application tables and their 151,017 rows. Schema 13 imported nine eligible episode checkpoints, three completed. Reopening left the same nine records and one verified pre-upgrade backup. SQLite integrity and foreign-key checks passed.
+
+**Automated tests after the fixes.** All 712 tests passed on GTK Broadway in 170.441 seconds with critical diagnostics treated as fatal. No tests were skipped. The headless run passed 543 tests and skipped 169 display-dependent cases. The SQLite connection trace recorded no database opens in the working directory. Checksums of the live databases, settings and existing working-directory databases were unchanged.
+
+The Credits dialog test passed with the same nonfatal GTK warning about measuring a `GtkBox` at zero width seen before the fixes. The isolated desktop session also logged portal and D-Bus warnings.
+
+**Live playback before the review fixes.** Two disposable profiles on GNOME 50 Wayland used Celluloid 0.30 with mpv 0.41.0 and two synthetic H.264 episodes. The checks activated visible GTK controls programmatically and used the player’s private socket to pause and inspect playback. They did not exercise physical mouse or keyboard input.
+
+| Check | Observed result |
+| --- | --- |
+| Open a title and finish episode 1 | Opening created no record. Natural playback to the end recorded completion and offered episode 2. |
+| Recover after an interruption | The first run stopped unexpectedly during episode 2. The cause is unknown. Home resumed episode 2 at the saved 31.067 seconds. |
+| Pause and restart both apps cleanly | Both records persisted with only episode 1 complete. Home showed episode 2 at 0:35 of 1:30. The saved position was 35.067 seconds and the first resumed sample was 35.133 seconds. |
+| Replay episode 1 | Its position changed to 2.267 seconds. Its first completion timestamp and episode 2’s position of 37.133 seconds stayed intact. |
+| Check the 95% rule before end of file | In the second profile, episode 1 was incomplete at 11.000 of 13 seconds and complete at 12.467 seconds. |
+| Confirm **Mark finished** for episode 2 | Seru recorded completion without a playback position, another launch or a file move. |
+
+Both profiles retained two records with matching file fingerprints. Watching membership stayed empty. The live databases and settings matched their original checksums, and the live user database remained on schema 12. Only synthetic media was used.
+
+### Review fixes for Commit-107
+
+Ten new tests cover the four review findings. The playback checks below use disposable files and repository calls, including the same Continue action that Home uses. In ten additional trials, two concurrent saves under the reused name shared one new progress ID. Clearing the renamed title left the new title’s checkpoint intact in every trial.
+
+| Finding | Implemented behavior and regression check |
+| --- | --- |
+| Reused title name | An old name remains a lookup alias while it has no indexed files. If another title reuses it, a unique fingerprint match keeps the moved title’s history separate. The tests cover both lookup orders after a rebuild, independent saves and clears, rollback after a failed save and a move back to the original name. |
+| Manual finish | Home’s **Mark finished** action for the next episode retains that file’s last known position and duration. Episode 2 kept its 42-second position and 100-second duration in both Continue and history. An unplayed episode still has no position. |
+| Missing duration | A later sample for the same file uses its prior duration. With a known duration of 100 seconds, 94.999 seconds remained incomplete and 96 seconds recorded completion. A position beyond the old estimate invalidates that estimate. A replacement file inherits no timing. |
+| GTK test isolation | The Genres fixture uses a temporary database path and disconnects its theme handler before releasing the repository mock. A simulated dark-mode notification after teardown no longer reloads the page. |
 
 ## Episode gap detection (Commit-106)
 
 Implemented in v10.6. The current index supplies ownership across both sides. Coverage deduplicates overlapping episode ranges and keeps seasonal, cour and named story units separate unless an explicit numbering map connects them. An ambiguous mapping suppresses alerts. For TV and cartoon series the last aired episode limits ongoing season counts. Without a verified total, only internal numbering holes in the same unit can be reported. Unclassified anime stay unverified. No file changes or automatic playback skips occur.
 
-Series details, both library filters, card tooltips and Statistics use the same coverage report. Manual required lists support absolute or season-relative numbering. A schema 12 table in `user.db` stores title policies by library and title key. Continued playback uses the active policy. The release calendar and per-episode viewing history remain separate work.
+Series details, both library filters, card tooltips and Statistics use the same coverage report. Manual required lists support absolute or season-relative numbering. A schema 12 table in `user.db` stores title policies by library and title key. Continued playback uses the active policy. Commit-107 tracks per-episode viewing history separately from coverage. The release calendar remains separate work.
 
 The existing Naruto runs are preserved. [Bleach](https://www.tv-tokyo.co.jp/broad_tvtokyo/program/detail/201203/10155_201203271800.html) includes regular episodes through 366. [One Piece](https://one-piece.com/anime/82905/index.html) includes regular episodes through 1,180 and can advance from cached AniList next-airing data. Anime Filler List supplies classifications for [Death Note](https://www.animefillerlist.com/shows/death-note), [Black Clover through 176](https://www.animefillerlist.com/shows/black-clover) and optional canon-only overrides for [Bleach](https://www.animefillerlist.com/shows/bleach) and [One Piece through 1,168](https://www.animefillerlist.com/shows/one-piece). Ongoing catalogue entries represent verified boundaries. Subsequent releases need new classifications or manual ranges.
 

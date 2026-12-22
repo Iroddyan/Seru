@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 
 from .coverage import coverage_policy
+from .episode_history import episode_checkpoint, record_episode_history
 from ..presentation.watch_state import next_action
 from ..presentation.taste import _payload
 
@@ -24,51 +25,95 @@ class ProgressRepositoryMixin:
                LEFT JOIN movies mv ON mv.movie_id=m.movie_id
                JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id) {where}""", identity or ())]
 
+    def _progress_owner(self, identity: tuple[str, str], *, allow_alias: bool = False) -> str | None:
+        """An old name is a lookup shortcut only while it has no indexed files."""
+        owner = self.user_connection.execute(
+            """SELECT p.progress_id FROM title_progress_aliases a
+               JOIN title_progress p USING(progress_id)
+               WHERE a.library_type=? AND a.title_key=?
+                 AND (? OR (p.library_type=a.library_type AND p.title_key=a.title_key))""",
+            (*identity, allow_alias)).fetchone()
+        return owner[0] if owner else None
+
+    def _bind_progress_name(self, identity: tuple[str, str], progress_id: str) -> None:
+        """Claim an unowned name under the write lock, replacing only its old alias."""
+        self.user_connection.execute(
+            """INSERT INTO title_progress_aliases(library_type,title_key,progress_id) VALUES(?,?,?)
+               ON CONFLICT(library_type,title_key) DO UPDATE SET progress_id=excluded.progress_id""",
+            (*identity, progress_id))
+
+    def _progress_tokens(self, progress_id: str) -> set[tuple]:
+        return {tuple(row) for row in self.user_connection.execute(
+            """SELECT device_id,inode,file_size,modified_ns FROM title_progress_files
+               WHERE progress_id=?""", (progress_id,))}
+
+    def _progress_location(self, tokens: set[tuple]) -> tuple[str, str] | None:
+        """Locate a moved title only if its verified files agree on a single destination."""
+        locations = set()
+        for token in tokens:
+            # Use the size/mtime index before checking the filesystem.
+            for row in self.connection.execute(
+                    """SELECT t.library_type,t.title_key,l.root_path,m.relative_path
+                       FROM media_files m JOIN library_locations l USING(location_id)
+                       LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                       LEFT JOIN movies mv ON mv.movie_id=m.movie_id
+                       JOIN titles t ON t.title_id=COALESCE(e.title_id,mv.title_id)
+                       WHERE m.device_id=? AND m.inode=? AND m.file_size=? AND m.modified_ns=?""",
+                    token):
+                if self._watching_token(row) == token:
+                    locations.add((row["library_type"], row["title_key"]))
+                    if len(locations) > 1:
+                        return None
+        return next(iter(locations), None)
+
     def _progress_resolve(self, identity: tuple[str, str], files: list[dict]) -> str | None:
         """Resolve aliases or reconnect a uniquely matching moved title conservatively."""
-        owner = self.user_connection.execute(
-            "SELECT progress_id FROM title_progress_aliases WHERE library_type=? AND title_key=?",
-            identity).fetchone()
-        if owner:
-            return owner[0]
+        owner = self._progress_owner(identity, allow_alias=not files)
+        if not owner:
+            return self._reconnect_progress(identity, files)
+        # Both names may be indexed before the first lookup after a rebuild.
+        # Keep the common path local to the index, without statting every episode.
+        if not files:
+            return owner
+        tokens = self._progress_tokens(owner)
+        if any((file["device_id"], file["inode"], file["file_size"], file["modified_ns"]) in tokens
+               for file in files):
+            return owner
+        destination = self._progress_location(tokens)
+        if destination and destination != identity:
+            self._reconnect_progress(destination, self._progress_index_files(destination))
+            return self._progress_owner(identity)
+        # No verified move. Keep unavailable history across a file replacement.
+        return owner
+
+    def _reconnect_progress(self, identity: tuple[str, str], files: list[dict]) -> str | None:
         target_tokens = {token for file in files if (token := self._watching_token(file)) is not None}
         if not target_tokens:
             return None
-        matches: dict[str, tuple[tuple[str, str], set[tuple]]] = {}
+        matches = {}
         for row in self.user_connection.execute(
                 """SELECT f.*,p.library_type,p.title_key FROM title_progress_files f
                    JOIN title_progress p ON p.progress_id=f.progress_id"""):
             token = (row['device_id'], row['inode'], row['file_size'], row['modified_ns'])
-            if token not in target_tokens:
-                continue
-            original = (row['library_type'], row['title_key'])
-            matches.setdefault(row['progress_id'], (original, set()))[1].add(token)
-        matches = {progress_id: value for progress_id, value in matches.items()
-                   if not any(self._watching_token(file) is not None
-                              for file in self._progress_index_files(value[0]))}
+            if token in target_tokens:
+                matches[row['progress_id']] = (row['library_type'], row['title_key'])
         if len(matches) != 1:
             return None
-        progress_id, (_, matching_tokens) = next(iter(matches.items()))
-        candidates = set()
-        # The index prefilters plausible matches before touching any other files.
-        for file in self._progress_index_files():
-            indexed_token = tuple(file[name] for name in ('device_id', 'inode', 'file_size', 'modified_ns'))
-            if indexed_token in matching_tokens and self._watching_token(file) == indexed_token:
-                candidates.add((file['library_type'], file['title_key']))
-        if candidates != {identity}:
+        progress_id, original = next(iter(matches.items()))
+        if self._progress_location(self._progress_tokens(progress_id)) != identity:
             return None
         with self.user_connection:
-            self.user_connection.execute(
-                "INSERT OR IGNORE INTO title_progress_aliases(library_type,title_key,progress_id) VALUES(?,?,?)",
-                (*identity, progress_id))
-            owner = self.user_connection.execute(
-                "SELECT progress_id FROM title_progress_aliases WHERE library_type=? AND title_key=?",
-                identity).fetchone()
-            if owner[0] != progress_id:
+            self.user_connection.execute("BEGIN IMMEDIATE")
+            owner = self._progress_owner(identity)
+            if owner:
+                return owner
+            moved = self.user_connection.execute(
+                """UPDATE title_progress SET library_type=?,title_key=?
+                   WHERE progress_id=? AND library_type=? AND title_key=?""",
+                (*identity, progress_id, *original))
+            if not moved.rowcount:
                 return None
-            self.user_connection.execute(
-                "UPDATE title_progress SET library_type=?,title_key=? WHERE progress_id=?",
-                (*identity, progress_id))
+            self._bind_progress_name(identity, progress_id)
         return progress_id
 
     def set_title_progress(self, title_id: int, media_file_id: int, *,
@@ -119,16 +164,20 @@ class ProgressRepositoryMixin:
             # Serialize first writes and recheck after acquiring the write lock.
             # Two player sessions can both have observed no prior progress.
             self.user_connection.execute('BEGIN IMMEDIATE')
-            owner = self.user_connection.execute(
-                'SELECT progress_id FROM title_progress_aliases WHERE library_type=? AND title_key=?',
-                identity).fetchone()
-            progress_id = owner[0] if owner else uuid.uuid4().hex
+            owner = self._progress_owner(identity)
+            if resolved_id is not None and resolved_id != owner:
+                raise ValueError("Playback progress changed. Check Continue and try again.")
+            progress_id = owner or uuid.uuid4().hex
             if expected_progress is not None:
                 # A delayed menu confirmation must never overwrite a newer player save.
                 previous = self.user_connection.execute(
                     "SELECT * FROM title_progress WHERE progress_id=?", (progress_id,)).fetchone()
                 if previous is None or any(previous[k] != expected_progress.get(k) for k in previous.keys()):
                     raise ValueError("Playback progress changed. Check Continue and try again.")
+            observation = file["item_kind"] == "episode" and (completed or bool(position_ms))
+            if observation:
+                position_ms, duration_ms = episode_checkpoint(
+                    self.user_connection, progress_id, item_token, position_ms, duration_ms)
             self.user_connection.execute(
                 """INSERT INTO title_progress(progress_id,library_type,title_key,item_kind,season_number,
                    episode_number,episode_end_number,movie_key,movie_title,position_ms,duration_ms,
@@ -144,16 +193,49 @@ class ProgressRepositoryMixin:
                 (progress_id, *identity, file['item_kind'], file['season_number'], file['episode_number'],
                  file['episode_end_number'], file['movie_key'], file['movie_title'], position_ms,
                  duration_ms, int(completed), *item_token))
-            self.user_connection.execute(
-                "INSERT OR IGNORE INTO title_progress_aliases(library_type,title_key,progress_id) VALUES(?,?,?)",
-                (*identity, progress_id))
-            owner = self.user_connection.execute(
-                "SELECT progress_id FROM title_progress_aliases WHERE library_type=? AND title_key=?", identity).fetchone()
-            if owner[0] != progress_id:
-                raise ValueError('This title already has progress. Refresh the library and try again.')
+            if owner is None:
+                self._bind_progress_name(identity, progress_id)
             self.user_connection.executemany(
                 "INSERT OR IGNORE INTO title_progress_files(progress_id,device_id,inode,file_size,modified_ns) VALUES(?,?,?,?,?)",
                 [(progress_id, *token) for token in tokens])
+            if observation:
+                record_episode_history(self.user_connection, progress_id)
+
+    def episode_history(self, library_type: str, title_key: str) -> list[dict]:
+        """Read saved observations, including missing files. Run off the GTK thread.
+
+        Episode numbers describe the recording. A file can be linked to the
+        current index only by a unique, still-valid fingerprint for this title.
+        """
+        identity = (library_type, title_key)
+        files = self._progress_index_files(identity)
+        progress_id = self._progress_resolve(identity, files)
+        if progress_id is None:
+            return []
+        owner = self.user_connection.execute(
+            "SELECT library_type,title_key FROM title_progress WHERE progress_id=?",
+            (progress_id,)).fetchone()
+        if owner is None:
+            return []
+        if tuple(owner) != identity:
+            files = self._progress_index_files(tuple(owner))
+        by_token = {}
+        for file in files:
+            token = tuple(file[k] for k in ("device_id", "inode", "file_size", "modified_ns"))
+            by_token[token] = file if token not in by_token else None
+
+        history = []
+        for row in self.user_connection.execute(
+                """SELECT * FROM episode_history WHERE progress_id=?
+                   ORDER BY season_number,episode_number,episode_end_number,
+                            item_device_id,item_inode,item_file_size,item_modified_ns""", (progress_id,)):
+            token = tuple(row[k] for k in ("item_device_id", "item_inode", "item_file_size", "item_modified_ns"))
+            file = by_token.get(token)
+            available = (file is not None and file["item_kind"] == "episode"
+                         and self._watching_token(file) == token)
+            history.append(dict(row, completed=row["completed_at"] is not None,
+                                available=available, media_file_id=file["media_file_id"] if available else None))
+        return history
 
     def title_progress(self, library_type: str, title_key: str) -> dict | None:
         files = self._progress_index_files((library_type, title_key))
@@ -205,11 +287,14 @@ class ProgressRepositoryMixin:
         return files, self.title_progress(library_type, title_key)
 
     def clear_title_progress(self, library_type: str, title_key: str) -> None:
-        files = self._progress_index_files((library_type, title_key))
-        progress_id = self._progress_resolve((library_type, title_key), files)
+        identity = (library_type, title_key)
+        files = self._progress_index_files(identity)
+        progress_id = self._progress_resolve(identity, files)
         if progress_id is not None:
             with self.user_connection:
-                self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
+                self.user_connection.execute("BEGIN IMMEDIATE")
+                if self._progress_owner(identity, allow_alias=not files) == progress_id:
+                    self.user_connection.execute('DELETE FROM title_progress WHERE progress_id=?', (progress_id,))
 
     def finish_continue_item(self, card: dict) -> None:
         """Finish the displayed file without creating a launch or moving any files."""

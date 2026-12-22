@@ -1,7 +1,7 @@
 """Current schemas for Seru's rebuildable index and durable user data."""
 
 INDEX_SCHEMA_VERSION = 2
-USER_SCHEMA_VERSION = 12
+USER_SCHEMA_VERSION = 13
 
 INDEX_BASE_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -146,6 +146,21 @@ CREATE TABLE IF NOT EXISTS title_progress (
     item_modified_ns INTEGER,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS episode_history (
+    progress_id TEXT NOT NULL REFERENCES title_progress(progress_id) ON DELETE CASCADE,
+    item_device_id INTEGER NOT NULL,
+    item_inode INTEGER NOT NULL,
+    item_file_size INTEGER NOT NULL,
+    item_modified_ns INTEGER NOT NULL,
+    season_number INTEGER,
+    episode_number INTEGER,
+    episode_end_number INTEGER,
+    position_ms INTEGER CHECK(position_ms IS NULL OR position_ms >= 0),
+    duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms > 0),
+    completed_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(progress_id,item_device_id,item_inode,item_file_size,item_modified_ns)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS title_progress_aliases (
     library_type TEXT NOT NULL,
     title_key TEXT NOT NULL,
