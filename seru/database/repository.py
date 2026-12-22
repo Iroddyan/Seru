@@ -1291,43 +1291,61 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             match = dict(cached) if cached else {
                 "provider": source["provider"], "payload_json": None, "artwork_path": source_art}
             match["artwork_path"] = match.get("artwork_path") or source_art
+        self._apply_card_metadata(item, match, self.year_correction(*identity),
+                                  self.is_watching(*identity), self.is_favorite(*identity),
+                                  include_coverage_payload=batch)
+        if item["release_year"].value is None:
+            self._fill_filename_years([item])
+        return item
+
+    def _fill_filename_years(self, cards: list[dict[str, object]]) -> None:
+        """Use filename years only when all explicit years across both sides agree."""
+        unknown = {card["title_id"]: card for card in cards if card["release_year"].value is None}
+        if not unknown:
+            return
+        years = {title_id: set() for title_id in unknown}
+        placeholders = ",".join("?" for _ in unknown)
+        for title_id, path in self.connection.execute(
+                f"""SELECT COALESCE(e.title_id,mv.title_id),m.relative_path FROM media_files m
+                    LEFT JOIN episodes e ON e.episode_id=m.episode_id
+                    LEFT JOIN movies mv ON mv.movie_id=m.movie_id
+                    WHERE COALESCE(e.title_id,mv.title_id) IN ({placeholders})""", tuple(unknown)):
+            year = resolve_release_year(kind=str(unknown[title_id]["kind"]), filename=path)
+            if year.value is not None:
+                years[title_id].add(year)
+        for title_id, values in years.items():
+            if len(values) == 1:
+                unknown[title_id]["release_year"] = values.pop()
+
+    def _apply_card_metadata(self, item: dict[str, object], match: sqlite3.Row | dict | None,
+                             correction: int | None, watching: bool, favorite: bool, *,
+                             include_coverage_payload: bool) -> None:
+        """Apply already resolved inputs identically for individual and batched cards."""
         item["release_year"] = resolve_release_year(
-            kind=str(item["kind"]), override=self.year_correction(*identity),
+            kind=str(item["kind"]), override=correction,
             payload=match["payload_json"] if match else None,
             indexed=item.get("year"))
-        if item["release_year"].value is None:
-            # Basenames only; conflicting explicit film years cannot date a whole title.
-            rows = self.connection.execute(
-                """SELECT m.relative_path FROM media_files m
-                   LEFT JOIN episodes e ON e.episode_id=m.episode_id
-                   LEFT JOIN movies mv ON mv.movie_id=m.movie_id
-                   WHERE COALESCE(e.title_id,mv.title_id)=?""", (item["title_id"],))
-            years = {resolve_release_year(kind=str(item["kind"]), filename=row[0]).value for row in rows} - {None}
-            if len(years) == 1:
-                item["release_year"] = resolve_release_year(
-                    kind=str(item["kind"]), filename=f"({years.pop()})")
         item["artwork_path"] = match["artwork_path"] if match else None
         payload = None
-        if match and match.get("payload_json"):
+        if match and match["payload_json"]:
             try:
                 decoded = json.loads(match["payload_json"])
                 payload = decoded if isinstance(decoded, dict) else None
             except (TypeError, ValueError):
                 payload = None
-        if batch and item.get("kind") == "series":
+        if include_coverage_payload and item.get("kind") == "series":
             item["_coverage_payload"] = payload
         item["_filter_genres"] = _metadata_genres(payload)
         item["_filter_studios"] = [str(value.get("name", "")).strip()
                                    for value in _metadata_studios(payload)]
         item["_sort_rating"] = self._payload_rating(payload)
         item["title"] = self._external_display_title(match, str(item["title"]))
-        item["watching"] = self.is_watching(*identity)
-        item["favorite"] = int(self.is_favorite(str(item["library_type"]), str(item["title_key"])))
+        item["watching"] = watching
+        item["favorite"] = int(favorite)
         rank = self._personal_rank_for(item["title"], item["title_key"])
         if rank is not None:
             item["personal_rank"] = rank
         item["collection"] = "downloads" if item.pop("unwatched_only", False) else "watched"
-        return item
 
     def _title_cards(self, where: str = "", args: tuple[object, ...] = (),
                      order: str = "t.display_title COLLATE NOCASE", limit: int | None = None,
@@ -1430,6 +1448,30 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 WHERE {location_sql} {side_sql}""", (*args, *side_args)).fetchone()
         return int(row[0]), self.scan_issue_count()
 
+    def _ranking_metadata(self) -> dict[tuple[str, str], sqlite3.Row]:
+        """Load each effective provider record and its user flags in one query."""
+        # Resolve overrides before joining the cache. A missing override payload
+        # must not fall back to the automatic match (or its artwork).
+        rows = self.user_connection.execute("""
+            WITH sources AS (
+                SELECT library_type,title_key,provider,provider_id,NULL AS artwork_path
+                FROM metadata_overrides
+                UNION ALL
+                SELECT m.library_type,m.title_key,m.provider,m.provider_id,m.artwork_path
+                FROM metadata_matches m
+                WHERE NOT EXISTS (SELECT 1 FROM metadata_overrides o
+                                  WHERE o.library_type=m.library_type AND o.title_key=m.title_key)
+            )
+            SELECT s.library_type,s.title_key,s.provider,c.payload_json,
+                   COALESCE(NULLIF(c.artwork_path,''),s.artwork_path) AS artwork_path,
+                   y.year, w.watching_id IS NOT NULL AS watching, f.title_key IS NOT NULL AS favorite
+            FROM sources s JOIN metadata_cache c USING(provider,provider_id)
+            LEFT JOIN year_corrections y USING(library_type,title_key)
+            LEFT JOIN watching_aliases w USING(library_type,title_key)
+            LEFT JOIN favorites f USING(library_type,title_key)
+        """)
+        return {(row["library_type"], row["title_key"]): row for row in rows}
+
     def ranked_titles(self, library_type: str | None = None,
                       limit: int | None = None) -> list[dict[str, object]]:
         """Titles with cached provider ratings, sorted highest first."""
@@ -1445,35 +1487,57 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 "SELECT title_id,library_type,title_key FROM titles WHERE library_type=?",
                 (library_type,),
             ).fetchall()
-        sources: dict[tuple[str, str], tuple[str, str]] = {}
-        for row in self.user_connection.execute(
-                "SELECT library_type,title_key,provider,provider_id FROM metadata_matches"):
-            sources[(row["library_type"], row["title_key"])] = (row["provider"], row["provider_id"])
-        for row in self.user_connection.execute(  # a manual override beats the automatic match
-                "SELECT library_type,title_key,provider,provider_id FROM metadata_overrides"):
-            sources[(row["library_type"], row["title_key"])] = (row["provider"], row["provider_id"])
-        payloads = {(row["provider"], row["provider_id"]): row["payload_json"]
-                    for row in self.user_connection.execute(
-                        "SELECT provider,provider_id,payload_json FROM metadata_cache")}
+        matches = self._ranking_metadata()
         rated: list[tuple[float, str, int]] = []
         for title in titles:
-            source = sources.get((title["library_type"], title["title_key"]))
-            raw = payloads.get(source) if source else None
-            if not raw:
+            match = matches.get((title["library_type"], title["title_key"]))
+            if match is None:
                 continue
             try:
-                rating = self._payload_rating(json.loads(raw))
+                rating = self._payload_rating(json.loads(match["payload_json"]))
             except (TypeError, ValueError):
                 continue
             if rating is not None:
                 rated.append((rating, str(title["title_key"]), int(title["title_id"])))
         rated.sort(key=lambda entry: (-entry[0], entry[1]))
-        cards: list[dict[str, object]] = []
-        for rating, _key, title_id in rated:
-            found = self._title_cards("WHERE t.title_id=?", (title_id,), limit=1)
-            if found:
-                found[0]["rating"] = rating
-                cards.append(found[0])
+
+        # Keep the stable ranking order, including equal keys in different
+        # libraries. Only count titles that still have files toward Home's limit.
+        cards = []
+        filter_sql, filter_args = self._collection_filter("preferred")
+        for start in range(0, len(rated), 500):
+            batch = rated[start:start + 500]
+            ids = [title_id for _, _, title_id in batch]
+            placeholders = ",".join("?" for _ in ids)
+            rows = {row["title_id"]: dict(row) for row in self.connection.execute(
+                f"""{self._CARD_SELECT} WHERE t.title_id IN ({placeholders})
+                    {filter_sql} GROUP BY t.title_id""", (*ids, *filter_args))}
+            selected = []
+            curated = []
+            for rating, _, title_id in batch:
+                card = rows.get(title_id)
+                if card is None:
+                    continue
+                identity = card["library_type"], card["title_key"]
+                match = matches.get(identity)
+                if match is None:  # The index can change between the two reads.
+                    continue
+                # Individual title cards only include coverage for curated runs.
+                needs_coverage = bool(canon_run(*identity)) and card["kind"] == "series"
+                self._apply_card_metadata(card, match, match["year"], bool(match["watching"]),
+                                          bool(match["favorite"]),
+                                          include_coverage_payload=needs_coverage)
+                if needs_coverage:
+                    curated.append(card)
+                card["rating"] = rating
+                selected.append(card)
+                if limit is not None and len(cards) + len(selected) >= limit:
+                    break
+            self._fill_filename_years(selected)
+            attach_coverage(self, curated)
+            for card in curated:
+                card.pop("_coverage_payload", None)
+            cards.extend(selected)
             if limit is not None and len(cards) >= limit:
                 break
         return cards

@@ -1,8 +1,23 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v10.9 (Commit-109)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.0 (Commit-110)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Top Rated batch retrieval (Commit-110)
+
+**P2 only.** Top Rated reads the effective metadata and user flags together, retrieves preferred-side cards in groups of up to 500 title IDs and restores the original ranking order. Filename years and curated episode coverage also use grouped reads. Home's limit counts only titles with available cards. Schema 13, page refresh behavior and poster construction are unchanged.
+
+**Verification.** The copied library returned the same 255 cards in the same order as v10.9. All fields matched across the full list, each of the four library filters and Home's first 12 results. A separate SQLite trace of the full ranking counted 5 statements across both databases, down from 1,819. The number varies with batch count, missing years and curated series. The regression tests cover ties, overrides, artwork, side selection, coverage, missing files and statement counts through 501 titles.
+
+Five alternating source pairs ran in one GNOME Wayland session with startup scans active. Each process opened Top Rated, Genres, Top Rated and Genres in sequence. Measurements run from sidebar selection to the first idle callback after a populated frame. One P2 first visit lacked keyboard focus.
+
+| Top Rated | v10.9 median (range) | v11.0 median (range) |
+| --- | ---: | ---: |
+| First visit | 2,510 ms (1,775–4,106) | 1,373 ms (887–2,673) |
+| Return visit | 1,615 ms (1,409–2,069) | 846 ms (656–1,239) |
+
+All 730 tests passed on GTK Broadway. The headless suite passed 555 and skipped 175 display-dependent cases. Genres was profiled separately. It still lists all four libraries and reads metadata again to count genres. Its implementation was outside P2.
 
 ## Startup page loading (Commit-109)
 
