@@ -33,3 +33,29 @@ jobs:
         run: |
           unset DISPLAY WAYLAND_DISPLAY
           /usr/bin/python3 -m unittest discover -s tests -v
+
+  performance:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    env:
+      GSETTINGS_BACKEND: memory
+      GTK_A11Y: none
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK and virtual display dependencies
+        run: dnf install -y python3-gobject python3-cairo gtk4 libadwaita librsvg2 dbus-daemon
+      - name: Check startup, widget lifetimes and page SQL budgets
+        run: |
+          export PYTHONPATH=tests GDK_BACKEND=broadway BROADWAY_DISPLAY=:85
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          gtk4-broadwayd -u "$XDG_RUNTIME_DIR/web.sock" :85 &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          dbus-run-session -- bash -ec '
+            python3 -c "from test_ui_m2 import HAS_DISPLAY; assert HAS_DISPLAY"
+            python3 -m unittest -v test_ui_startup test_performance \
+              test_ui_m3.M3CardTests.test_removed_cards_are_released \
+              test_ui_m3.M3CardTests.test_watching_menu_actions_and_removal \
+              test_ui_d3.D3InterfaceTests.test_home_reload_releases_sections \
+              test_ui_d3.D3InterfaceTests.test_home_releases_rotated_and_reloaded_continue_cards
+          '

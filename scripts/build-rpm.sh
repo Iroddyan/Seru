@@ -5,25 +5,27 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-version=$(python3 - <<'PY'
-import pathlib, re
-text = pathlib.Path("seru/__init__.py").read_text()
-print(re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1))
-PY
-)
+candidate=$(git rev-parse HEAD)
+python3 -B scripts/benchmark_pages.py --candidate "$candidate"
+
+version=$(git show "$candidate:seru/__init__.py" | python3 -c 'import re, sys
+print(re.search(r"^__version__\s*=\s*\"([^\"]+)\"", sys.stdin.read(), re.M).group(1))')
 top="$PWD/dist/rpmbuild"
 rm -rf "$top"
 mkdir -p "$top/SOURCES"
 
 git archive --format=tar.gz --prefix="seru-${version}/" \
-    -o "$top/SOURCES/seru-${version}.tar.gz" HEAD
+    -o "$top/SOURCES/seru-${version}.tar.gz" "$candidate"
 
+git show "$candidate:packaging/seru.spec" > "$top/seru.spec"
 rpmbuild -ba \
     --define "_topdir $top" \
     --define "seru_version ${version}" \
-    packaging/seru.spec
+    "$top/seru.spec"
 
 echo
 echo "Built:"
 ls "$top"/RPMS/noarch/*.rpm
+printf '%s\n' "$candidate" > dist/last-rpm.tmp
+mv dist/last-rpm.tmp dist/last-rpm
 echo "Install with: sudo dnf install --nogpgcheck <that file>"

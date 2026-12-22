@@ -42,5 +42,11 @@ Every numbered commit must update the application's declared version and the cur
 
 ## Delivery and verification
 
+- The agent owns technical verification, regression tests, publication checks and package validation. The owner installs the RPM and handles visual acceptance and everyday usability, including navigation, perceived responsiveness, routine playback and trying the changed feature. Leave routine desktop interaction to the owner. When the owner reports a problem, reproduce it, investigate, fix it and add regression coverage.
+- During development, run targeted tests for the change. Before each code commit, run the headless suite and check syntax where applicable. For interface or application behavior changes, also run the full GTK suite on an isolated display. Include startup, SQL and widget lifetime checks through the relevant suites. A passing suite covers its individual tests without separate reruns.
+- For documentation-only changes, check the edited content, links and consistency. Skip functional and GTK suites unless executable behavior or packaging is affected.
+- Match additional testing to risk. Use copied databases for migrations, scratch files for organization and recovery, and isolated profiles for live playback or provider integration. Use memory measurements, large libraries, long series and GNOME profiling when the change or a reported problem warrants them.
+- Before every commit, verify the repository, branch, sequence, version, documentation, staged files and whitespace. After pushing, confirm the remote commit and check GitHub Actions. Report any failed, skipped or pending checks.
+- For each requested RPM, use `scripts/build-rpm.sh` after publication. Compare the previous release with the candidate in the same session as described in AGENTS.md. Report slowdowns above 20%. Stop packaging if the comparison cannot complete. Verify desktop and AppStream validation, package integrity, version, architecture, dependencies and payload against the committed source. Give the owner the install command.
 - At the end of each handoff, report changed files and why, manual verification steps with expected results, anything skipped or changed from scope and why, and any open questions.
 - State which checks ran and their results. Distinguish automated checks from live desktop or media validation that was not performed.

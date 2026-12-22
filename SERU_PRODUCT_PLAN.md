@@ -1,8 +1,31 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.2 (Commit-112)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.3 (Commit-113)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Performance guardrails (Commit-113)
+
+[AGENTS.md](AGENTS.md) requires lazy page loading, batched list retrieval and
+signal handlers that release replaced widgets. The fixed library covers all
+eight library grids, Home, Watching, Personal Favorites, Wishlist, Studios,
+Genres, People, Years, Collections, Top Rated, Statistics, Review and Settings.
+Headless tests trace core retrieval. Display-backed tests check full visits,
+including startup and return navigation. Current SQL ceilings preserve the
+v11.2 costs of legacy retrieval paths. Batching those paths remains separate work.
+
+The RPM script compares five alternating runs per revision before packaging.
+A warning flags each median more than 20% slower than the previous release in
+the same session. See [performance checks](README.md#performance-checks-before-packaging)
+for the measurement boundaries. Page caching remains out of scope.
+
+The initial baseline used ten isolated runs of Commit-112 on Fedora 44 with
+GTK Broadway. All 42 SQL counts were identical across runs. Comparing the
+same revision in two groups of five flagged ten short visits above 20%.
+Use the reported ranges to investigate noise and repeat flagged comparisons
+on the target desktop. Broadway measures readiness at idle and cannot verify
+GNOME paint latency. All 743 tests passed on the private GTK display, including
+the eight startup combinations, SQL budgets and discarded-card checks.
 
 ## Home widget lifetime (Commit-112)
 

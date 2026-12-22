@@ -1,0 +1,281 @@
+{
+  "version": "11.2",
+  "commit": "50c4b9a96fc749249263492e623a70614541aa5c",
+  "retrieval_sql": {
+    "home": 96,
+    "years": 215,
+    "watching": 319,
+    "personal-favorites": 201,
+    "wishlist": 2,
+    "studios": 298,
+    "genres": 298,
+    "people": 103,
+    "collections": 168,
+    "rankings": 3,
+    "statistics": 63,
+    "review": 1,
+    "anime.watched": 39,
+    "anime.downloads": 27,
+    "tv.watched": 39,
+    "tv.downloads": 27,
+    "movies.watched": 37,
+    "movies.downloads": 25,
+    "cartoons.watched": 39,
+    "cartoons.downloads": 27
+  },
+  "environment": "Fedora 44, GTK Broadway, mapped idle, 10 runs, 32 titles and 40 files",
+  "views": {
+    "launch": {
+      "median_us": 1136168.0,
+      "min_us": 837178,
+      "max_us": 1363082,
+      "sql_limit": 92
+    },
+    "first/home": {
+      "median_us": 224749.0,
+      "min_us": 135514,
+      "max_us": 273477,
+      "sql_limit": 1250
+    },
+    "first/watching": {
+      "median_us": 37425.0,
+      "min_us": 25806,
+      "max_us": 51587,
+      "sql_limit": 332
+    },
+    "first/personal-favorites": {
+      "median_us": 89469.0,
+      "min_us": 64845,
+      "max_us": 134477,
+      "sql_limit": 481
+    },
+    "first/wishlist": {
+      "median_us": 20274.5,
+      "min_us": 19753,
+      "max_us": 22079,
+      "sql_limit": 15
+    },
+    "first/anime.watched": {
+      "median_us": 44874.0,
+      "min_us": 20459,
+      "max_us": 54237,
+      "sql_limit": 52
+    },
+    "first/anime.downloads": {
+      "median_us": 29446.0,
+      "min_us": 13264,
+      "max_us": 48345,
+      "sql_limit": 41
+    },
+    "first/tv.watched": {
+      "median_us": 32918.0,
+      "min_us": 19774,
+      "max_us": 46768,
+      "sql_limit": 52
+    },
+    "first/tv.downloads": {
+      "median_us": 21812.0,
+      "min_us": 8478,
+      "max_us": 41053,
+      "sql_limit": 41
+    },
+    "first/movies.downloads": {
+      "median_us": 26615.5,
+      "min_us": 20002,
+      "max_us": 36588,
+      "sql_limit": 39
+    },
+    "first/cartoons.watched": {
+      "median_us": 29013.0,
+      "min_us": 10367,
+      "max_us": 42332,
+      "sql_limit": 52
+    },
+    "first/cartoons.downloads": {
+      "median_us": 29599.0,
+      "min_us": 8748,
+      "max_us": 71532,
+      "sql_limit": 41
+    },
+    "first/studios": {
+      "median_us": 31022.5,
+      "min_us": 11474,
+      "max_us": 73173,
+      "sql_limit": 311
+    },
+    "first/genres": {
+      "median_us": 157374.5,
+      "min_us": 128104,
+      "max_us": 323149,
+      "sql_limit": 311
+    },
+    "first/people": {
+      "median_us": 22022.0,
+      "min_us": 20154,
+      "max_us": 27950,
+      "sql_limit": 116
+    },
+    "first/years": {
+      "median_us": 25345.0,
+      "min_us": 19957,
+      "max_us": 40206,
+      "sql_limit": 215
+    },
+    "first/collections": {
+      "median_us": 23905.0,
+      "min_us": 19389,
+      "max_us": 63489,
+      "sql_limit": 181
+    },
+    "first/rankings": {
+      "median_us": 84448.0,
+      "min_us": 55336,
+      "max_us": 191030,
+      "sql_limit": 16
+    },
+    "first/statistics": {
+      "median_us": 118750.0,
+      "min_us": 93521,
+      "max_us": 175039,
+      "sql_limit": 507
+    },
+    "first/review": {
+      "median_us": 19741.0,
+      "min_us": 6896,
+      "max_us": 108005,
+      "sql_limit": 30
+    },
+    "first/settings": {
+      "median_us": 157474.0,
+      "min_us": 72779,
+      "max_us": 321585,
+      "sql_limit": 0
+    },
+    "return/home": {
+      "median_us": 213005.0,
+      "min_us": 138368,
+      "max_us": 370199,
+      "sql_limit": 1160
+    },
+    "return/watching": {
+      "median_us": 48751.5,
+      "min_us": 27401,
+      "max_us": 62343,
+      "sql_limit": 332
+    },
+    "return/personal-favorites": {
+      "median_us": 107445.0,
+      "min_us": 46666,
+      "max_us": 275457,
+      "sql_limit": 481
+    },
+    "return/wishlist": {
+      "median_us": 20295.0,
+      "min_us": 7565,
+      "max_us": 24184,
+      "sql_limit": 15
+    },
+    "return/anime.watched": {
+      "median_us": 30420.0,
+      "min_us": 10371,
+      "max_us": 53286,
+      "sql_limit": 52
+    },
+    "return/anime.downloads": {
+      "median_us": 34991.5,
+      "min_us": 17934,
+      "max_us": 40262,
+      "sql_limit": 41
+    },
+    "return/tv.watched": {
+      "median_us": 33193.0,
+      "min_us": 17432,
+      "max_us": 43246,
+      "sql_limit": 52
+    },
+    "return/tv.downloads": {
+      "median_us": 31960.5,
+      "min_us": 15808,
+      "max_us": 77066,
+      "sql_limit": 41
+    },
+    "return/movies.watched": {
+      "median_us": 38791.5,
+      "min_us": 22744,
+      "max_us": 73282,
+      "sql_limit": 50
+    },
+    "return/movies.downloads": {
+      "median_us": 32607.0,
+      "min_us": 19256,
+      "max_us": 44724,
+      "sql_limit": 39
+    },
+    "return/cartoons.watched": {
+      "median_us": 35949.0,
+      "min_us": 22473,
+      "max_us": 47704,
+      "sql_limit": 52
+    },
+    "return/cartoons.downloads": {
+      "median_us": 30071.0,
+      "min_us": 20080,
+      "max_us": 46984,
+      "sql_limit": 41
+    },
+    "return/studios": {
+      "median_us": 46640.0,
+      "min_us": 19899,
+      "max_us": 54478,
+      "sql_limit": 311
+    },
+    "return/genres": {
+      "median_us": 163979.5,
+      "min_us": 107466,
+      "max_us": 233217,
+      "sql_limit": 311
+    },
+    "return/people": {
+      "median_us": 20965.0,
+      "min_us": 9264,
+      "max_us": 22126,
+      "sql_limit": 116
+    },
+    "return/years": {
+      "median_us": 22429.0,
+      "min_us": 20041,
+      "max_us": 37948,
+      "sql_limit": 215
+    },
+    "return/collections": {
+      "median_us": 21353.5,
+      "min_us": 20094,
+      "max_us": 79008,
+      "sql_limit": 181
+    },
+    "return/rankings": {
+      "median_us": 58058.5,
+      "min_us": 30952,
+      "max_us": 216016,
+      "sql_limit": 16
+    },
+    "return/statistics": {
+      "median_us": 156541.0,
+      "min_us": 99710,
+      "max_us": 250811,
+      "sql_limit": 507
+    },
+    "return/review": {
+      "median_us": 19763.0,
+      "min_us": 14843,
+      "max_us": 20482,
+      "sql_limit": 30
+    },
+    "return/settings": {
+      "median_us": 19728.0,
+      "min_us": 1737,
+      "max_us": 21130,
+      "sql_limit": 0
+    }
+  }
+}

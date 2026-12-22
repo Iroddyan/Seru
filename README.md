@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v11.2** (Commit-112).
+Current version: **v11.3** (Commit-113).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-113 (v11.3)** — Regression tests cover startup loading, page SQL budgets and widget lifetimes. RPM builds compare the candidate with the previous release and flag median slowdowns above 20%. [Performance checks](#performance-checks-before-packaging)
 
 **Commit-112 (v11.2)** — Home releases replaced sections and Continue cards when you refresh the page or rotate the featured title. [Verification](SERU_PRODUCT_PLAN.md#home-widget-lifetime-commit-112)
 
@@ -27,7 +29,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 **Commit-107** — Seru now keeps [playback history for each episode file](#playback-progress). Moving to episode 3 preserves the saved position for episode 2. Replaying an episode preserves its first completion. Continue still follows the latest item for the title.
 
-**Database upgrade.** Versions 10.7 through 11.2 back up an older user database and upgrade it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
+**Database upgrade.** Versions 10.7 through 11.3 back up an older user database and upgrade it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
 
 **[Verification](SERU_PRODUCT_PLAN.md#verification-of-commit-107)** — All 712 tests passed under GTK Broadway, including ten new regression tests for the [four review fixes](SERU_PRODUCT_PLAN.md#review-fixes-for-commit-107). The headless run passed 543 tests and skipped 169 display-dependent cases. A schema 12 upgrade on a disposable copy preserved all 28 application tables and imported nine eligible episode checkpoints.
 
@@ -443,6 +445,29 @@ sudo dnf install --nogpgcheck dist/rpmbuild/RPMS/noarch/seru-*.fc44.noarch.rpm
 ```
 
 `scripts/build-rpm.sh` needs `rpm-build`, `desktop-file-utils` and `appstream`, packages `HEAD` through `packaging/seru.spec`, and takes the version from `seru/__init__.py`. Commit first: only tracked files go into the package, so personal files kept locally (see `.gitignore`) are never included. `--nogpgcheck` is needed because the package is unsigned.
+
+### Performance checks before packaging
+
+Run the build on a GTK display with the runtime dependencies below. Close
+unrelated workloads and leave the benchmark windows alone. To run the same
+comparison without building, use `python3 -B scripts/benchmark_pages.py`.
+The script alternates five fresh processes per revision in one session, using
+temporary profiles with 32 synthetic titles and 40 files. Startup restores
+Movies → Watched. The route covers every sidebar destination and both sides
+of each library. Launch starts before the Seru imports. Visits start at
+navigation and end after a mapped, loaded frame. For unattended GTK Broadway
+checks the harness disables the page transition and measures a mapped, loaded
+idle callback because no browser acknowledges frames. SQLite tracing includes
+worker connections and a further 100 ms for late queries.
+
+The reference is the previous successful local RPM recorded in
+`dist/last-rpm`, falling back to the release pinned in
+[scripts/performance/baseline.json](scripts/performance/baseline.json).
+Each run measures both revisions again. Review `dist/performance.json` for
+raw samples, load averages, medians, ranges and warnings. A median more than
+20% slower triggers a warning. An incomplete run stops the build. The fixed
+library detects regressions under controlled conditions. It does not predict
+launch time with live media, scans or artwork.
 
 ## Run locally
 

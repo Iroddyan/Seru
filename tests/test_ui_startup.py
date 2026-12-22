@@ -1,4 +1,5 @@
 """Page data is loaded by navigation, including the restored library on startup."""
+import gc
 import time
 import unittest
 from unittest.mock import patch
@@ -8,7 +9,7 @@ import test_watching as fixtures
 
 if HAS_DISPLAY:
     from gi.repository import GLib
-    from seru.config.settings import Settings
+    from seru.config.settings import LIBRARY_TYPES, Settings
     from seru.media.player import PlaybackSnapshot
     from seru.ui import window as ui
 
@@ -57,6 +58,34 @@ class StartupTests(unittest.TestCase):
                 return original(page, *args, **kwargs)
             self.enterContext(patch.object(cls, "reload", record))
         return calls
+
+    def test_startup_loads_only_the_restored_grid_for_every_library_and_side(self):
+        calls = self.record_loads()
+        for kind in LIBRARY_TYPES:
+            self.settings.data["libraries"][kind] = str(self.fixture.root / "media" / kind)
+            for side, page in (("watched", ui.WatchedLibraryPage),
+                               ("downloads", ui.DownloadsLibraryPage)):
+                with self.subTest(kind=kind, side=side):
+                    self.settings.data.update(last_library=kind, library_sides={kind: side})
+                    calls.clear()
+                    window = self.open_window()
+                    self.assertEqual(window.library_type, kind)
+                    self.assertEqual(window.stack.get_visible_child_name(), side + "-library")
+                    self.assertEqual(calls, [page])
+
+    def test_rebuilding_live_library_releases_discarded_cards(self):
+        window = self.open_window()
+        page = window.watched_library_page
+        discarded = []
+        for _ in range(3):
+            window.set_focus(None)
+            child = page.poster_grid.get_first_child()
+            discarded.extend((child.weak_ref(), child.get_child().weak_ref()))
+            del child
+            page.reload()
+        gc.collect()
+        self.wait_for(lambda: all(ref() is None for ref in discarded))
+        self.assertIsNotNone(page.poster_grid.get_first_child())
 
     def test_restore_unwatched_then_background_update_loads_only_that_side(self):
         self.settings.data["library_sides"] = {"tv": "downloads"}
