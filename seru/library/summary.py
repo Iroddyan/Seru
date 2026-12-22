@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
+from posixpath import dirname
 from pathlib import PurePosixPath
 
 from .parser import cour_episode_range
@@ -39,9 +41,13 @@ def _ranges(numbers: Iterable[int]) -> str:
 
 def _classify(row: Mapping[str, object]) -> tuple[_Group, str | None, tuple[int, int] | None]:
     """The group an episode file belongs to, its arc folder, and a cour's stated range."""
+    return _classify_folder(dirname(str(row["relative_path"])), row["season_number"])
+
+
+@lru_cache(maxsize=256)
+def _classify_folder(parent: str, season: int | None) -> tuple[_Group, str | None, tuple[int, int] | None]:
     # The first folder is the show itself ("Vinland Saga" is not a saga folder).
-    folders = PurePosixPath(str(row["relative_path"])).parts[1:-1]
-    season = row["season_number"]
+    folders = PurePosixPath(parent).parts[1:]
     for folder in folders:
         match = _COUR.search(folder)
         if match and (season is None or int(match.group(1)) == season):

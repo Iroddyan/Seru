@@ -1,8 +1,55 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.6 (Commit-116)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.7 (Commit-117)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## P5 grid reload follow-up (Commit-117)
+
+Library switches used to rebuild filter checkboxes for the previous library
+and again for the next one, even with Filter closed. Seru now stores the
+available names and builds the checkboxes when the popover opens. Open
+filters still update when the library changes. Inactive filters skip
+per-title normalization during matching.
+
+The episode layout and Unwatched summaries reuse folder classifications.
+Each of three caches holds at most 256 entries keyed by parent directory
+and, where applicable, season. File counts and episode coverage still use
+the current rows. The caches contain no widgets or provider records.
+
+### GTK reload verification
+
+Twelve alternating pairs compared Commit-116 with the isolated candidate
+on fresh copies of the same 257-title, 5,770-file library. Each process
+reloaded all eight Watched and Unwatched grids, rotating the starting view.
+All 268 card appearances matched in order, data and tooltip text. The
+candidate finished sooner in nine pairs. Times are medians of per-run sums.
+
+| Eight grid reloads | v11.6 | v11.7 |
+| --- | ---: | ---: |
+| Elapsed | 880.9 ms | 556.9 ms |
+| Main-thread CPU | 786.4 ms | 509.3 ms |
+| Episode coverage CPU within retrieval | 246.6 ms | 125.2 ms |
+| Filter option updates CPU | 74.8 ms | 5.0 ms |
+
+These offscreen GTK Broadway measurements include database setup, file
+summaries, filters and widget construction with poster placeholders.
+They exclude artwork decoding, opening Filter, navigation and screen paint.
+The earlier five-pair v11.6 median of 1,468 ms varied considerably on
+retest. The comparison above uses a fresh v11.6 baseline. It identifies
+costs shared with v11.5 and does not establish that P5 introduced them.
+
+A separate comparison of retrieval, filtering and download summaries across
+v11.5, v11.6 and the candidate matched 48 ordered result sets. In a fresh
+candidate process, 12,330 story folder lookups required 284 parses.
+
+In a separate test with the pending coverage pause on both sides, the
+eight-view data-only median rose from 124.3 to 134.0 ms. In 40 alternating
+pairs with identical rows in one process, the changed filtering and
+Unwatched summary functions used 28.3 ms of CPU before and 13.5 ms after.
+
+The headless sandbox run passed 573 tests and skipped 190 display and
+image-loader checks. The final GTK run is pending.
 
 ## P5 library card retrieval (Commit-116)
 

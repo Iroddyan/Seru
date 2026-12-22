@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+from os.path import dirname
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,7 +42,14 @@ def season_number(episode: Mapping[str, object]) -> int:
 
 def _find_story_folder(relative_path: str) -> tuple[str, tuple[str, ...]] | None:
     """The deepest arc/cour/part folder as (label, path of its parent folder)."""
-    folders = Path(relative_path).parts[:-1]
+    return _story_for_parent(dirname(relative_path))
+
+
+# Only the folder names affect grouping. Bound the cache and never retain
+# episode rows, provider data or GTK objects across library refreshes.
+@lru_cache(maxsize=256)
+def _story_for_parent(parent: str) -> tuple[str, tuple[str, ...]] | None:
+    folders = Path(parent).parts
     for index in range(len(folders) - 1, -1, -1):
         label = re.sub(r"^\d+\s*[-_.]+\s*", "", folders[index]).strip()
         label = re.sub(r"\s*\(?S\d+\)?\s*$", "", label, flags=re.IGNORECASE).strip()
@@ -58,6 +67,15 @@ def episode_story_group(relative_path: str) -> tuple[str, str] | None:
     return f"story:{label.casefold()}", label
 
 
+@lru_cache(maxsize=256)
+def _season_kind(parent: str, season: int) -> str | None:
+    for component in Path(parent).parts:
+        match = re.search(r"\b(season|cours?)\s*0*(\d+)\b", component, flags=re.IGNORECASE)
+        if match and int(match.group(2)) == season:
+            return "Cour" if match.group(1).casefold().startswith("cour") else "Season"
+    return None
+
+
 def season_kinds(episodes: Sequence[Mapping[str, object]]) -> dict[int, str]:
     """Name each numbered group the way its folder does (Season or Cour)."""
     kinds: dict[int, str] = {}
@@ -65,11 +83,9 @@ def season_kinds(episodes: Sequence[Mapping[str, object]]) -> dict[int, str]:
         season = season_number(episode)
         if episode.get("is_movie") or season <= 0 or season in kinds:
             continue
-        for component in Path(str(episode["relative_path"])).parts[:-1]:
-            match = re.search(r"\b(season|cours?)\s*0*(\d+)\b", component, flags=re.IGNORECASE)
-            if match and int(match.group(2)) == season:
-                kinds[season] = "Cour" if match.group(1).casefold().startswith("cour") else "Season"
-                break
+        kind = _season_kind(dirname(str(episode["relative_path"])), season)
+        if kind:
+            kinds[season] = kind
     return kinds
 
 

@@ -41,15 +41,12 @@ def filter_library_rows(rows: Sequence[Mapping[str, object]], filters: Mapping[s
         if year is not None and ((year_from is not None and int(year) < int(year_from))
                                  or (year_to is not None and int(year) > int(year_to))):
             continue
-        row_genres = {genre_key(canonical_genre(value))
-                      for value in _values(row, "_filter_genres")}
-        row_studios = {value.casefold() for value in _values(row, "_filter_studios")}
-        row_resolutions = {value.casefold() for value in _values(row, "_filter_resolutions")}
-        if genres and not genres.intersection(row_genres):
+        if genres and genres.isdisjoint(genre_key(canonical_genre(value))
+                                       for value in _values(row, "_filter_genres")):
             continue
-        if studios and not studios.intersection(row_studios):
+        if studios and studios.isdisjoint(value.casefold() for value in _values(row, "_filter_studios")):
             continue
-        if resolutions and not resolutions.intersection(row_resolutions):
+        if resolutions and resolutions.isdisjoint(value.casefold() for value in _values(row, "_filter_resolutions")):
             continue
         result.append(row)
     return result
@@ -74,6 +71,7 @@ class LibraryFilterControl:
         self.button.set_tooltip_text("Filter this library")
         self.button.update_property([Gtk.AccessibleProperty.LABEL], ["Filter titles"])
         self.popover = Gtk.Popover()
+        self.popover.connect("show", self._render_options)
         self.button.set_popover(self.popover)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                        margin_start=12, margin_end=12, margin_top=10, margin_bottom=10)
@@ -169,6 +167,9 @@ class LibraryFilterControl:
         self._changed()
 
     def _render_studios(self) -> None:
+        # SearchEntry can deliver a delayed change after the popover closes.
+        if not self.popover.get_visible():
+            return
         needle = self.studio_search.get_text().strip().casefold()
         matches = {key: label for key, label in self._studio_names.items()
                    if not needle or needle in label.casefold()}
@@ -205,13 +206,23 @@ class LibraryFilterControl:
         self._genre_names.update({key: key for key in self.selected_genres if key not in self._genre_names})
         self._studio_names.update({key: key for key in self.selected_studios if key not in self._studio_names})
         self._resolution_names.update({key: key for key in self.selected_resolutions if key not in self._resolution_names})
-        self._updating = True
+        self._refresh_options()
+
+    def _refresh_options(self) -> None:
+        self._sync_count()
+        if self.popover.get_visible():
+            self._render_options(self.popover)
+        else:
+            # Drop outdated controls without constructing hundreds of hidden
+            # checkboxes during grid reloads. Keep only the current option names.
+            for box in (self.genre_options, self.resolution_options, self.studio_options):
+                self._clear(box)
+
+    def _render_options(self, _popover: Gtk.Popover) -> None:
         self._checkboxes(self.genre_options, self._genre_names, self.selected_genres, "genres")
         self._checkboxes(self.resolution_options, self._resolution_names,
                          self.selected_resolutions, "resolutions")
         self._render_studios()
-        self._updating = False
-        self._sync_count()
 
     def filters(self) -> dict[str, object]:
         def year(entry):
@@ -248,14 +259,12 @@ class LibraryFilterControl:
         self.year_to.set_text("")
         self.studio_search.set_text("")
         self._updating = False
-        self.set_available([]) if not (self._genre_names or self._studio_names or self._resolution_names) else self.set_available([
-            {"_filter_genres": list(self._genre_names.values()),
-             "_filter_studios": list(self._studio_names.values()),
-             "_filter_resolutions": list(self._resolution_names.values())}
-        ])
+        self._refresh_options()
         if notify:
             self._changed()
 
     def reset_for_library(self) -> None:
+        self._genre_names.clear()
+        self._studio_names.clear()
+        self._resolution_names.clear()
         self.clear_all(notify=False)
-        self.studio_search.set_text("")
