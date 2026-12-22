@@ -355,7 +355,9 @@ class WatchingPage(Gtk.Box):
         self._session_state = snapshot
         if window_active is not None:
             self._window_active = bool(window_active)
-        if refresh and not self._closed:
+        # Before the first visit, retain the snapshot for reload() without
+        # starting an overview query when playback starts in a different view.
+        if refresh and not self._closed and self._generation > 0:
             if previous_identity != new_identity and getattr(snapshot, 'state', None) != 'ended':
                 # A newly started title may not yet have durable progress; one
                 # background read adds it without rebuilding on every tick.

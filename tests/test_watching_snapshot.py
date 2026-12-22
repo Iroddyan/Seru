@@ -20,7 +20,7 @@ class WatchingSnapshotTests(unittest.TestCase):
                  'progress': None, 'watch_files': []}
         updates, reloads = [], []
         page = SimpleNamespace(_session_state=snapshot('none'), _window_active=True,
-                               _closed=False, records=[entry], _visible_tiles={identity: object()},
+                               _closed=False, _generation=1, records=[entry], _visible_tiles={identity: object()},
                                reload=lambda: reloads.append(True),
                                _update_tile=lambda record, tile: updates.append((record, tile)))
         with patch('seru.ui.watching.next_action', return_value=object()):

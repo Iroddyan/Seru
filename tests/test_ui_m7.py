@@ -25,6 +25,7 @@ class YearsPageTests(unittest.TestCase):
         self.opened = []
         self.page = YearsPage(self.fixture.database,
                               lambda tag, value: self.opened.append((tag, value)))
+        self.page.reload()
         self.window = Gtk.Window(default_width=360, default_height=260)
         self.window.set_child(self.page)
         self.window.present()

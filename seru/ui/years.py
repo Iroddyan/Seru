@@ -79,7 +79,6 @@ class YearsPage(Gtk.Box):
         self.content.add_named(self.empty, "empty")
         self.content.add_named(self.error, "error")
         self.append(self.content)
-        self.reload()
 
     def reload(self, search: str = "") -> None:
         self._search = search

@@ -84,6 +84,21 @@ class D2NavigationTests(unittest.TestCase):
         self.assertEqual(self.window.stack.get_visible_child_name(), "home")
         self.assertIs(self.window.home_navigation.get_selected_row(), self.window.navigation_rows["home"])
 
+    def test_search_returns_to_populated_top_rated_after_first_visit(self):
+        page = self.window.rankings_page
+        self.assertIsNone(page.grid.get_first_child())
+        self.fixture.repo.cache_metadata("tmdb", "rated", '{"vote_average": 8}')
+        self.fixture.repo.set_metadata_match("tv", "shared series", "tmdb", "rated")
+        self.fixture.repo.commit()
+        self.window.show_rankings()
+        card = page.grid.get_first_child()
+        self.assertIsNotNone(card)
+        self.search("shared")
+        self.wait_for(lambda: self.window.global_search_page.header.subtitle.get_text() == "2 titles")
+        self.search("")
+        self.assertIs(self.window.stack.get_visible_child(), page)
+        self.assertIs(page.grid.get_first_child(), card)
+
     def test_global_search_does_not_wait_for_artwork_workers(self):
         from seru.ui.library_background import METADATA_DETAIL_WORKERS
         gate = threading.Event()

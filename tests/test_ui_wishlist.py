@@ -182,5 +182,10 @@ class WishlistNavigationTests(unittest.TestCase):
         self.window.show_home()
         self.window.home_navigation.select_row(self.window.navigation_rows["wishlist"])
         self.assertEqual(self.window.stack.get_visible_child_name(), "wishlist")
+        # The stack switches before either page finishes its first queries.
+        # Let both readers release the fixture database before teardown.
+        self.wait_for(lambda: not self.window.home_page._pending
+                      and wishlist.status.get_label() == "1 title")
         self.window.show_active_view()
         self.assertEqual(self.window.stack.get_visible_child_name(), "wishlist")
+        self.wait_for(lambda: wishlist.status.get_label() == "1 title")

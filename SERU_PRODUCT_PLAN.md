@@ -1,8 +1,27 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v10.8 (Commit-108)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v10.9 (Commit-109)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## Startup page loading (Commit-109)
+
+**P1 only.** Seru constructs the navigation controls and empty page containers at startup. Navigation populates the restored library side. Top Rated and Genres wait for their first visit, as does the Years counting job. A theme change, filter notification or new playback session cannot start these queries or load Watching before its first visit. Watching retains the current playback snapshot. First-run Setup previews folders only when needed and hands its toolbar to library navigation on completion.
+
+Startup scanning, file monitoring, the Review badge, query implementations and subsequent visit behavior are unchanged. The database remains at schema 13.
+
+### Source comparison
+
+Five alternating v10.8 and v10.9 pairs per destination ran in one GNOME Wayland session using isolated copies of the same profile with startup scans enabled. Times run from process creation to the first GTK idle callback after the restored page painted. The windows were mapped without keyboard focus. One incomplete v10.8 attempt timed out and the pair was repeated. The session retained OS caches between launches.
+
+| Restored destination | v10.8 median (range) | v10.9 median (range) |
+| --- | ---: | ---: |
+| Movies · Watched | 6,811 ms (4,943–8,619) | 3,325 ms (3,065–4,065) |
+| TV Shows · Unwatched | 4,878 ms (4,545–6,009) | 2,060 ms (1,815–2,543) |
+
+All ten P1 launches populated only the restored page. The Movies runs also checked that Top Rated, Genres and Years produced matching counts on first opening. Those visits still perform their full queries. No work on return visits or GTK presentation is included.
+
+**Verification.** All 726 tests passed with GTK Broadway. Headless testing passed 551 and skipped 175 display-dependent tests. Regression tests cover startup on both library sides, Setup completion, first visits after metadata changes, theme and filter notifications, playback before opening Watching and returning to Top Rated from global search. A separate narrow-window Settings test intermittently failed on GNOME Wayland on the baseline and P1. Its switcher bar visibility check remains open.
 
 ## Watching and series progress (Commit-108)
 

@@ -137,6 +137,7 @@ class DirectoryInterfaceTests(unittest.TestCase):
         from seru.ui.genres import GenresPage
         with tempfile.TemporaryDirectory() as directory, patch("seru.ui.genres.LibraryRepository", Repository):
             page = GenresPage(lambda *_args: None, Path(directory) / "index.db")
+            page.reload()
             try:
                 yield page
             finally:

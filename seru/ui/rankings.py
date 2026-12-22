@@ -43,6 +43,7 @@ class RankingsPage(Gtk.Box):
         self.database_path = database_path
         self.on_open_title = on_open_title
         self.on_open_personal_favorites = on_open_personal_favorites
+        self._loaded = False
 
         self.header = PageHeader(DESTINATIONS["rankings"])
         controls = self.header.actions
@@ -83,12 +84,13 @@ class RankingsPage(Gtk.Box):
         self.content.add_named(scroll, "results")
         self.content.add_named(self.empty, "empty")
         self.append(self.content)
-        self.reload()
 
     def _on_filter_changed(self, _dropdown: Gtk.DropDown, _pspec: object) -> None:
-        self.reload()
+        if self._loaded:
+            self.reload()
 
     def reload(self) -> None:
+        self._loaded = True
         while child := self.grid.get_first_child():
             self.grid.remove(child)
         selected = self.library_filter.get_selected()

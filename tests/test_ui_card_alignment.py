@@ -174,6 +174,7 @@ class CardAlignmentTests(unittest.TestCase):
 
         opened = []
         genre = GenresPage(lambda kind, name: opened.append((kind, name)))
+        genre.reload()
         genre_window = self.show(genre, 820)
         self.assert_fills_cell(genre.grid)
         first = genre.grid.get_first_child().get_child()
@@ -182,8 +183,7 @@ class CardAlignmentTests(unittest.TestCase):
         self.assertEqual(opened[0][0], "genre")
         genre_window.destroy()
 
-        with patch.object(YearsPage, "reload"):
-            years = YearsPage(Path('/unused'), lambda kind, name: opened.append((kind, name)))
+        years = YearsPage(Path('/unused'), lambda kind, name: opened.append((kind, name)))
         years._show_years(0, Counter({'2023': 2, '2022': 1}), None)
         year_window = self.show(years, 820)
         self.assert_fills_cell(years.grid)
@@ -291,6 +291,7 @@ class CardAlignmentTests(unittest.TestCase):
             repository.return_value.__enter__.return_value.ranked_titles.return_value = [
                 self.record(n) for n in range(1, 5)]
             page = RankingsPage(Path('/unused'), opened.append)
+            page.reload()
         window = self.show(page, 820)
         self.assert_fills_cell(page.grid)
         page.grid.get_first_child().get_child().emit("clicked")

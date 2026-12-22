@@ -174,7 +174,11 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
 
         self.stack = Gtk.Stack(vexpand=True, hexpand=True, vhomogeneous=False, hhomogeneous=False,
                                transition_type=Gtk.StackTransitionType.CROSSFADE)
-        self.setup_page = SetupPage(self.settings, self._setup_completed)
+        # Setup previews configured directories. Only first-run windows need it.
+        if self._building_setup:
+            self.setup_page = SetupPage(self.settings, self._setup_completed)
+            self.stack.add_named(self.setup_page, "setup")
+        # Wire the page shells now. Navigation loads the selected page's data.
         self.watched_library_page = WatchedLibraryPage(
             self.database_path, self.show_title, self._library_favorites_changed,
             self.show_personal_favorites, settings=self.settings,
@@ -251,7 +255,6 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
         for page in (self.watched_library_page, self.downloads_library_page):
             page.filter_control.popover.connect("notify::visible", self._background_focus_changed)
         self.home_page.display_name = self.settings.data.get("display_name", "")
-        self.stack.add_named(self.setup_page, "setup")
         self.stack.add_named(self.watched_library_page, "watched-library")
         self.stack.add_named(self.downloads_library_page, "downloads-library")
         self.stack.add_named(self.detail_page, "detail")
@@ -312,7 +315,7 @@ class SeruWindow(NavigationMixin, Adw.ApplicationWindow):
 
     def _setup_completed(self) -> None:
         self._building_setup = False
-        self._build_navigation(self.get_content())
+        self._build_navigation(self.toasts.get_child())
         self._select_library("anime", scan=False)
         self._reset_watchers()
         self._start_startup_scans()

@@ -1,12 +1,14 @@
 # セル / Seru
 
-Current version: **v10.8** (Commit-108).
+Current version: **v10.9** (Commit-109).
 
 Seru is a native GNOME desktop app for browsing, organizing, and opening local media in Celluloid. It supports Anime, TV Shows, Movies, and Cartoons. Cartoons groups non-Anime animated films, cartoon series and compilations. Existing Animated Movies folders remain supported as Movies roots; the current policy does not automatically migrate their contents. Anime, including Anime films, stays in Anime.
 
 Core browsing and indexing use local files and cached data. Optional online services provide artwork, matches, ratings, and other details.
 
 ## Current status
+
+**Commit-109 (v10.9)** — At launch, Seru loads the saved library and its Watched or Unwatched side. Top Rated, Genres and Years wait until you open them. On first run, Setup comes first. [Startup measurements and verification](SERU_PRODUCT_PLAN.md#startup-page-loading-commit-109)
 
 **Commit-108 (v10.8)** — Watching now shows how many episodes you’ve finished across the whole series. The separate time bar still tracks the current file. Switch between grid and list or sort by **Progress** to compare titles. [Rules and verification](SERU_PRODUCT_PLAN.md#watching-and-series-progress-commit-108)
 
@@ -19,7 +21,7 @@ Core browsing and indexing use local files and cached data. Optional online serv
 
 **Commit-107** — Seru now keeps [playback history for each episode file](#playback-progress). Moving to episode 3 preserves the saved position for episode 2. Replaying an episode preserves its first completion. Continue still follows the latest item for the title.
 
-**Database upgrade.** Like v10.7, v10.8 backs up an older user database and upgrades it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
+**Database upgrade.** Versions 10.7 through 10.9 back up an older user database and upgrade it to schema 13. Seru v10.6 uses schema 12 and cannot open the upgraded database. Use a disposable profile if you plan to keep running v10.6.
 
 **[Verification](SERU_PRODUCT_PLAN.md#verification-of-commit-107)** — All 712 tests passed under GTK Broadway, including ten new regression tests for the [four review fixes](SERU_PRODUCT_PLAN.md#review-fixes-for-commit-107). The headless run passed 543 tests and skipped 169 display-dependent cases. A schema 12 upgrade on a disposable copy preserved all 28 application tables and imported nine eligible episode checkpoints.
 

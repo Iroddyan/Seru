@@ -74,7 +74,7 @@ class GenresPage(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.on_open_genre = on_open_genre
         self.database_path = database_path
-        self._search = ""
+        self._search: str | None = None
         self.sort_key = "count"
         self._css_provider: Gtk.CssProvider | None = None
         self._install_css()
@@ -114,15 +114,15 @@ class GenresPage(Gtk.Box):
         self.content.add_named(self.empty, "empty")
         self.append(self.content)
         self._style_manager = Adw.StyleManager.get_default()
-        self._style_manager.connect("notify::dark", self._on_theme_changed)
-        self.reload()
 
     def _on_sort_changed(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
         self.sort_key = "name" if dropdown.get_selected() == 1 else "count"
-        self.reload(self._search)
+        if self._search is not None:
+            self.reload(self._search)
 
     def _on_theme_changed(self, _manager: Adw.StyleManager, _pspec: object) -> None:
-        self.reload(self._search)
+        if self._search is not None:
+            self.reload(self._search)
 
     def _install_css(self) -> None:
         display = Gtk.Widget.get_display(self)
@@ -140,6 +140,8 @@ class GenresPage(Gtk.Box):
         self._css_provider = provider
 
     def reload(self, search: str = "") -> None:
+        if self._search is None:
+            self._style_manager.connect("notify::dark", self._on_theme_changed)
         self._search = search
         while child := self.grid.get_first_child():
             self.grid.remove(child)
