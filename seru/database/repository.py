@@ -958,14 +958,8 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                  GROUP BY t.title_id""",
             (*location_args, *filter_args),
         ).fetchall()
-        result = []
-        for row in rows:
-            item = self._decorate_title(dict(row), batch=True)
-            if search.strip() and search.strip().casefold() not in item["title"].casefold() \
-                    and search.strip().casefold() not in str(row["title"]).casefold():
-                continue
-            if favorites_only and not item["favorite"]:
-                continue
+        result = self._decorate_titles(rows, library=True, search=search, favorites_only=favorites_only)
+        for item in result:
             item["runtime_seconds"] = (float(item["runtime_seconds"])
                                        if item["runtime_files"] and item["runtime_seconds"] is not None
                                        else None)
@@ -974,8 +968,6 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                 key=lambda value: (_RESOLUTION_ORDER.index(value)
                                    if value in _RESOLUTION_ORDER else len(_RESOLUTION_ORDER)),
             )
-            result.append(item)
-        attach_coverage(self, result)
         if sort_by == "recently_watched":
             progress_library = "anime" if location_id == "default" else location_id
             timestamps = {str(row["title_key"]): str(row["last_watched"])
@@ -1382,25 +1374,58 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             value = float(score)
         return value if math.isfinite(value) and 0 < value <= 10 else None
 
-    def _decorate_title(self, item: dict[str, object], *, batch=False) -> dict[str, object]:
-        """Resolve cached metadata once for every title-card producer."""
-        identity = (str(item["library_type"]), str(item["title_key"]))
-        if not batch and canon_run(*identity):
-            attach_coverage(self, [item])
-        source = self.metadata_override(*identity) or self.metadata_match(*identity)
-        match = None
-        if source is not None:
-            cached = self.cached_metadata(str(source["provider"]), str(source["provider_id"]))
-            source_art = source["artwork_path"] if "artwork_path" in source.keys() else None
-            match = dict(cached) if cached else {
-                "provider": source["provider"], "payload_json": None, "artwork_path": source_art}
-            match["artwork_path"] = match.get("artwork_path") or source_art
-        self._apply_card_metadata(item, match, self.year_correction(*identity),
-                                  self.is_watching(*identity), self.is_favorite(*identity),
-                                  include_coverage_payload=batch)
-        if item["release_year"].value is None:
-            self._fill_filename_years([item])
-        return item
+    def _decorate_titles(self, rows: list[sqlite3.Row], *, library: bool = False,
+                         search: str = "", favorites_only: bool = False) -> list[dict[str, object]]:
+        """Join only requested identities to user data, retaining the index order."""
+        result = []
+        needle = search.strip().casefold()
+        # Each requested identity needs two parameters. Respect older SQLite limits.
+        batch_size = 500
+        if hasattr(self.user_connection, "getlimit"):
+            batch_size = min(batch_size, self.user_connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) // 2)
+        for start in range(0, len(rows), batch_size):
+            batch = rows[start:start + batch_size]
+            values = ",".join(f"({i},?,?)" for i in range(len(batch)))
+            args = [value for row in batch for value in (row["library_type"], row["title_key"])]
+            # Suppress the automatic match even if a manual choice is uncached.
+            # A title with neither source still has its own flags and correction.
+            matches = self.user_connection.execute(f"""
+                WITH requested(pos,library_type,title_key) AS (VALUES {values})
+                SELECT r.pos, COALESCE(o.provider,m.provider) AS provider,c.payload_json,
+                       COALESCE(NULLIF(c.artwork_path,''),m.artwork_path) AS artwork_path,
+                       y.year,w.watching_id IS NOT NULL AS watching,f.title_key IS NOT NULL AS favorite
+                FROM requested r
+                LEFT JOIN metadata_overrides o USING(library_type,title_key)
+                LEFT JOIN metadata_matches m ON o.provider IS NULL
+                    AND m.library_type=r.library_type AND m.title_key=r.title_key
+                LEFT JOIN metadata_cache c ON c.provider=COALESCE(o.provider,m.provider)
+                    AND c.provider_id=COALESCE(o.provider_id,m.provider_id)
+                LEFT JOIN year_corrections y ON y.library_type=r.library_type AND y.title_key=r.title_key
+                LEFT JOIN watching_aliases w ON w.library_type=r.library_type AND w.title_key=r.title_key
+                LEFT JOIN favorites f ON f.library_type=r.library_type AND f.title_key=r.title_key
+            """, args)
+            ordered = [None] * len(batch)
+            coverage = []
+            for match in matches:
+                if favorites_only and not match["favorite"]:
+                    continue
+                row = batch[match["pos"]]
+                item = dict(row)
+                # Libraries show all series reports. Compact cards only show curated runs.
+                needs_coverage = item["kind"] == "series" and (
+                    library or canon_run(item["library_type"], item["title_key"]) is not None)
+                self._decorate_title(item, match, include_coverage_payload=needs_coverage)
+                if needle and needle not in item["title"].casefold() and needle not in row["title"].casefold():
+                    continue
+                ordered[match["pos"]] = item
+                if needs_coverage:
+                    coverage.append(item)
+            attach_coverage(self, coverage)
+            for item in coverage:
+                item.pop("_coverage_payload", None)
+            result.extend(item for item in ordered if item is not None)
+        self._fill_filename_years(result)
+        return result
 
     def _fill_filename_years(self, cards: list[dict[str, object]]) -> None:
         """Use filename years only when all explicit years across both sides agree."""
@@ -1428,31 +1453,28 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
             if len(values) == 1:
                 unknown[title_id]["release_year"] = values.pop()
 
-    def _apply_card_metadata(self, item: dict[str, object], match: sqlite3.Row | dict | None,
-                             correction: int | None, watching: bool, favorite: bool, *,
-                             include_coverage_payload: bool) -> None:
-        """Apply already resolved inputs identically for individual and batched cards."""
-        item["release_year"] = resolve_release_year(
-            kind=str(item["kind"]), override=correction,
-            payload=match["payload_json"] if match else None,
-            indexed=item.get("year"))
-        item["artwork_path"] = match["artwork_path"] if match else None
+    def _decorate_title(self, item: dict[str, object], match: sqlite3.Row, *,
+                        include_coverage_payload: bool) -> None:
+        """Decode the provider record once for all card fields."""
         payload = None
-        if match and match["payload_json"]:
+        if match["payload_json"]:
             try:
                 decoded = json.loads(match["payload_json"])
                 payload = decoded if isinstance(decoded, dict) else None
             except (TypeError, ValueError):
                 payload = None
+        item["release_year"] = resolve_release_year(
+            kind=str(item["kind"]), override=match["year"], payload=payload, indexed=item.get("year"))
+        item["artwork_path"] = match["artwork_path"]
         if include_coverage_payload and item.get("kind") == "series":
             item["_coverage_payload"] = payload
         item["_filter_genres"] = _metadata_genres(payload)
         item["_filter_studios"] = [str(value.get("name", "")).strip()
                                    for value in _metadata_studios(payload)]
         item["_sort_rating"] = self._payload_rating(payload)
-        item["title"] = self._external_display_title(match, str(item["title"]))
-        item["watching"] = watching
-        item["favorite"] = int(favorite)
+        item["title"] = self._provider_title(match["provider"], payload, str(item["title"]))
+        item["watching"] = bool(match["watching"])
+        item["favorite"] = int(match["favorite"])
         rank = self._personal_rank_for(item["title"], item["title_key"])
         if rank is not None:
             item["personal_rank"] = rank
@@ -1466,8 +1488,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                f"GROUP BY t.title_id ORDER BY {order}")
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
-        return [self._decorate_title(dict(row))
-                for row in self.connection.execute(sql, (*args, *filter_args))]
+        return self._decorate_titles(self.connection.execute(sql, (*args, *filter_args)).fetchall())
 
     def home_overview(self) -> dict[str, object]:
         """Per-library title/movie counts and total size, for the one-line summary."""
@@ -1625,9 +1646,7 @@ class LibraryRepository(DiscoveryRepositoryMixin, CreditsRepositoryMixin, TitleT
                     continue
                 # Individual title cards only include coverage for curated runs.
                 needs_coverage = bool(canon_run(*identity)) and card["kind"] == "series"
-                self._apply_card_metadata(card, match, match["year"], bool(match["watching"]),
-                                          bool(match["favorite"]),
-                                          include_coverage_payload=needs_coverage)
+                self._decorate_title(card, match, include_coverage_payload=needs_coverage)
                 if needs_coverage:
                     curated.append(card)
                 card["rating"] = rating

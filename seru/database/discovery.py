@@ -74,12 +74,12 @@ class DiscoveryRepositoryMixin:
             if key in dates:
                 cards[row["title_id"]] = (dates[key], row)
         ordered = sorted(cards.values(), reverse=True, key=lambda item: item[0])
-        result = []
-        for (date, _), row in ordered[offset:offset + limit]:
-            card = self._decorate_title(dict(row))
+        selected = ordered[offset:offset + limit]
+        result = self._decorate_titles([row for _, row in selected])
+        for card in result:
+            date = dates[card["library_type"], card["title_key"]][0]
             card.update(first_seen=date, added_label=arrival_text(date, now),
                         is_new=_stamp(now - WINDOW) < date <= _stamp(now))
-            result.append(card)
         return result
 
     def home_new_episodes(self, library_type=None, limit=15, side="downloads", scope=None, *, now=None):

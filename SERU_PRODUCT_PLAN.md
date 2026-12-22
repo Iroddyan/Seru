@@ -1,8 +1,60 @@
 # Seru Product Plan
 
-Updated **December 22, 2026**. Current version: **v11.5 (Commit-115)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
+Updated **December 22, 2026**. Current version: **v11.6 (Commit-116)**. Original reviewed baseline: **Commit-017** (`62b529b`). M1–M4 were subsequently implemented through Commit-022.
 
 This document separates current behavior, requested changes, confirmed decisions, recommended details, and acceptance criteria. [README.md](README.md) provides the project overview and running instructions. Update both as implementation proceeds; record implementation and verification separately.
+
+## P5 library card retrieval (Commit-116)
+
+Watched and Unwatched grids, compact title cards and recent arrivals now
+read user data for up to 500 requested titles at a time. Each batch keeps
+the input order and matches on both library and title key. Manual provider
+choices suppress automatic matches even when the chosen record is missing.
+Titles without provider data retain their year corrections, Watching and
+Favorites flags. Card fields share a single decoded provider record.
+Filename fallback checks both sides in one pass. Database schemas, scan
+behavior and widget construction are unchanged.
+
+### P5 verification
+
+Seven alternating pairs compared Commit-115 with the isolated P5 candidate
+on fresh copies of the same 257-title, 5,770-file snapshot. Each process
+traced SQL during warmup and timed retrieval on an open repository with
+tracing off. All 88 ordered result sets matched field for field, including
+both sides, every sort in both directions, searches, Favorites and rankings.
+
+| Data retrieval | v11.5 median | v11.6 median | SQL before | SQL after |
+| --- | ---: | ---: | ---: | ---: |
+| Anime · Watched | 172.2 ms | 127.4 ms | 429 | 4 |
+| Anime · Unwatched | 170.0 ms | 143.0 ms | 291 | 4 |
+| TV · Watched | 24.0 ms | 24.4 ms | 33 | 4 |
+| TV · Unwatched | 70.3 ms | 58.2 ms | 105 | 4 |
+| Movies · Watched | 39.3 ms | 14.2 ms | 505 | 2 |
+| Movies · Unwatched | 10.6 ms | 7.7 ms | 151 | 2 |
+| Cartoons · Watched | 16.2 ms | 11.6 ms | 75 | 5 |
+| Cartoons · Unwatched | 4.7 ms | 2.5 ms | 37 | 2 |
+| Eight views combined | 521.3 ms | 416.2 ms | 1,626 | 27 |
+| All preferred compact cards | 245.5 ms | 119.2 ms | 1,573 | 5 |
+| 15 recent arrivals | 36.5 ms | 25.0 ms | 97 | 6 |
+
+The combined median uses the sum of eight reads in each run. Timings varied
+with system load. The five-title Watched TV view was effectively unchanged.
+
+Five pairs on isolated GTK Broadway showed a slower combined grid reload
+median, from 930 to 1,468 ms. The ranges overlapped (768–1,745 ms before
+and 764–1,711 ms after). These tests included filters, file summaries and
+widget construction with poster placeholders. The grids were off screen.
+Navigation, image decoding and painting were excluded.
+
+These measurements do not establish a speedup on the live desktop.
+
+With 32, 500, 501 and 5,000 synthetic films all requiring filename years,
+both library and compact reads took 3, 3, 4 and 12 statements respectively.
+Regression tests also cover constrained SQLite parameter limits, repeated
+identities, metadata precedence, artwork and flags. SQL ceilings were
+lowered for the affected pages while keeping the release baseline pinned.
+The headless suite ran 759 tests with 185 display-dependent skips.
+All 759 passed on the isolated GTK display.
 
 ## P4 directory queries (Commit-115)
 

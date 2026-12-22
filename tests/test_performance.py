@@ -55,7 +55,12 @@ class PerformanceTests(unittest.TestCase):
         limits = json.loads((bench.PERF / "baseline.json").read_text())["retrieval_sql"]
         self.assertEqual(set(limits), set(PAGES) - {"settings"})
         # Keep the verified release baseline intact until the next release.
-        for page, limit in {"genres": 2, "studios": 2, "years": 16}.items():
+        current = {"genres": 2, "studios": 2, "years": 16, "home": 7, "watching": 108,
+                   "personal-favorites": 10, "collections": 74}
+        for kind in LIBRARIES:
+            for side in ("watched", "downloads"):
+                current[f"{kind}.{side}"] = 2 if kind == "movies" else 4
+        for page, limit in current.items():
             limits[page] = min(limits[page], limit)
         actual = bench.sample(bench.ROOT, "queries")
         self.assertEqual(actual.keys(), limits.keys())
@@ -81,10 +86,17 @@ class PerformanceTests(unittest.TestCase):
     @unittest.skipUnless(HAS_DISPLAY, "SQL budgets require GTK")
     def test_page_sql_limits(self):
         limits = self.budgets()
-        for visit in ("first", "return"):
-            for page, limit in {"genres": 15, "studios": 15, "years": 16}.items():
-                row = limits[f"{visit}/{page}"]
-                row["sql_limit"] = min(row["sql_limit"], limit)
+        current = {"genres": 15, "studios": 15, "years": 16, "home": 378, "watching": 121,
+                   "personal-favorites": 102, "collections": 87}
+        for kind in LIBRARIES:
+            current[f"{kind}.watched"] = 15 if kind == "movies" else 17
+            current[f"{kind}.downloads"] = 16 if kind == "movies" else 18
+        for key, row in limits.items():
+            page = key.split("/")[-1]
+            if key == "launch":
+                row["sql_limit"] = min(row["sql_limit"], 57)
+            elif page in current:
+                row["sql_limit"] = min(row["sql_limit"], current[page])
         actual = bench.sample(bench.ROOT)
         self.assertEqual(actual.keys(), limits.keys())
         for key, row in actual.items():
